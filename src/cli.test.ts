@@ -444,7 +444,6 @@ test("{§cli-session-status} {§cli-model-selection}: session status line format
                         { id: 3, name: "done-child", lifecycle: "idle", gates: 0 },
                     ],
                     inbox: [{ id: "m1" }, { id: "m2" }],
-                    streams: [{ id: "exec:///sh/1" }],
                     spend: {
                         usage: { inputTokens: 120, outputTokens: 45 },
                         costUsd: "0.0125",
@@ -458,6 +457,14 @@ test("{§cli-session-status} {§cli-model-selection}: session status line format
                 },
             },
         },
+    });
+    presenter.apply({
+        sessionUpdate: "state_update",
+        state: "running",
+        background: [
+            { type: "terminal", terminalId: "term:1", _meta: { plurnk: { target: "exec:///sh/1" } } },
+            { type: "subagent", sessionId: "1#helper" },
+        ],
     });
     const bar = presenter.buildStatusBar(150, 200);
     assert.equal(bar.projectLabel, "~/alpha");
@@ -475,7 +482,7 @@ test("{§cli-session-status} {§cli-model-selection}: session status line format
     assert.equal(bar.inputTokens, 120);
     assert.equal(bar.outputTokens, 45);
     assert.equal(bar.costUsd, "0.0125");
-    assert.match(bar.formattedStatusLine, /mocktest\/default · 150ms · ↓120 ↑45 · \$0\.0125 · 🐜 1 · 🚦 1 · 📨 2/);
+    assert.match(bar.formattedStatusLine, /mocktest\/default · 150ms · ↓120 ↑45 · \$0\.0125 · working · 🐜 1 · 🚦 1 · 📨 2/);
 
     // engine:turn:results_pending is routed to status_update and never emitted as a waterfall notice
     const pendingFrames = presenter.apply({

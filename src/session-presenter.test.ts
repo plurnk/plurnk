@@ -627,17 +627,6 @@ test("{§cli-session-status} {§cli-markdown-projection}: aggregate spend preser
     presenter.ingestMeta({
         plurnk: {
             status: {
-                streams: [
-                    {
-                        entryId: 605,
-                        sessionId: 1,
-                        target: "exec:///sh/605",
-                        loopSeq: 6,
-                        turnSeq: 1,
-                        sequence: 5,
-                        channels: [],
-                    },
-                ],
                 spend: {
                     requests: 7,
                     usage: { inputTokens: 18_000, outputTokens: 4_000 },
@@ -646,6 +635,26 @@ test("{§cli-session-status} {§cli-markdown-projection}: aggregate spend preser
                 },
             },
         },
+    });
+    presenter.apply({
+        sessionUpdate: "state_update",
+        state: "running",
+        background: [
+            {
+                type: "terminal",
+                terminalId: "term:605",
+                _meta: {
+                    plurnk: {
+                        entryId: 605,
+                        sessionId: 1,
+                        target: "exec:///sh/605",
+                        loopSeq: 6,
+                        turnSeq: 1,
+                        sequence: 5,
+                    },
+                },
+            },
+        ],
     });
     assert.match(presenter.buildStatusBar(5000).formattedStatusLine, /↓18k ↑4k · \$6\.2500 \+ \?/u);
     assert.equal(presenter.isOpenStream("6/1/5"), true);
@@ -710,7 +719,7 @@ test("{§cli-session-status} {§cli-markdown-projection}: aggregate spend preser
     }
 
     // Out-of-order terminal_update (exitStatus) arriving before tool_call_update (in_progress) settles the stream immediately
-    // and prevents it from loitering in activeLiveEntries or being resurrected by a stale status.streams gauge ({§cli-rendering}, {§cli-session-status}, #240).
+    // and prevents it from loitering in activeLiveEntries or being resurrected by a stale state_update.background snapshot ({§cli-rendering}, {§cli-session-status}, #240).
     presenter.apply({
         sessionUpdate: "terminal_update",
         terminalId: "term:701",
@@ -750,22 +759,25 @@ test("{§cli-session-status} {§cli-markdown-projection}: aggregate spend preser
         assert.deepEqual(racedFrames[0].contentLines, []);
         assert.deepEqual(racedFrames[0].outputLines, []);
     }
-    presenter.ingestMeta({
-        plurnk: {
-            status: {
-                streams: [
-                    {
+    presenter.apply({
+        sessionUpdate: "state_update",
+        state: "running",
+        background: [
+            {
+                type: "terminal",
+                terminalId: "term:701",
+                _meta: {
+                    plurnk: {
                         entryId: 701,
                         sessionId: 1,
                         target: "gitea://1",
                         loopSeq: 6,
                         turnSeq: 2,
                         sequence: 1,
-                        channels: [],
                     },
-                ],
+                },
             },
-        },
+        ],
     });
     assert.equal(
         presenter.activeLiveEntries.some((e) => e.target === "gitea://1"),
@@ -1244,7 +1256,7 @@ test("{§cli-conformance} {§cli-repl-mode} {§cli-sessions-topology}: SessionPr
     }
 });
 
-test("SessionPresenter preserves stream aside and openedAt across live tool_call_update and cold status.streams hydration ({§cli-rendering}, {§cli-session-status})", () => {
+test("SessionPresenter preserves stream aside and openedAt across live tool_call_update and cold state_update.background hydration ({§cli-rendering}, {§cli-session-status})", () => {
     const presenter = new SessionPresenter({ workspaceName: "ws", sessionName: "main" });
     presenter.apply({
         sessionUpdate: "tool_call_update",
@@ -1271,14 +1283,18 @@ test("SessionPresenter preserves stream aside and openedAt across live tool_call
     assert.equal(presenter.activeLiveEntries.length, 1);
     assert.equal(presenter.activeLiveEntries[0]?.aside, "launch Plurnk campaign");
 
-    // Cold-attached presenter receives aside, op, and openedAt from status.streams alone
+    // Cold-attached presenter receives aside, op, openedAt, and background subagents from state_update.background
     const coldPresenter = new SessionPresenter({ workspaceName: "ws", sessionName: "main" });
     const openedAtIso = "2026-11-16T20:00:00.000Z";
-    coldPresenter.ingestMeta({
-        plurnk: {
-            status: {
-                streams: [
-                    {
+    coldPresenter.apply({
+        sessionUpdate: "state_update",
+        state: "running",
+        background: [
+            {
+                type: "terminal",
+                terminalId: "term:202",
+                _meta: {
+                    plurnk: {
                         entryId: 202,
                         sessionId: 1,
                         target: "exec:///sh/78eafee4",
@@ -1288,16 +1304,29 @@ test("SessionPresenter preserves stream aside and openedAt across live tool_call
                         loopSeq: 1,
                         turnSeq: 1,
                         sequence: 2,
-                        channels: [],
                     },
-                ],
+                },
             },
-        },
+            {
+                type: "subagent",
+                sessionId: "1#scout",
+            },
+        ],
     });
-    assert.equal(coldPresenter.activeLiveEntries.length, 1);
+    assert.equal(coldPresenter.activeLiveEntries.length, 2);
     assert.equal(coldPresenter.activeLiveEntries[0]?.op, "sh");
     assert.equal(coldPresenter.activeLiveEntries[0]?.aside, "launch Bare Pi campaign");
     assert.equal(coldPresenter.activeLiveEntries[0]?.startedAt, Date.parse(openedAtIso));
+    assert.equal(coldPresenter.activeChildren, 1);
+
+    coldPresenter.apply({
+        sessionUpdate: "state_update",
+        state: "idle",
+        stopReason: "end_turn",
+        background: [],
+    });
+    assert.equal(coldPresenter.activeLiveEntries.length, 0);
+    assert.equal(coldPresenter.activeChildren, 0);
 
     // Failed tool_call preserves problem.title, problem.detail, problem.diagnostic, and problem.recovery ({§cli-rendering})
     const failedFrames = coldPresenter.apply({

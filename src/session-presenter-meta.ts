@@ -2,7 +2,9 @@
 // assembly for SessionPresenter ({§cli-workspaces-and-sessions}, {§cli-model-selection}, {§cli-session-status}).
 
 import {
+    BackgroundWork,
     SessionConfigOption,
+    type BackgroundWork as BackgroundWorkType,
     type SessionConfigOption as SessionConfigOptionType,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { MetaRecord } from "./acp-session.ts";
@@ -369,9 +371,6 @@ export const ingestPresenterMeta = (
                 return lc === undefined || lc === "running" || lc === "queued" || lc === "parked";
             }).length;
         }
-        if (Array.isArray(status.streams)) {
-            ingestStatusStreams(state, internals, status.streams);
-        }
         const spend = status.spend as Record<string, unknown> | undefined;
         if (spend) {
             const usage = (spend.usage ?? spend.knownUsage) as Record<string, unknown> | undefined;
@@ -417,50 +416,99 @@ export const ingestPresenterMeta = (
     }
 };
 
-const ingestStatusStreams = (
+export const ingestBackgroundWork = (
     state: PresenterState,
     internals: PresenterInternals,
-    streams: readonly unknown[],
+    background: readonly BackgroundWorkType[],
+    hasDescendantsMeta = false,
 ): void => {
-    state.openStreams = streams.length;
     internals.openStreamKeys.clear();
     const seenStreamKeys = new Set<string>();
     const seenStreamTargets = new Set<string>();
     const seenStreamEntryIds = new Set<number>();
-    for (const item of streams) {
+    const seenTerminalIds = new Set<string>();
+    const seenActiveWorkers = new Set<string>();
+    let sawSubagentItem = false;
+    let streamCount = 0;
+
+    for (const item of background) {
         if (!item || typeof item !== "object") continue;
-        const s = item as Record<string, unknown>;
-        const sTarget =
-            typeof s.target === "string" && s.target.length > 0
-                ? s.target
-                : typeof s.id === "string" && s.id.length > 0
-                  ? s.id
-                  : null;
+        const itemRec = item as Record<string, unknown>;
+        const rawMeta =
+            itemRec._meta && typeof itemRec._meta === "object"
+                ? (itemRec._meta as Record<string, unknown>)
+                : undefined;
+        const s =
+            rawMeta?.plurnk && typeof rawMeta.plurnk === "object"
+                ? (rawMeta.plurnk as Record<string, unknown>)
+                : undefined;
+
+        if (BackgroundWork.isSubagent(item)) {
+            sawSubagentItem = true;
+            if (!hasDescendantsMeta) {
+                const rawName =
+                    typeof s?.name === "string" && s.name.length > 0
+                        ? s.name
+                        : item.sessionId.includes("#")
+                          ? item.sessionId.slice(item.sessionId.indexOf("#") + 1)
+                          : item.sessionId;
+                const workerKey = normalizeWorkerKey(rawName);
+                if (workerKey.length > 0) {
+                    seenActiveWorkers.add(workerKey);
+                    const existing = internals.activeWorkers.get(workerKey);
+                    internals.activeWorkers.set(workerKey, {
+                        key: workerKey,
+                        glyph: existing?.glyph ?? "🐜",
+                        op: existing?.op ?? (s?.kind === "fork" ? "fork" : "work"),
+                        target: existing?.target ?? `session:///${workerKey}`,
+                        startedAt: existing?.startedAt ?? Date.now(),
+                    });
+                }
+            }
+            continue;
+        }
+
+        const isTerminal = BackgroundWork.isTerminal(item);
+        const isToolCall = BackgroundWork.isToolCall(item);
+        if (!isTerminal && !isToolCall) continue;
+
+        const terminalId = isTerminal ? item.terminalId : null;
+        const toolCallId = isToolCall ? item.toolCallId : null;
+        const termEntryMatch = terminalId !== null ? /^term:([1-9]\d*)$/u.exec(terminalId) : null;
         const sEntryId =
-            typeof s.entryId === "number"
+            typeof s?.entryId === "number"
                 ? s.entryId
-                : typeof s.id === "number"
-                  ? s.id
+                : termEntryMatch !== null
+                  ? Number(termEntryMatch[1])
                   : null;
-        const coord =
-            typeof s.loopSeq === "number" &&
-            typeof s.turnSeq === "number" &&
-            typeof s.sequence === "number"
-                ? `${String(s.loopSeq)}/${String(s.turnSeq)}/${String(s.sequence)}`
+        const sTarget =
+            typeof s?.target === "string" && s.target.length > 0
+                ? s.target
                 : null;
+        const coord =
+            toolCallId ??
+            (typeof s?.loopSeq === "number" &&
+            typeof s?.turnSeq === "number" &&
+            typeof s?.sequence === "number"
+                ? `${String(s.loopSeq)}/${String(s.turnSeq)}/${String(s.sequence)}`
+                : null);
         const alreadyConcluded =
+            (terminalId !== null && internals.concludedStreams.has(terminalId)) ||
+            (toolCallId !== null && internals.concludedStreams.has(toolCallId)) ||
             (sTarget !== null && internals.concludedStreams.has(sTarget)) ||
             (sEntryId !== null && internals.concludedStreams.has(`term:${String(sEntryId)}`));
         if (alreadyConcluded) {
             continue;
         }
-        if (typeof s.target === "string" && s.target.length > 0) {
-            internals.openStreamKeys.add(s.target);
-            seenStreamTargets.add(s.target);
+
+        streamCount += 1;
+        if (terminalId !== null) {
+            internals.openStreamKeys.add(terminalId);
+            seenTerminalIds.add(terminalId);
         }
-        if (typeof s.id === "string" && s.id.length > 0) {
-            internals.openStreamKeys.add(s.id);
-            seenStreamTargets.add(s.id);
+        if (sTarget !== null) {
+            internals.openStreamKeys.add(sTarget);
+            seenStreamTargets.add(sTarget);
         }
         if (sEntryId !== null) {
             seenStreamEntryIds.add(sEntryId);
@@ -469,50 +517,52 @@ const ingestStatusStreams = (
             internals.openStreamKeys.add(coord);
             seenStreamKeys.add(coord);
         }
-        const streamKey = coord ?? sTarget ?? (sEntryId !== null ? `term:${String(sEntryId)}` : null);
+
+        const streamKey = coord ?? sTarget ?? terminalId ?? (sEntryId !== null ? `term:${String(sEntryId)}` : null);
         if (streamKey !== null) {
             seenStreamKeys.add(streamKey);
+            const existing =
+                internals.activeStreams.get(streamKey) ??
+                [...internals.activeStreams.values()].find(
+                    (st) =>
+                        (terminalId !== null && st.terminalIds.includes(terminalId)) ||
+                        (sTarget !== null && st.target === sTarget) ||
+                        (sEntryId !== null && st.entryId === sEntryId),
+                );
+            if (existing !== undefined && existing.key !== streamKey) {
+                internals.activeStreams.delete(existing.key);
+            }
             const derivedOp =
-                typeof s.op === "string" && s.op.length > 0
+                typeof s?.op === "string" && s.op.length > 0
                     ? s.op
-                    : sTarget !== null && sTarget.includes("://")
-                      ? sTarget.slice(0, sTarget.indexOf("://"))
-                      : "sh";
+                    : existing?.op ??
+                      (sTarget !== null && sTarget.includes("://")
+                          ? sTarget.slice(0, sTarget.indexOf("://"))
+                          : "sh");
             if (!(derivedOp.toLowerCase() in OPERATION_GLYPH_MAP)) {
-                const existing =
-                    internals.activeStreams.get(streamKey) ??
-                    [...internals.activeStreams.values()].find(
-                        (st) =>
-                            (sTarget !== null && st.target === sTarget) ||
-                            (sEntryId !== null && st.entryId === sEntryId),
-                    );
-                if (existing !== undefined && existing.key !== streamKey) {
-                    internals.activeStreams.delete(existing.key);
-                }
                 const sAside =
-                    typeof s.aside === "string" && s.aside.trim().length > 0
+                    typeof s?.aside === "string" && s.aside.trim().length > 0
                         ? s.aside.trim()
                         : null;
                 const parsedOpenedAt =
-                    typeof s.openedAt === "string" && s.openedAt.length > 0
+                    typeof s?.openedAt === "string" && s.openedAt.length > 0
                         ? Date.parse(s.openedAt)
                         : Number.NaN;
                 const sOpenedAtMs = Number.isFinite(parsedOpenedAt) ? parsedOpenedAt : null;
+                const nextTerminalIds =
+                    terminalId !== null
+                        ? [...new Set([...(existing?.terminalIds ?? []), terminalId])]
+                        : (existing?.terminalIds ?? (sEntryId !== null ? [`term:${String(sEntryId)}`] : []));
                 internals.activeStreams.set(streamKey, {
                     key: streamKey,
                     entryId: sEntryId ?? existing?.entryId ?? null,
-                    terminalIds:
-                        existing?.terminalIds ??
-                        (sEntryId !== null ? [`term:${String(sEntryId)}`] : []),
-                    op:
-                        typeof s.op === "string" && s.op.length > 0
-                            ? s.op
-                            : (existing?.op ?? derivedOp),
+                    terminalIds: nextTerminalIds,
+                    op: derivedOp,
                     target: sTarget ?? existing?.target ?? streamKey,
                     aside: sAside ?? existing?.aside ?? null,
                     startedAt: existing?.startedAt ?? sOpenedAtMs ?? Date.now(),
                     openedTurn:
-                        typeof s.turnSeq === "number"
+                        typeof s?.turnSeq === "number"
                             ? s.turnSeq
                             : (existing?.openedTurn ?? state.turns),
                     survivedTurn: true,
@@ -520,15 +570,28 @@ const ingestStatusStreams = (
             }
         }
     }
+
+    state.openStreams = streamCount;
     for (const [k, st] of [...internals.activeStreams.entries()]) {
         const matched =
             seenStreamKeys.has(k) ||
             seenStreamTargets.has(st.target) ||
+            st.terminalIds.some((id) => seenTerminalIds.has(id)) ||
             (st.entryId !== null && seenStreamEntryIds.has(st.entryId));
         if (!matched) {
             internals.activeStreams.delete(k);
         }
     }
+
+    if (!hasDescendantsMeta) {
+        state.activeChildren = seenActiveWorkers.size;
+        for (const key of [...internals.activeWorkers.keys()]) {
+            if (!seenActiveWorkers.has(key)) {
+                internals.activeWorkers.delete(key);
+            }
+        }
+    }
+    void sawSubagentItem;
 };
 
 export const buildPresenterStatusBar = (

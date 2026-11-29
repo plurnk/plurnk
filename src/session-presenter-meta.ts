@@ -545,7 +545,7 @@ export const buildPresenterStatusBar = (
     const effectiveStatus =
         statusCodeOverride ?? (isActiveLifecycle ? undefined : (state.lastLoopStatus ?? undefined));
     const glyph = state.disconnected
-        ? "🔌"
+        ? "⚡"
         : state.lifecycle === "idle" && effectiveStatus === undefined
           ? "idle"
           : lifecycleGlyphFor(state.lifecycle, effectiveStatus);
@@ -635,7 +635,7 @@ export const buildPresenterStatusBar = (
             typeof state.activity.percent === "number"
                 ? ` ${String(Math.round(state.activity.percent))}%`
                 : "";
-        baseParts.push(`🔎 ${state.activity.phase}${pct}`);
+        baseParts.push(`🔍 ${state.activity.phase}${pct}`);
     }
 
     const formattedStatusLine = baseParts.join(" · ");

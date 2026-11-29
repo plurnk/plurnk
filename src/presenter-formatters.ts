@@ -3,7 +3,7 @@
 
 export const OPERATION_GLYPH_MAP: Readonly<Record<string, string>> = {
     note: "🗒️",
-    find: "🔎",
+    find: "🔍",
     read: "📖",
     edit: "📝",
     copy: "🖨️",

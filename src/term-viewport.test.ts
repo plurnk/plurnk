@@ -1914,7 +1914,7 @@ test("{§cli-rendering} {§cli-session-status}: Up-arrow prompt history retains 
         for (const res of [...sseResponses]) {
             res.end();
         }
-        await waitUntil(() => termWrites.slice(beforeDisconnect).join("").includes("🔌"));
+        await waitUntil(() => termWrites.slice(beforeDisconnect).join("").includes("⚡"));
 
         const beforeReconnectPrompt = termWrites.length;
         inputCallback!("trigger reconnect");

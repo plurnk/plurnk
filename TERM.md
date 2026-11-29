@@ -17,7 +17,7 @@ Thin ACP v2 terminal client for [`plurnk-service`](https://github.com/plurnk/plu
 | `#turn` | Active turn responses. |
 | `#live` | `TailText` while a loop runs (collapses to `0` lines when idle): up to 3 whole-line rolling reasoning lines (`💭 ` on line 1, 3-space indent on lines 2–3, cleared on turn settlement) plus 1 active streams/sessions strip (`<glyph> <op> (<target>) <elapsed> · ...`). |
 | `#input` | Multiline `Editor` composer or inline `SelectList` / `Editor` proposal and question review (`Escape` returns to untouched composer; `/review` reopens, [inline review](SPEC.md#cli-inline-review-5-proposal-review-ownership-tool-acceptance-and-questions)). |
-| `#status` | Single-line muted footer truncated with `…` to terminal width: `place → lifecycle → model → elapsed → spend → activity` (`⌛︎` active, `🧮` indexing, `🔎` search). |
+| `#status` | Single-line muted footer truncated with `…` to terminal width: `place → lifecycle → model → elapsed → spend → activity` (`⌛︎` active, `🧮` indexing, `🔍` search). |
 
 ## Controls & colour
 

@@ -60,7 +60,7 @@ test("{§cli-rendering} {§cli-session-status} {§cli-model-selection}: SessionP
     assert.equal(presenter.lifecycle, "running");
     assert.equal(presenter.disconnected, false);
 
-    // Problem notice marks presenter disconnected with 🔌 in status line ({§cli-session-status})
+    // Problem notice marks presenter disconnected with ⚡ in status line ({§cli-session-status})
     const problemFrames = presenter.apply({
         sessionUpdate: "notice",
         severity: "error",
@@ -82,18 +82,18 @@ test("{§cli-rendering} {§cli-session-status} {§cli-model-selection}: SessionP
         assert.equal(problemFrames[0].formatted, "❌ problem:Service stopping — The PLURNK service is shutting down.");
     }
     assert.equal(presenter.disconnected, true);
-    assert.match(presenter.lastStatusLine, /^🔌 /u);
+    assert.match(presenter.lastStatusLine, /^⚡ /u);
 
     // Next turn start clears disconnected state
     presenter.markTurnStart(2000);
     assert.equal(presenter.disconnected, false);
-    assert.doesNotMatch(presenter.buildStatusBar().formattedStatusLine, /🔌/u);
+    assert.doesNotMatch(presenter.buildStatusBar().formattedStatusLine, /⚡/u);
 
-    // Explicit markDisconnected sets 🔌
+    // Explicit markDisconnected sets ⚡
     const discBar = presenter.markDisconnected();
     assert.equal(presenter.disconnected, true);
-    assert.equal(discBar.lifecycleGlyph, "🔌");
-    assert.match(discBar.formattedStatusLine, /^🔌 /u);
+    assert.equal(discBar.lifecycleGlyph, "⚡");
+    assert.match(discBar.formattedStatusLine, /^⚡ /u);
 
     // State update clears disconnected state and emits status_bar on idle
     const idleFrames = presenter.apply({

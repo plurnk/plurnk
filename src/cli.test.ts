@@ -153,7 +153,7 @@ test("{§cli-rendering} {§cli-markdown-projection} {§cli-color-policy}: waterf
     // Operation glyphs ({§cli-rendering})
     assert.equal(operationGlyphFor("read"), "📖");
     assert.equal(operationGlyphFor("edit"), "📝");
-    assert.equal(operationGlyphFor("find"), "🔎");
+    assert.equal(operationGlyphFor("find"), "🔍");
     assert.equal(operationGlyphFor("note"), "🗒️");
     assert.equal(operationGlyphFor("work"), "🐜");
     assert.equal(operationGlyphFor("fork"), "🔱");

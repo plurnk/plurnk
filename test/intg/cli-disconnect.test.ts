@@ -381,7 +381,7 @@ test(
 );
 
 test(
-    "{§cli-session-status} {§cli-rendering}: Term viewport surfaces 🔌 on disconnect, diagnoses a stopping daemon once, and preserves a completed loop summary without duplication",
+    "{§cli-session-status} {§cli-rendering}: Term viewport surfaces ⚡ on disconnect, diagnoses a stopping daemon once, and preserves a completed loop summary without duplication",
     async () => {
         for (const phase of ["active", "idle"] as const) {
             const phaseReached = Promise.withResolvers<void>();
@@ -527,7 +527,7 @@ test(
 
                 const out = getStdout();
                 const err = getStderr();
-                assert.match(out, /🔌/u, `${phase}: status line surfaces 🔌 when stream disconnects`);
+                assert.match(out, /⚡/u, `${phase}: status line surfaces ⚡ when stream disconnects`);
                 assert.equal(
                     out.match(/⛔ The service is shutting down\./gu)?.length ?? 0,
                     1,

@@ -13,11 +13,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("{§cli-rendering} record-demo renders ANSI color, wide glyphs, and cursor cells from @xterm/headless (#261)", async () => {
     const term = new Terminal({ cols: 24, rows: 2, allowProposedApi: true });
-    await new Promise((r) => term.write("\x1b[1;32m🔎\x1b[0m \x1b[2mfind\x1b[0m 漢", r));
+    await new Promise((r) => term.write("\x1b[1;32m🔍\x1b[0m \x1b[2mfind\x1b[0m 漢", r));
     const htmlWithCursor = renderXtermRowsHtml(term, true);
     assert.match(htmlWithCursor, /font-weight:700/u);
     assert.match(htmlWithCursor, /display:inline-block;width:2ch/u);
-    assert.match(htmlWithCursor, /🔎/u);
+    assert.match(htmlWithCursor, /🔍/u);
     assert.match(htmlWithCursor, /rgba\(230,237,243,0\.62\)/u);
     assert.match(htmlWithCursor, /background:#58a6ff/u);
 

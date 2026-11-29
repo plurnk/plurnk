@@ -1239,7 +1239,7 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
                 screenLines.push(line);
             }
             const readIdx = screenLines.findIndex((l) => l.startsWith("📖 (file:///tmp/test.txt)"));
-            const findIdx = screenLines.findIndex((l) => l.startsWith("🔎 (workspace:///*)"));
+            const findIdx = screenLines.findIndex((l) => l.startsWith("🔍 (workspace:///*)"));
             assert.ok(readIdx >= 0 && findIdx >= 0, `Expected READ and FIND rows on screen:\n${screenLines.join("\n")}`);
             assert.equal(findIdx, readIdx + 1, "Consecutive READ and FIND rows must have zero blank lines between them");
             assert.ok(!screenLines.some((l) => l.includes('[{"path":"workspace:///notes/**"}]')), "FIND result body must not be shown");

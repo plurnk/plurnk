@@ -761,7 +761,10 @@
       },
       "isStateUpdate": {
         "posture": "native",
-        "evidence": ["src/session-presenter.ts — running/requires_action/idle lifecycle and status_bar"]
+        "evidence": [
+          "src/acp-session.ts — AcpSession.applyUpdate state, stopReason, usage, and background sync",
+          "src/session-presenter.ts — running/requires_action/idle lifecycle, background work, and status_bar"
+        ]
       },
       "isToolCallContentChunk": {
         "posture": "ignored",
@@ -847,9 +850,10 @@
         ]
       },
       "isCursorUpdate": {
-        "posture": "ignored",
+        "posture": "native",
         "evidence": [
-          "src/session-presenter.ts — rollback and fork address log:/// coordinates directly; daemon emits no cursor_update"
+          "src/acp-session.ts — AcpSession.applyUpdate cursor_update anchor and capabilities sync",
+          "src/acp-client.ts — AcpClient.forkSession cursorId forwarding"
         ]
       },
       "isCustom": {

@@ -11,6 +11,7 @@ import {
 import {
     buildPresenterStatusBar,
     consumePresenterHistoryLostFrame,
+    ingestBackgroundWork,
     ingestPresenterMeta,
     promoteSurvivingStreams,
     resetLoopTurns,
@@ -491,6 +492,13 @@ export const projectStateUpdate = (
     const priorBaseOutputTokens = internals.turnBaseOutputTokens;
     const priorBaseCostUsd = internals.turnBaseCostUsd;
     ingestPresenterMeta(state, internals, update._meta as MetaRecord | undefined);
+    const hasDescendantsMeta = Array.isArray(
+        (update._meta as { plurnk?: { status?: { descendants?: unknown } } } | undefined)?.plurnk?.status
+            ?.descendants,
+    );
+    if ("background" in update && Array.isArray(update.background)) {
+        ingestBackgroundWork(state, internals, update.background, hasDescendantsMeta);
+    }
     if (applyEngineNoticeMeta(state, internals, update._meta, frames)) {
         return;
     }

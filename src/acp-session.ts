@@ -3,10 +3,13 @@
 // replay and live turns.
 
 import {
+    BackgroundWork,
     ContentBlock,
     SessionUpdate,
     StateUpdate,
     type AvailableCommand,
+    type CursorAnchor,
+    type CursorCapabilities,
     type NoticeSeverity,
     type PlanUpdateContent,
     type PromptSuggestion,
@@ -147,6 +150,13 @@ export interface AcpUsageSnapshot {
     readonly meta?: MetaRecord;
 }
 
+export interface AcpCursorState {
+    readonly cursorId: string;
+    anchor: CursorAnchor;
+    capabilities?: CursorCapabilities | null;
+    meta?: MetaRecord;
+}
+
 export type AcpSessionEventListener = (update: SessionUpdate, session: AcpSession) => void;
 
 export class AcpSession {
@@ -157,6 +167,7 @@ export class AcpSession {
     configOptions: SessionConfigOption[] = [];
     availableCommands: AvailableCommand[] = [];
     promptSuggestions: PromptSuggestion[] = [];
+    background: BackgroundWork[] = [];
     replayComplete = false;
     interactive: boolean | undefined = undefined;
     window: boolean | undefined = undefined;
@@ -167,6 +178,7 @@ export class AcpSession {
     readonly toolCalls = new Map<string, AcpToolCallState>();
     readonly terminals = new Map<string, AcpTerminalState>();
     readonly subagents = new Map<string, AcpSubagentState>();
+    readonly cursors = new Map<string, AcpCursorState>();
     #activeStreamMessage: AcpMessageItem | null = null;
     #replaying = false;
     #replayedMessagePrefix = new WeakMap<AcpMessageItem, string>();
@@ -671,9 +683,30 @@ export class AcpSession {
                 ...(update.description !== undefined ? { description: update.description } : {}),
                 meta: incomingMeta,
             });
+        } else if (SessionUpdate.isCursorUpdate(update)) {
+            let cursor = this.cursors.get(update.cursorId);
+            if (!cursor) {
+                if (update.anchor) {
+                    cursor = {
+                        cursorId: update.cursorId,
+                        anchor: update.anchor,
+                        ...(update.capabilities !== undefined ? { capabilities: update.capabilities } : {}),
+                        meta: patchMeta(undefined, update._meta),
+                    };
+                    this.cursors.set(update.cursorId, cursor);
+                }
+            } else {
+                if (update.capabilities !== undefined) {
+                    cursor.capabilities = update.capabilities;
+                }
+                cursor.meta = patchMeta(cursor.meta, update._meta);
+            }
         } else if (SessionUpdate.isStateUpdate(update)) {
             this.#activeStreamMessage = null;
             this.state = update.state;
+            if (Array.isArray(update.background)) {
+                this.background = [...update.background];
+            }
             this.lastStateMeta = patchMeta(
                 undefined,
                 (update as { _meta?: Record<string, unknown> | null })._meta,

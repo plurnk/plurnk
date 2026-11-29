@@ -955,6 +955,7 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
         });
 
         const forked = await client.forkSession("1#session1", "/tmp/ws", {
+            cursorId: "after:1/2/3",
             systemPrompt: {
                 mode: "append",
                 content: [{ type: "text", text: "Extra role" }],
@@ -964,6 +965,7 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
         assert.deepEqual(observedForkParams, {
             sessionId: "1#session1",
             cwd: "/tmp/ws",
+            cursorId: "after:1/2/3",
             systemPrompt: {
                 mode: "append",
                 content: [{ type: "text", text: "Extra role" }],
@@ -1003,8 +1005,32 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
             suggestions: [{ prompt: [{ type: "text", text: "Run $triage on CI" }] }],
         });
         assert.equal(session.promptSuggestions.length, 1);
-        session.applyUpdate({ sessionUpdate: "state_update", state: "running" });
+        session.applyUpdate({
+            sessionUpdate: "cursor_update",
+            cursorId: "after:1/1/1",
+            anchor: { type: "agent_message", messageId: "1/1/1", position: "after" },
+            capabilities: { fork: {} },
+            _meta: { turn: 1, tag: "a" },
+        });
+        session.applyUpdate({
+            sessionUpdate: "cursor_update",
+            cursorId: "after:1/1/1",
+            capabilities: null,
+            _meta: { tag: null, extra: true },
+        });
+        assert.deepEqual(session.cursors.get("after:1/1/1"), {
+            cursorId: "after:1/1/1",
+            anchor: { type: "agent_message", messageId: "1/1/1", position: "after" },
+            capabilities: null,
+            meta: { turn: 1, extra: true },
+        });
+        session.applyUpdate({
+            sessionUpdate: "state_update",
+            state: "running",
+            background: [{ type: "terminal", terminalId: "term:9" }],
+        });
         assert.equal(session.promptSuggestions.length, 0);
+        assert.deepEqual(session.background, [{ type: "terminal", terminalId: "term:9" }]);
 
         const skillCompletion = await completeInput(
             "Please run $tr",

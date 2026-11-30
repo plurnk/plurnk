@@ -149,6 +149,15 @@ export interface PlurnkActionMap {
         Record<string, never>,
         { readonly catalog: Record<string, unknown>; readonly service: Record<string, unknown> } & Record<string, unknown>
     >;
+    readonly "service.quiescence": PlurnkActionEntry<
+        Record<string, never>,
+        {
+            readonly idle: boolean;
+            readonly idleSince: string | null;
+            readonly blockers: readonly string[];
+            readonly nextWakeAt: string | null;
+        } & Record<string, unknown>
+    >;
     readonly "service.config.list": PlurnkActionEntry<Record<string, unknown>, Record<string, unknown>>;
     readonly "service.config.set": PlurnkActionEntry<
         { readonly key: string; readonly value: string },
@@ -565,6 +574,7 @@ export const ACP_ACTION_KINDS = [
     "models.list",
     "models.providers",
     "service.update",
+    "service.quiescence",
     "service.config.list",
     "service.config.set",
     "service.config.unset",

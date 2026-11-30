@@ -491,6 +491,53 @@ test("{§cli-conformance}: PlurnkActionMap and ACP_ACTION_KINDS match conformanc
     assert.deepEqual(typedKinds, ledgerKinds);
 });
 
+test("{§cli-conformance}: AcpClient.action dispatches service.quiescence and projects daemon idle readiness (#295)", async () => {
+    const agentApp = createAcpAgent({ name: "mock-quiescence-service" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "10.0.1" },
+            capabilities: {},
+        }))
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as { kind: string },
+            async ({ params }) => {
+                assert.equal(params.kind, "service.quiescence");
+                return {
+                    idle: true,
+                    idleSince: "2026-11-30T00:00:00.000Z",
+                    blockers: [],
+                    nextWakeAt: "2026-11-30T01:00:00.000Z",
+                };
+            },
+        );
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const client = new AcpClient({
+        url: `http://127.0.0.1:${String(addr.port)}/acp`,
+    });
+    try {
+        await client.connect();
+        const quiescence = await client.action("service.quiescence", {});
+        assert.deepEqual(quiescence, {
+            idle: true,
+            idleSince: "2026-11-30T00:00:00.000Z",
+            blockers: [],
+            nextWakeAt: "2026-11-30T01:00:00.000Z",
+        });
+    } finally {
+        client.close();
+        await acpServer.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+});
+
 test("{§cli-conformance}: AcpSession.applyUpdate upserts matching messageId items in place across interleaved chunks and full message updates (#236)", () => {
     const session = new AcpSession("1#session1");
 

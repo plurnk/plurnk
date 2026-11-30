@@ -29,6 +29,11 @@
       "evidence": ["src/cli.test.ts — service and model catalog update"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation"]
     },
+    "service.quiescence": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — daemon quiescence readiness probe"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
     "service.config.list": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/acp-client.test.ts — daemon configuration plane"],

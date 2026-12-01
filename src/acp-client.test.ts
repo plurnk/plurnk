@@ -538,6 +538,57 @@ test("{§cli-conformance}: AcpClient.action dispatches service.quiescence and pr
     }
 });
 
+test("{§cli-conformance}: AcpClient.action dispatches session.config.{list,set,unset} with session context (#296)", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const agentApp = createAcpAgent({ name: "mock-session-config-service" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "10.0.1" },
+            capabilities: {},
+        }))
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as Record<string, unknown>,
+            async ({ params }) => {
+                received.push(params);
+                if (params.kind === "session.config.list") {
+                    return { scope: "session", entries: [], allowlist: [] };
+                }
+                return { scope: "session", key: "PLURNK_SERVICE_PROPOSALS", entry: null, removed: params.kind === "session.config.unset" };
+            },
+        );
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const client = new AcpClient({
+        url: `http://127.0.0.1:${String(addr.port)}/acp`,
+    });
+    try {
+        await client.connect();
+        const ctx = { workspace: "demo", session: "alpha" };
+        await client.action("session.config.list", {}, ctx);
+        await client.action("session.config.set", { key: "PLURNK_SERVICE_PROPOSALS", value: "accept" }, ctx);
+        await client.action("session.config.unset", { key: "PLURNK_SERVICE_PROPOSALS" }, ctx);
+        assert.deepEqual(
+            received.map((r) => [r.kind, r.workspace, r.session]),
+            [
+                ["session.config.list", "demo", "alpha"],
+                ["session.config.set", "demo", "alpha"],
+                ["session.config.unset", "demo", "alpha"],
+            ],
+        );
+    } finally {
+        client.close();
+        await acpServer.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+});
+
 test("{§cli-conformance}: AcpSession.applyUpdate upserts matching messageId items in place across interleaved chunks and full message updates (#236)", () => {
     const session = new AcpSession("1#session1");
 

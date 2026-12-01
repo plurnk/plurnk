@@ -64,6 +64,21 @@
       "evidence": ["src/acp-client.test.ts — workspace configuration plane"],
       "dimensions": ["admission", "projection", "success", "failure", "durability"]
     },
+    "session.config.list": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session configuration plane"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "session.config.set": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session configuration plane"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.config.unset": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session configuration plane"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
     "workspace.list": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — workspace listing"],

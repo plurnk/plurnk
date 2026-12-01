@@ -170,6 +170,12 @@ export interface PlurnkActionMap {
         Record<string, unknown>
     >;
     readonly "workspace.config.unset": PlurnkActionEntry<{ readonly key: string }, Record<string, unknown>>;
+    readonly "session.config.list": PlurnkActionEntry<Record<string, unknown>, Record<string, unknown>>;
+    readonly "session.config.set": PlurnkActionEntry<
+        { readonly key: string; readonly value: string },
+        Record<string, unknown>
+    >;
+    readonly "session.config.unset": PlurnkActionEntry<{ readonly key: string }, Record<string, unknown>>;
     readonly "workspace.list": PlurnkActionEntry<
         { readonly archived?: boolean; readonly includeArchived?: boolean },
         { readonly workspaces: ReadonlyArray<Record<string, unknown>> } & Record<string, unknown>
@@ -581,6 +587,9 @@ export const ACP_ACTION_KINDS = [
     "workspace.config.list",
     "workspace.config.set",
     "workspace.config.unset",
+    "session.config.list",
+    "session.config.set",
+    "session.config.unset",
     "workspace.list",
     "workspace.create",
     "workspace.attach",

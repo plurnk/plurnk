@@ -420,11 +420,10 @@ test("{§cli-subcommands} {§cli-configuration-source} {§cli-interactive-comman
                         percent: 85,
                         reclaimableBytes: 512_000,
                         breakdown: {
-                            databaseBytes: 4_000_000,
-                            freelistBytes: 512_000,
-                            walBytes: 500_000,
-                            stateBytes: 1_000_000,
                             filesBytes: 3_000_000,
+                            extendedBytes: 2_500_000,
+                            sessionsBytes: 2_000_000,
+                            otherBytes: 1_000_000,
                         },
                         workspace: { name: "ws1", totalBytes: 3_500_000, quotaBytes: null, percent: null },
                         largest: [{ kind: "file", workspace: "ws1", path: "archive.bin", bytes: 2_000_000 }],
@@ -585,6 +584,7 @@ process.exit(0);\n`,
         const storageStatusOut = await captureProcessOutput(() => runCliStorage("status", baseOpts));
         assert.equal(storageStatusOut.result, 0);
         assert.match(storageStatusOut.stdout, /Storage:.*\[pressure\]/u);
+        assert.match(storageStatusOut.stdout, /Files .* · Extended .* · Sessions .* · Other /u);
         assert.match(storageStatusOut.stdout, /archive\.bin/u);
         const storageReclaimOut = await captureProcessOutput(() => runCliStorage("reclaim", baseOpts));
         assert.equal(storageReclaimOut.result, 0);

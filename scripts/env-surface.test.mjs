@@ -46,6 +46,8 @@ const ARGUMENTS = new Map([
     ["provider", "an argument of `models`"],
     ["all", "an argument of `models`"],
     ["width", "an argument of `render`"],
+    ["delete-files", "an argument of `workspace delete`"],
+    ["keep-files", "an argument of `workspace delete`"],
 ]);
 
 // Numeric constants whose names confess duration, size, count, or pacing, and why each is mechanism.

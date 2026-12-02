@@ -491,6 +491,88 @@ test("{§cli-conformance}: PlurnkActionMap and ACP_ACTION_KINDS match conformanc
     assert.deepEqual(typedKinds, ledgerKinds);
 });
 
+test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,read,write,move,delete,untrack} (#300)", async () => {
+    const received: Array<{ kind: string; workspaceId?: number; params?: Record<string, unknown> }> = [];
+    const rev1 = { hash: "h1", fingerprint: "1:10:1" };
+    const rev2 = { hash: "h2", fingerprint: "1:12:2" };
+    const agentApp = createAcpAgent({ name: "mock-workspace-files-service" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "10.0.1" },
+            capabilities: {},
+        }))
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as { kind: string; workspaceId?: number; params?: Record<string, unknown> },
+            async ({ params }) => {
+                received.push(params);
+                switch (params.kind) {
+                    case "workspace.files.list":
+                        return { projectRootKind: "project", items: [], offset: 0, total: 0 };
+                    case "workspace.files.read":
+                        return { path: "README.md", mimetype: "text/markdown", sizeBytes: 10, writable: true, revision: rev1, content: "# Bylaws\n" };
+                    case "workspace.files.write":
+                        return { path: "README.md", created: false, sizeBytes: 12, mimetype: "text/markdown", revision: rev2 };
+                    case "workspace.files.move":
+                        return { from: "README.md", to: "DOCS.md", sizeBytes: 12, mimetype: "text/markdown", revision: rev2 };
+                    case "workspace.files.untrack":
+                        return { path: "DOCS.md", mode: "excluded" };
+                    case "workspace.files.delete":
+                        return { path: "DOCS.md", reclaimedBytes: 12 };
+                    default:
+                        throw new Error(`unexpected action: ${params.kind}`);
+                }
+            },
+        );
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const client = new AcpClient({ url: `http://127.0.0.1:${String(addr.port)}/acp` });
+    try {
+        await client.connect();
+        const listed = await client.action("workspace.files.list", { prefix: "docs/" }, { workspaceId: 1 });
+        assert.equal(listed.projectRootKind, "project");
+        const read = await client.action("workspace.files.read", { path: "README.md" }, { workspaceId: 1 });
+        assert.equal(read.revision.hash, "h1");
+        const written = await client.action(
+            "workspace.files.write",
+            { path: "README.md", content: "# Bylaws v2\n", expectedRevision: rev1 },
+            { workspaceId: 1 },
+        );
+        assert.equal(written.revision.hash, "h2");
+        const moved = await client.action(
+            "workspace.files.move",
+            { from: "README.md", to: "DOCS.md", expectedRevision: rev2 },
+            { workspaceId: 1 },
+        );
+        assert.equal(moved.to, "DOCS.md");
+        const untracked = await client.action("workspace.files.untrack", { path: "DOCS.md" }, { workspaceId: 1 });
+        assert.equal(untracked.mode, "excluded");
+        const deleted = await client.action("workspace.files.delete", { path: "DOCS.md" }, { workspaceId: 1 });
+        assert.equal(deleted.reclaimedBytes, 12);
+        assert.deepEqual(
+            received.map((r) => r.kind),
+            [
+                "workspace.files.list",
+                "workspace.files.read",
+                "workspace.files.write",
+                "workspace.files.move",
+                "workspace.files.untrack",
+                "workspace.files.delete",
+            ],
+        );
+    } finally {
+        client.close();
+        await acpServer.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+});
+
 test("{§cli-conformance}: AcpClient.action dispatches service.quiescence and projects daemon idle readiness (#295)", async () => {
     const agentApp = createAcpAgent({ name: "mock-quiescence-service" })
         .onRequest(methods.agent.initialize, async () => ({

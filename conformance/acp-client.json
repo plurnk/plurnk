@@ -150,6 +150,36 @@
       "evidence": ["src/cli-subcommands.test.ts — permanent workspace deletion"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation", "durability"]
     },
+    "workspace.files.list": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file listing"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "workspace.files.read": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file UTF-8 read"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "workspace.files.write": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file optimistic write"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "workspace.files.move": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file move and rename"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "workspace.files.delete": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file deletion"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "workspace.files.untrack": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace project-file membership untrack"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
     "session.rollback": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — session rollback"],

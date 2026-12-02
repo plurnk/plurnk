@@ -254,6 +254,72 @@ export interface PlurnkActionMap {
         { readonly deleteFiles?: boolean } & Record<string, unknown>,
         { readonly id: number; readonly deletedFiles: boolean; readonly reclaimedBytes: number } & Record<string, unknown>
     >;
+    readonly "workspace.files.list": PlurnkActionEntry<
+        {
+            readonly prefix?: string;
+            readonly query?: string;
+            readonly offset?: number;
+            readonly limit?: number;
+        } & Record<string, unknown>,
+        {
+            readonly projectRootKind: "headless" | "project";
+            readonly items: ReadonlyArray<Record<string, unknown>>;
+            readonly offset: number;
+            readonly total: number;
+            readonly nextOffset?: number;
+        } & Record<string, unknown>
+    >;
+    readonly "workspace.files.read": PlurnkActionEntry<
+        { readonly path: string } & Record<string, unknown>,
+        {
+            readonly path: string;
+            readonly mimetype: string;
+            readonly sizeBytes: number;
+            readonly writable: boolean;
+            readonly revision: { readonly hash: string | null; readonly fingerprint: string };
+            readonly content: string;
+        } & Record<string, unknown>
+    >;
+    readonly "workspace.files.write": PlurnkActionEntry<
+        {
+            readonly path: string;
+            readonly content: string;
+            readonly expectedRevision?: { readonly hash: string | null; readonly fingerprint: string };
+            readonly createOnly?: boolean;
+        } & Record<string, unknown>,
+        {
+            readonly path: string;
+            readonly created: boolean;
+            readonly sizeBytes: number;
+            readonly mimetype: string;
+            readonly revision: { readonly hash: string | null; readonly fingerprint: string };
+        } & Record<string, unknown>
+    >;
+    readonly "workspace.files.move": PlurnkActionEntry<
+        {
+            readonly from: string;
+            readonly to: string;
+            readonly expectedRevision?: { readonly hash: string | null; readonly fingerprint: string };
+        } & Record<string, unknown>,
+        {
+            readonly from: string;
+            readonly to: string;
+            readonly sizeBytes: number;
+            readonly mimetype: string;
+            readonly revision: { readonly hash: string | null; readonly fingerprint: string };
+        } & Record<string, unknown>
+    >;
+    readonly "workspace.files.delete": PlurnkActionEntry<
+        {
+            readonly path: string;
+            readonly expectedRevision?: { readonly hash: string | null; readonly fingerprint: string };
+        } & Record<string, unknown>,
+        { readonly path: string; readonly reclaimedBytes: number } & Record<string, unknown>
+    >;
+    readonly "workspace.files.untrack": PlurnkActionEntry<
+        { readonly path: string } & Record<string, unknown>,
+        { readonly path: string; readonly mode: "removed-rule" | "excluded" } & Record<string, unknown>
+    >;
     readonly "session.rollback": PlurnkActionEntry<
         { readonly to: string } & Record<string, unknown>,
         {
@@ -619,6 +685,12 @@ export const ACP_ACTION_KINDS = [
     "workspace.rename",
     "workspace.archive",
     "workspace.delete",
+    "workspace.files.list",
+    "workspace.files.read",
+    "workspace.files.write",
+    "workspace.files.move",
+    "workspace.files.delete",
+    "workspace.files.untrack",
     "session.rollback",
     "entry.read",
     "op.exec",

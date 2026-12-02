@@ -8,6 +8,7 @@ const checks = [
     ["zsh", "-n", "dist/posix/completions/_plurnk"],
     ["fish", "--no-config", "-n", "dist/posix/completions/plurnk.fish"],
     ["shellcheck", "-s", "bash", "dist/posix/completions/plurnk.bash"],
+    ["desktop-file-validate", "dist/posix/applications/plurnk.desktop"],
 ];
 
 export const checkPosix = () => checks.map(([command, ...args]) => {

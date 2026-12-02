@@ -15,6 +15,31 @@ test("[{§cli-interactive-command-discovery}] the shipped manual has a dated sec
     assert.match(manual, /^\.TH PLURNK 1 "\d{4}-\d{2}-\d{2}" "plurnk [^"]+" "User Commands"\n/u);
 });
 
+test("[{§cli-interactive-command-discovery}] generated desktop entry and hicolor icons are packaged cleanly", async () => {
+    const desktop = await readFile(resolve(root, "dist/posix/applications/plurnk.desktop"), "utf8");
+    assert.match(desktop, /^\[Desktop Entry\]\n/u);
+    assert.match(desktop, /^Exec=plurnk web --app$/mu);
+    assert.match(desktop, /^Icon=plurnk$/mu);
+    assert.match(desktop, /^Terminal=false$/mu);
+    assert.match(desktop, /^\[Desktop Action open-browser\]$/mu);
+    assert.match(desktop, /^Exec=plurnk web$/mu);
+
+    const svg = await readFile(resolve(root, "dist/posix/icons/hicolor/scalable/apps/plurnk.svg"), "utf8");
+    assert.match(svg, /^<svg\b/u);
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const rel of [
+        "dist/posix/icons/hicolor/192x192/apps/plurnk.png",
+        "dist/posix/icons/hicolor/512x512/apps/plurnk.png",
+    ]) {
+        const bytes = await readFile(resolve(root, rel));
+        assert.deepEqual(bytes.subarray(0, pngSignature.byteLength), pngSignature, `${rel} is valid PNG`);
+    }
+    const notice = await readFile(resolve(root, "dist/posix/icons/hicolor/NOTO-NOTICE.txt"), "utf8");
+    assert.match(notice, /Apache License/u);
+    const license = await readFile(resolve(root, "dist/posix/icons/hicolor/APACHE-2.0.txt"), "utf8");
+    assert.match(license, /Apache License/u);
+});
+
 for (const result of checks) {
     test(`[{§cli-interactive-command-discovery}] generated artifacts pass ${result.command}`, {
         skip: result.missing ? `${result.command} is not installed; npm run test:posix requires every checker` : false,

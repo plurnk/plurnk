@@ -33,6 +33,7 @@ import {
     runCliScript,
     runCliStorage,
     runCliUpdate,
+    runCliWeb,
     runCliWorkspace,
     runInteractiveSession,
 } from "./cli-runner.ts";
@@ -191,6 +192,20 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             exitCode = await runCliConfig(positionals[1], positionals[2], common);
         } else if (first === "update") {
             exitCode = await runCliUpdate(common);
+        } else if (first === "web") {
+            if (positionals.length > 1) {
+                throw usageError(
+                    "Unexpected argument",
+                    `plurnk web accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
+                );
+            }
+            exitCode = await runCliWeb(
+                {
+                    ...(parsed.values.app === true ? { app: true } : {}),
+                    ...(parsed.values["print-url"] === true ? { printUrl: true } : {}),
+                },
+                common,
+            );
         } else if (first === "storage") {
             exitCode = await runCliStorage(positionals[1], common);
         } else if (first === "models") {

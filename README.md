@@ -33,11 +33,14 @@ attached local or cloud client.
 
 Install with the POSIX installer (`git` plus `curl` or `wget`; reuses Node.js 26+
 on `PATH` when available, or installs an isolated SHA-256-verified Node.js 26
-runtime under `~/.local/share/plurnk/node` without modifying your system Node):
+runtime under `~/.local/share/plurnk/node` without modifying your system Node; on
+Linux and WSLg it also registers a `Plurnk` desktop launcher unless
+`PLURNK_INSTALL_DESKTOP=0`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
-plurnk
+plurnk        # interactive terminal
+plurnk web    # open browser UI (or `plurnk web --app` for a standalone window)
 ```
 
 If you already have Node.js 26+ and npm installed, you can also install via npm:

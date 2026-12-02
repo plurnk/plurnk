@@ -26,6 +26,8 @@ import {
 import {
     formatConfigOption,
     formatServiceUpdateResult,
+    formatStorageReclaimResult,
+    formatStorageStatus,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -41,6 +43,7 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliStorage,
     runCliUpdate,
     runCliWorkspace,
 } from "./cli-subcommands.ts";
@@ -65,6 +68,8 @@ export {
     formatFamilyRows,
     formatProposalDiffPreview,
     formatServiceUpdateResult,
+    formatStorageReclaimResult,
+    formatStorageStatus,
     matchesRuntimeAcceptance,
     openCliSession,
     openProcessStreams,
@@ -84,6 +89,7 @@ export {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliStorage,
     runCliUpdate,
     runCliWorkspace,
     runReplSession,

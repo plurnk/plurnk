@@ -31,6 +31,7 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliStorage,
     runCliUpdate,
     runCliWorkspace,
     runInteractiveSession,
@@ -190,6 +191,8 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             exitCode = await runCliConfig(positionals[1], positionals[2], common);
         } else if (first === "update") {
             exitCode = await runCliUpdate(common);
+        } else if (first === "storage") {
+            exitCode = await runCliStorage(positionals[1], common);
         } else if (first === "models") {
             const limitNum = typeof parsed.values.limit === "string"
                 ? Number.parseInt(parsed.values.limit, 10)
@@ -208,7 +211,19 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 common,
             );
         } else if (first === "workspace") {
-            exitCode = await runCliWorkspace(positionals[1], positionals[2], positionals[3], common);
+            const deleteFilesFlag = parsed.values["delete-files"] === true;
+            const keepFilesFlag = parsed.values["keep-files"] === true;
+            if (deleteFilesFlag && keepFilesFlag) {
+                throw usageError("Conflicting options", "--delete-files and --keep-files cannot be combined.");
+            }
+            const deleteFiles = deleteFilesFlag ? true : keepFilesFlag ? false : undefined;
+            exitCode = await runCliWorkspace(
+                positionals[1],
+                positionals[2],
+                positionals[3],
+                common,
+                deleteFiles === undefined ? undefined : { deleteFiles },
+            );
         } else if (first === "log" && positionals[1] === "read") {
             const loopNum = typeof parsed.values.loop === "string" ? Number.parseInt(parsed.values.loop, 10) : undefined;
             const turnNum = typeof parsed.values.turn === "string" ? Number.parseInt(parsed.values.turn, 10) : undefined;

@@ -15,6 +15,8 @@ import type { CliCommonOptions } from "./cli-connection.ts";
 import {
     formatConfigOption,
     formatServiceUpdateResult,
+    formatStorageReclaimResult,
+    formatStorageStatus,
 } from "./cli-subcommands.ts";
 import { parseModelsArgs } from "./collection-commands.ts";
 import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
@@ -198,6 +200,25 @@ export const dispatchSlashCommand = async (
         if (cmd === "update") {
             const result = await client.action<Record<string, unknown>>("service.update", {});
             streams.stdout.write(`${formatServiceUpdateResult(result)}\n`);
+            return "continue";
+        }
+
+        if (cmd === "storage") {
+            const sub = (args[0] ?? "status").toLowerCase();
+            if (sub === "reclaim") {
+                const result = await client.action<Record<string, unknown>>("service.storage.reclaim", {});
+                streams.stdout.write(formatStorageReclaimResult(result));
+                return "continue";
+            }
+            if (sub === "status") {
+                const result = await client.action<Record<string, unknown>>("service.storage.status", {
+                    workspace: ctx.getWorkspace(),
+                    refresh: true,
+                });
+                streams.stdout.write(formatStorageStatus(result));
+                return "continue";
+            }
+            streams.stderr.write("Usage: /storage [status|reclaim]\n");
             return "continue";
         }
 

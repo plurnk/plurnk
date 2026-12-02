@@ -158,6 +158,18 @@ export interface PlurnkActionMap {
             readonly nextWakeAt: string | null;
         } & Record<string, unknown>
     >;
+    readonly "service.storage.status": PlurnkActionEntry<
+        {
+            readonly workspaceId?: number;
+            readonly workspace?: string;
+            readonly refresh?: boolean;
+        },
+        Record<string, unknown>
+    >;
+    readonly "service.storage.reclaim": PlurnkActionEntry<
+        Record<string, never>,
+        Record<string, unknown>
+    >;
     readonly "service.config.list": PlurnkActionEntry<Record<string, unknown>, Record<string, unknown>>;
     readonly "service.config.set": PlurnkActionEntry<
         { readonly key: string; readonly value: string },
@@ -237,6 +249,10 @@ export interface PlurnkActionMap {
     readonly "workspace.archive": PlurnkActionEntry<
         { readonly archived?: boolean } & Record<string, unknown>,
         { readonly id: number; readonly archivedAt: string | null } & Record<string, unknown>
+    >;
+    readonly "workspace.delete": PlurnkActionEntry<
+        { readonly deleteFiles?: boolean } & Record<string, unknown>,
+        { readonly id: number; readonly deletedFiles: boolean; readonly reclaimedBytes: number } & Record<string, unknown>
     >;
     readonly "session.rollback": PlurnkActionEntry<
         { readonly to: string } & Record<string, unknown>,
@@ -581,6 +597,8 @@ export const ACP_ACTION_KINDS = [
     "models.providers",
     "service.update",
     "service.quiescence",
+    "service.storage.status",
+    "service.storage.reclaim",
     "service.config.list",
     "service.config.set",
     "service.config.unset",
@@ -600,6 +618,7 @@ export const ACP_ACTION_KINDS = [
     "workspace.share",
     "workspace.rename",
     "workspace.archive",
+    "workspace.delete",
     "session.rollback",
     "entry.read",
     "op.exec",

@@ -54,16 +54,20 @@ export const CLIENT_OPTIONS = {
     all: { type: "boolean" },
     offset: { type: "string" },
     width: { type: "string" },
+    "delete-files": { type: "boolean" },
+    "keep-files": { type: "boolean" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
        plurnk daemon [start|stop|restart|reload|status|config|...]
        plurnk update [--json]
+       plurnk storage [status|reclaim] [--workspace <name>] [--json]
        plurnk models [search...] [--provider <name>] [--all] [--offset <n>] [--limit <n>] [--json]
        plurnk workspace list [--json]
        plurnk workspace sessions <name> [--json]
        plurnk workspace rename <name> <newname> [--json]
+       plurnk workspace delete <name> [--delete-files|--keep-files] [--json]
        plurnk session [list|new|resume <id>|fork <id>|delete <id>] [--workspace <name>] [--json]
        plurnk config [<id> [<value>]] [--workspace <name>] [--session <name>] [--json]
        plurnk log read --workspace <name> [--session <name>]
@@ -207,15 +211,19 @@ options:
       --offset <n>        (models) catalog page offset (default 0)
       --width <n>         (render) output width in terminal columns (default: stdout
                           width when available, otherwise 80)
+      --delete-files      (workspace delete) remove workspace project files on disk
+      --keep-files        (workspace delete) keep workspace project files on disk
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
   update                  update the model catalog and show how to update Plurnk packages (service.update)
+  storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space (service.storage.*)
   models [search...]      list the bounded daemon model catalog (models.list)
   workspace list            list workspaces on the daemon (workspace.list)
   workspace sessions <name> list sessions in the named workspace (workspace.sessions)
   workspace rename <a> <b>  rename workspace <a> to <b> (workspace.rename — a workspace's
                           name is a mutable handle; sessions are immutable)
+  workspace delete <name>   permanently delete quiescent workspace <name> and reclaim space (workspace.delete)
   session [subcommand]      list, create, resume, fork, or delete sessions in the workspace
   config [<id> [<value>]]   inspect or set ACP session config options
   log read --workspace ...  read log entries from the named workspace's session

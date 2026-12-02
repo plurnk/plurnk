@@ -43,6 +43,7 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliStorage,
     runCliUpdate,
     runCliWorkspace,
 } from "./cli-subcommands.ts";
@@ -407,6 +408,31 @@ test("{§cli-subcommands} {§cli-configuration-source} {§cli-interactive-comman
                         catalog: { status: "updated", models: 42, providers: 5, addedModels: 3 },
                         service: { package: "@plurnk/plurnk-service", version: "8.0.0", artifact: "source" },
                     };
+                case "service.storage.status":
+                    return {
+                        state: "pressure",
+                        scope: "auto",
+                        quotaBytes: 10 * 1024 * 1024,
+                        usedBytes: 8_500_000,
+                        percent: 85,
+                        reclaimableBytes: 512_000,
+                        breakdown: {
+                            databaseBytes: 4_000_000,
+                            freelistBytes: 512_000,
+                            walBytes: 500_000,
+                            stateBytes: 1_000_000,
+                            filesBytes: 3_000_000,
+                        },
+                        workspace: { name: "ws1", totalBytes: 3_500_000, quotaBytes: null, percent: null },
+                        largest: [{ kind: "file", workspace: "ws1", path: "archive.bin", bytes: 2_000_000 }],
+                    };
+                case "service.storage.reclaim":
+                    return {
+                        bytesBefore: 8_500_000,
+                        bytesAfter: 7_900_000,
+                        reclaimedBytes: 600_000,
+                        status: { state: "normal" },
+                    };
                 case "models.list":
                     return {
                         total: 1,
@@ -431,6 +457,12 @@ test("{§cli-subcommands} {§cli-configuration-source} {§cli-interactive-comman
                     };
                 case "workspace.rename":
                     return { id: 1, name: String(req.params?.name ?? "ws2") };
+                case "workspace.delete":
+                    return {
+                        id: 1,
+                        deletedFiles: req.params?.deleteFiles === true,
+                        reclaimedBytes: 65_536,
+                    };
                 case "log.read":
                     return {
                         entries: [{ loopSeq: 1, turnSeq: 1, sequence: 1, op: "read", status: 200 }],
@@ -545,6 +577,33 @@ process.exit(0);\n`,
         const delOut = await captureProcessOutput(() => runCliDeleteSession("1#forked1", baseOpts));
         assert.match(delOut.stdout, /Deleted 1#forked1/u);
         assert.deepEqual(deletedIds, ["1#forked1"]);
+
+        // Storage & workspace delete subcommands (text + JSON + usage errors)
+        const storageStatusOut = await captureProcessOutput(() => runCliStorage("status", baseOpts));
+        assert.equal(storageStatusOut.result, 0);
+        assert.match(storageStatusOut.stdout, /Storage:.*\[pressure\]/u);
+        assert.match(storageStatusOut.stdout, /archive\.bin/u);
+        const storageReclaimOut = await captureProcessOutput(() => runCliStorage("reclaim", baseOpts));
+        assert.equal(storageReclaimOut.result, 0);
+        assert.match(storageReclaimOut.stdout, /Reclaimed.*normal/u);
+        const storageJsonOut = await captureProcessOutput(() => runCliStorage("status", { ...baseOpts, json: true }));
+        assert.equal(JSON.parse(storageJsonOut.stdout).state, "pressure");
+        const storageBadOut = await captureProcessOutput(() => runCliStorage("bogus", baseOpts));
+        assert.equal(storageBadOut.result, 64);
+
+        const wsDeleteOut = await captureProcessOutput(() =>
+            runCliWorkspace("delete", "ws1", undefined, baseOpts, { deleteFiles: true }),
+        );
+        assert.equal(wsDeleteOut.result, 0);
+        assert.match(wsDeleteOut.stdout, /Deleted workspace ws1.*files removed/u);
+        const wsDeleteJson = await captureProcessOutput(() =>
+            runCliWorkspace("delete", "ws1", undefined, { ...baseOpts, json: true }, { deleteFiles: false }),
+        );
+        assert.deepEqual(JSON.parse(wsDeleteJson.stdout), { id: 1, deletedFiles: false, reclaimedBytes: 65_536 });
+        const wsDeleteMissing = await captureProcessOutput(() =>
+            runCliWorkspace("delete", undefined, undefined, baseOpts),
+        );
+        assert.equal(wsDeleteMissing.result, 64);
 
         // Config subcommands (get, set select, set boolean, invalid id)
         const cfgAll = await captureProcessOutput(() => runCliConfig(undefined, undefined, baseOpts));

@@ -56,11 +56,14 @@ export const CLIENT_OPTIONS = {
     width: { type: "string" },
     "delete-files": { type: "boolean" },
     "keep-files": { type: "boolean" },
+    app: { type: "boolean" },
+    "print-url": { type: "boolean" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
        plurnk daemon [start|stop|restart|reload|status|config|...]
+       plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
        plurnk models [search...] [--provider <name>] [--all] [--offset <n>] [--limit <n>] [--json]
@@ -213,9 +216,12 @@ options:
                           width when available, otherwise 80)
       --delete-files      (workspace delete) remove workspace project files on disk
       --keep-files        (workspace delete) keep workspace project files on disk
+      --app               (web) open in a standalone Chromium-family app window when available
+      --print-url         (web) print the resolved web UI URL without opening a browser
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
+  web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
   update                  update the model catalog and show how to update Plurnk packages (service.update)
   storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space (service.storage.*)
   models [search...]      list the bounded daemon model catalog (models.list)

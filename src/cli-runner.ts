@@ -45,6 +45,7 @@ import {
     runCliScript,
     runCliStorage,
     runCliUpdate,
+    runCliWeb,
     runCliWorkspace,
 } from "./cli-subcommands.ts";
 import {
@@ -91,6 +92,7 @@ export {
     runCliScript,
     runCliStorage,
     runCliUpdate,
+    runCliWeb,
     runCliWorkspace,
     runReplSession,
     runTermViewport,

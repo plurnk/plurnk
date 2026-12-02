@@ -23,6 +23,39 @@ const detectDistPlatform = () => {
 const buildSyntheticPackageTarball = (workDir) => {
     const pkgDir = join(workDir, "synthetic-plurnk-pkg");
     mkdirSync(join(pkgDir, "bin"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "applications"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "scalable", "apps"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "192x192", "apps"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "512x512", "apps"), { recursive: true });
+    writeFileSync(
+        join(pkgDir, "dist", "posix", "applications", "plurnk.desktop"),
+        `[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Plurnk
+GenericName=Agentic Workspace
+Comment=Plurnk agentic operating environment
+Exec=plurnk web --app
+Icon=plurnk
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+Actions=open-browser;
+
+[Desktop Action open-browser]
+Name=Open in Default Browser
+Exec=plurnk web
+`,
+        "utf8",
+    );
+    writeFileSync(
+        join(pkgDir, "dist", "posix", "icons", "hicolor", "scalable", "apps", "plurnk.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>\n',
+        "utf8",
+    );
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    writeFileSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "192x192", "apps", "plurnk.png"), fakePng);
+    writeFileSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "512x512", "apps", "plurnk.png"), fakePng);
     writeFileSync(
         join(pkgDir, "package.json"),
         JSON.stringify(
@@ -114,18 +147,20 @@ test("{§cli-invocation} {§cli-conformance}: install.sh passes POSIX sh -n and 
     }
 });
 
-test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 26 without downloading an isolated runtime (#255)", () => {
+test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 26 without downloading an isolated runtime and registers Freedesktop launcher unless PLURNK_INSTALL_DESKTOP=0 (#255, #298)", () => {
     const tmp = mkdtempSync(join(tmpdir(), "plurnk-install-reuse-"));
     try {
         const tarball = buildSyntheticPackageTarball(tmp);
         const installHome = join(tmp, "share", "plurnk");
-        const binDir = join(tmp, "bin");
+        const binDir = join(tmp, "my bin");
+        const xdgDataHome = join(tmp, "xdg-data");
 
         const res = spawnSync("sh", [INSTALL_SH], {
             encoding: "utf8",
             env: {
                 ...process.env,
                 HOME: tmp,
+                XDG_DATA_HOME: xdgDataHome,
                 PLURNK_INSTALL_HOME: installHome,
                 PLURNK_BIN_DIR: binDir,
                 PLURNK_NPM_PACKAGE: tarball,
@@ -142,6 +177,41 @@ test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 2
         const parsed = JSON.parse(runOut.trim());
         assert.equal(parsed.execNode, process.versions.node);
         assert.deepEqual(parsed.argv, ["--check-arg"]);
+
+        if (process.platform === "linux") {
+            const desktopFile = join(xdgDataHome, "applications", "plurnk.desktop");
+            assert.equal(existsSync(desktopFile), true, "Linux install writes plurnk.desktop");
+            const desktopText = readFileSync(desktopFile, "utf8");
+            assert.ok(desktopText.includes(`Exec="${wrapper}" web --app`), desktopText);
+            assert.ok(desktopText.includes(`Exec="${wrapper}" web\n`), desktopText);
+            assert.equal(existsSync(join(xdgDataHome, "icons", "hicolor", "scalable", "apps", "plurnk.svg")), true);
+            assert.equal(existsSync(join(xdgDataHome, "icons", "hicolor", "192x192", "apps", "plurnk.png")), true);
+            assert.equal(existsSync(join(xdgDataHome, "icons", "hicolor", "512x512", "apps", "plurnk.png")), true);
+
+            const validateRes = spawnSync("desktop-file-validate", [desktopFile], { encoding: "utf8" });
+            if (validateRes.error?.code !== "ENOENT") {
+                assert.equal(validateRes.status, 0, `${validateRes.stdout}\n${validateRes.stderr}`);
+            }
+
+            // Opt-out via PLURNK_INSTALL_DESKTOP=0 skips .desktop and icon installation.
+            const optOutData = join(tmp, "xdg-data-optout");
+            const optOutRes = spawnSync("sh", [INSTALL_SH], {
+                encoding: "utf8",
+                env: {
+                    ...process.env,
+                    HOME: tmp,
+                    XDG_DATA_HOME: optOutData,
+                    PLURNK_INSTALL_HOME: join(tmp, "share-optout", "plurnk"),
+                    PLURNK_BIN_DIR: join(tmp, "bin-optout"),
+                    PLURNK_NPM_PACKAGE: tarball,
+                    PLURNK_INSTALL_DESKTOP: "0",
+                    PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+                },
+            });
+            assert.equal(optOutRes.status, 0, optOutRes.stderr);
+            assert.equal(existsSync(join(optOutData, "applications", "plurnk.desktop")), false);
+            assert.equal(existsSync(join(optOutData, "icons")), false);
+        }
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }
@@ -217,6 +287,7 @@ exit 0
         const badRes = await runInstallAsync({
             ...process.env,
             HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "bad-xdg"),
             PATH: `${oldBinDir}:${process.env.PATH ?? ""}`,
             PLURNK_INSTALL_HOME: badHome,
             PLURNK_BIN_DIR: badBin,
@@ -235,6 +306,7 @@ exit 0
         const goodRes = await runInstallAsync({
             ...process.env,
             HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "good-xdg"),
             PATH: `${oldBinDir}:${process.env.PATH ?? ""}`,
             PLURNK_INSTALL_HOME: goodHome,
             PLURNK_BIN_DIR: goodBin,

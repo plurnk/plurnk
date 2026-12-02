@@ -33,13 +33,18 @@ import {
     writeErrorJsonl,
 } from "./repl-commands.ts";
 import { SCHEDULE_USAGE } from "./schedule-command.ts";
+import { findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
+    findChromiumAppBrowser,
     formatServiceUpdateResult,
+    resolveWebUrl,
     runCliDaemon,
     runCliLogin,
     runCliLogout,
     runCliUpdate,
+    runCliWeb,
+    type WebLauncher,
 };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

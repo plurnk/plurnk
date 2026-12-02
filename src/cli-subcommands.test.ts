@@ -2,7 +2,7 @@
 // and runtime floor ({§cli-invocation}, {§cli-subcommands}, {§cli-configuration-source}, {§cli-markdown-projection}).
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,8 +26,10 @@ import {
     parseSwitchValue,
 } from "./dispatcher.ts";
 import {
+    findChromiumAppBrowser,
     formatConfigOption,
     formatServiceUpdateResult,
+    resolveWebUrl,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -45,6 +47,7 @@ import {
     runCliScript,
     runCliStorage,
     runCliUpdate,
+    runCliWeb,
     runCliWorkspace,
 } from "./cli-subcommands.ts";
 import Credential from "./credential.ts";
@@ -803,6 +806,84 @@ process.exit(0);\n`,
             (await captureProcessOutput(() => main(["node", "plurnk", "script", plkFile]))).exitCode,
             0,
         );
+        // plurnk web URL resolution, browser detection, --print-url, --app, and browser fallback
+        assert.equal(resolveWebUrl({ url: "http://127.0.0.1:1066/acp" }), "http://127.0.0.1:1066/");
+        assert.equal(resolveWebUrl({ url: "wss://plurnk.example/acp" }), "https://plurnk.example/");
+        assert.equal(
+            resolveWebUrl({ url: "ws://127.0.0.1:1066/acp", workspace: "~/my project", sessionId: "session 1" }),
+            "http://127.0.0.1:1066/~/~/my%20project#session%201",
+        );
+
+        const fakeBinDir = join(tmpDir, "fake-browsers");
+        mkdirSync(fakeBinDir, { recursive: true });
+        const fakeChrome = join(fakeBinDir, "google-chrome");
+        writeFileSync(fakeChrome, "#!/bin/sh\nexit 0\n", "utf8");
+        chmodSync(fakeChrome, 0o755);
+        assert.equal(findChromiumAppBrowser({ PATH: fakeBinDir }, "linux"), fakeChrome);
+        assert.equal(findChromiumAppBrowser({ PATH: "" }, "linux"), null);
+
+        const webPrint = await captureProcessOutput(() => runCliWeb({ printUrl: true }, baseOpts));
+        assert.equal(webPrint.result, 0);
+        assert.equal(webPrint.stdout.trim(), `http://127.0.0.1:${String(port)}/~/ws1#session1`);
+
+        const webPrintJson = await captureProcessOutput(() =>
+            runCliWeb({ printUrl: true }, { ...baseOpts, json: true, workspace: undefined, sessionId: undefined }),
+        );
+        assert.deepEqual(JSON.parse(webPrintJson.stdout), {
+            url: `http://127.0.0.1:${String(port)}/`,
+            mode: "print",
+            launched: false,
+        });
+
+        const launchedCalls: string[] = [];
+        const webAppOut = await captureProcessOutput(() =>
+            runCliWeb(
+                { app: true },
+                { ...baseOpts, json: true },
+                {
+                    findAppBrowser: () => fakeChrome,
+                    launchApp: async (bin, targetUrl) => {
+                        launchedCalls.push(`app:${bin}:${targetUrl}`);
+                    },
+                    openBrowser: async (targetUrl) => {
+                        launchedCalls.push(`browser:${targetUrl}`);
+                    },
+                },
+            ),
+        );
+        assert.equal(webAppOut.result, 0);
+        assert.equal(JSON.parse(webAppOut.stdout).mode, "app");
+        assert.equal(launchedCalls.length, 1);
+        assert.ok(launchedCalls[0]!.startsWith(`app:${fakeChrome}:http://127.0.0.1:${String(port)}/`));
+
+        const fallbackCalls: string[] = [];
+        const webAppFallback = await captureProcessOutput(() =>
+            runCliWeb(
+                { app: true },
+                { ...baseOpts, json: true },
+                {
+                    findAppBrowser: () => null,
+                    launchApp: async () => {
+                        throw new Error("should not be called");
+                    },
+                    openBrowser: async (targetUrl) => {
+                        fallbackCalls.push(targetUrl);
+                    },
+                },
+            ),
+        );
+        assert.equal(webAppFallback.result, 0);
+        assert.equal(JSON.parse(webAppFallback.stdout).mode, "browser");
+        assert.equal(fallbackCalls.length, 1);
+
+        const webMainPrint = await captureProcessOutput(() => main(["node", "plurnk", "web", "--print-url"]));
+        assert.equal(webMainPrint.exitCode, 0);
+        assert.equal(webMainPrint.stdout.trim(), `http://127.0.0.1:${String(port)}/`);
+        assert.equal(
+            (await captureProcessOutput(() => main(["node", "plurnk", "web", "unexpected"]))).exitCode,
+            64,
+        );
+
         assert.equal(
             (await captureProcessOutput(() => main(["node", "plurnk", "logout"]))).exitCode,
             0,

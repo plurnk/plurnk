@@ -1,7 +1,8 @@
-// POSIX surface generator (#29 / https://github.com/plurnk/plurnk-service/issues/343): emits dist/posix/man/plurnk.1
-// and dist/posix/completions/{plurnk.bash,_plurnk,plurnk.fish} from the ONE source of
-// truth — the exported USAGE text. Deterministic; run via npm run build:posix.
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+// POSIX surface generator (#29 / https://github.com/plurnk/plurnk-service/issues/343, #298):
+// emits dist/posix/man/plurnk.1, dist/posix/completions/{plurnk.bash,_plurnk,plurnk.fish},
+// dist/posix/applications/plurnk.desktop, and dist/posix/icons/hicolor/... from the ONE source of
+// truth — the exported USAGE text and assets/icons. Deterministic; run via npm run build:posix.
+import { copyFile, mkdir, writeFile, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { USAGE } from "../src/dispatcher.ts";
 import { renderCommandReference } from "../src/commands.ts";
@@ -133,10 +134,40 @@ ${subcommands.map((sub) => `complete -c plurnk -n __fish_use_subcommand -a ${sub
 ${flags.map((flag) => `complete -c plurnk -l ${flag.slice(2)}`).join("\n")}
 `;
 
+// ── Freedesktop desktop launcher + hicolor icons (#298) ──
+const desktopEntry = `[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Plurnk
+GenericName=Agentic Workspace
+Comment=Plurnk agentic operating environment
+Exec=plurnk web --app
+Icon=plurnk
+Terminal=false
+Categories=Utility;
+Keywords=agent;ai;assistant;workspace;terminal;
+StartupNotify=true
+Actions=open-browser;
+
+[Desktop Action open-browser]
+Name=Open in Default Browser
+Exec=plurnk web
+`;
+
 await mkdir(new URL("../dist/posix/man", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/completions", import.meta.url), { recursive: true });
+await mkdir(new URL("../dist/posix/applications", import.meta.url), { recursive: true });
+await mkdir(new URL("../dist/posix/icons/hicolor/scalable/apps", import.meta.url), { recursive: true });
+await mkdir(new URL("../dist/posix/icons/hicolor/192x192/apps", import.meta.url), { recursive: true });
+await mkdir(new URL("../dist/posix/icons/hicolor/512x512/apps", import.meta.url), { recursive: true });
 await writeFile(new URL("../dist/posix/man/plurnk.1", import.meta.url), man);
 await writeFile(new URL("../dist/posix/completions/plurnk.bash", import.meta.url), bash);
 await writeFile(new URL("../dist/posix/completions/_plurnk", import.meta.url), zsh);
 await writeFile(new URL("../dist/posix/completions/plurnk.fish", import.meta.url), fish);
-console.log(`dist/posix/man/plurnk.1 + completions generated (${flags.length} flags, ${subcommands.length} subcommands)`);
+await writeFile(new URL("../dist/posix/applications/plurnk.desktop", import.meta.url), desktopEntry);
+await copyFile(new URL("../assets/icons/plurnk.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/scalable/apps/plurnk.svg", import.meta.url));
+await copyFile(new URL("../assets/icons/plurnk-192.png", import.meta.url), new URL("../dist/posix/icons/hicolor/192x192/apps/plurnk.png", import.meta.url));
+await copyFile(new URL("../assets/icons/plurnk-512.png", import.meta.url), new URL("../dist/posix/icons/hicolor/512x512/apps/plurnk.png", import.meta.url));
+await copyFile(new URL("../assets/icons/NOTO-NOTICE.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/NOTO-NOTICE.txt", import.meta.url));
+await copyFile(new URL("../assets/icons/APACHE-2.0.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/APACHE-2.0.txt", import.meta.url));
+console.log(`dist/posix/man/plurnk.1 + completions + desktop assets generated (${flags.length} flags, ${subcommands.length} subcommands)`);

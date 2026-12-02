@@ -7,6 +7,7 @@ BIN_DIR="${PLURNK_BIN_DIR:-$HOME/.local/bin}"
 NODE_DIST_URL="${PLURNK_NODE_DIST_URL:-https://nodejs.org/dist/latest-v26.x}"
 NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-@plurnk/plurnk}"
 FORCE_ISOLATED="${PLURNK_ISOLATED_NODE:-0}"
+INSTALL_DESKTOP="${PLURNK_INSTALL_DESKTOP:-1}"
 
 STAGE_DIR=""
 cleanup() {
@@ -42,6 +43,19 @@ sha256_file() {
 
 shell_quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+desktop_exec_arg() {
+    # shellcheck disable=SC2016
+    _escaped="$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g' -e 's/%/%%/g')"
+    case "$1" in
+        *[[:space:]\"\'\\\$\`\&\|\;\<\>\(\)\*\?\#\~=%]*)
+            printf '"%s"' "$_escaped"
+            ;;
+        *)
+            printf '%s' "$_escaped"
+            ;;
+    esac
 }
 
 ISOLATED=1
@@ -147,6 +161,48 @@ exec node ${QUOTED_ENTRY} "\$@"
 EOF
 fi
 chmod 0755 "$WRAPPER"
+
+if [ "$INSTALL_DESKTOP" != "0" ] && [ "$(uname -s)" = "Linux" ]; then
+    POSIX_DIR="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/dist/posix"
+    if [ -f "$POSIX_DIR/applications/plurnk.desktop" ]; then
+        DESKTOP_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+        APPS_DIR="$DESKTOP_DATA_HOME/applications"
+        ICONS_DIR="$DESKTOP_DATA_HOME/icons/hicolor"
+        mkdir -p "$APPS_DIR" "$ICONS_DIR/scalable/apps" "$ICONS_DIR/192x192/apps" "$ICONS_DIR/512x512/apps"
+        DESKTOP_EXEC="$(desktop_exec_arg "$WRAPPER")"
+        DESKTOP_TARGET="$APPS_DIR/plurnk.desktop"
+        : >"$DESKTOP_TARGET"
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                "Exec=plurnk "*)
+                    printf 'Exec=%s %s\n' "$DESKTOP_EXEC" "${line#Exec=plurnk }" >>"$DESKTOP_TARGET"
+                    ;;
+                "Exec=plurnk")
+                    printf 'Exec=%s\n' "$DESKTOP_EXEC" >>"$DESKTOP_TARGET"
+                    ;;
+                *)
+                    printf '%s\n' "$line" >>"$DESKTOP_TARGET"
+                    ;;
+            esac
+        done <"$POSIX_DIR/applications/plurnk.desktop"
+        if [ -f "$POSIX_DIR/icons/hicolor/scalable/apps/plurnk.svg" ]; then
+            cp "$POSIX_DIR/icons/hicolor/scalable/apps/plurnk.svg" "$ICONS_DIR/scalable/apps/plurnk.svg"
+        fi
+        if [ -f "$POSIX_DIR/icons/hicolor/192x192/apps/plurnk.png" ]; then
+            cp "$POSIX_DIR/icons/hicolor/192x192/apps/plurnk.png" "$ICONS_DIR/192x192/apps/plurnk.png"
+        fi
+        if [ -f "$POSIX_DIR/icons/hicolor/512x512/apps/plurnk.png" ]; then
+            cp "$POSIX_DIR/icons/hicolor/512x512/apps/plurnk.png" "$ICONS_DIR/512x512/apps/plurnk.png"
+        fi
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+        fi
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t "$ICONS_DIR" >/dev/null 2>&1 || true
+        fi
+        printf 'Installed desktop launcher -> %s\n' "$DESKTOP_TARGET"
+    fi
+fi
 
 printf 'Installed plurnk -> %s\n' "$WRAPPER"
 case ":${PATH:-}:" in

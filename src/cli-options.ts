@@ -78,7 +78,7 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk read <loop>/<turn>/<seq> --workspace <name> [--session <name>] [--json]
        plurnk effort [level] --workspace <name> [--session <name>] [--json]
        plurnk persona [name|none] --workspace <name> [--session <name>] [--json]
-       plurnk script <file.plk> [options]
+       plurnk script <file> [options]
        plurnk completion <bash|zsh|fish>
        <markdown stdin> | plurnk render [--width <columns>]
        plurnk mcp [subcommand]
@@ -251,7 +251,7 @@ subcommands:
   personas ...              List or manage workspace or service persona roles.
                           For family commands, put client options before the family name;
                           everything after it belongs to the family, including server flags.
-  script <file.plk>       run a .plk file: feed its MCP expressions to op.exec,
+  script <file>           run an MCP expression file: feed its statements to op.exec,
                           render the trace, exit by worst op status. Honors
                           --workspace/--yolo/--project-root + workspace-open
                           settings. The daemon owns the grammar; the client

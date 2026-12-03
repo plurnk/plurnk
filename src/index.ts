@@ -37,7 +37,6 @@ export {
 export {
     createCliElicitationHandler,
     createCliPermissionHandler,
-    formatServiceUpdateResult,
     openCliSession,
     openProcessStreams,
     runCliConfig,

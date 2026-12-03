@@ -105,7 +105,7 @@ plurnk [options]                             # Term mode (no positionals, TTY st
 | Slot | Stream | Contract |
 | --- | --- | --- |
 | `fd 0` | `stdin` | User prompts, `/` slash commands, `!` shell commands, `?` review prompts, `: ` literal prompts, `...` loop injections, and fenced MCP expression blocks. |
-| `fd 1` | `stdout` | **Product only.** Text mode: delivered assistant responses verbatim in operation order, and `/` or subcommand outputs. `--json` mode: one complete JSON document (`schemaVersion`, `session`, `sessionId`, `loopId`, `response`, `finalStatus`, `turns: [{turn, ops: [{coord, op, origin, target, scope, status, signal}]}]`, `notices`, `usage` with `accounting.costUsd` as exact decimal string or `null`, `curationWeight`/`curationBudget`, `contextTokens`/`contextCapacity`, and `problem: null` when `finalStatus < 400` or RFC 9457 `ProblemDetails` when `finalStatus >= 400`), or `{"schemaVersion":6,"problem":ProblemDetails}` on pre-admission failure. Op bodies are never inlined in `--json`. |
+| `fd 1` | `stdout` | **Product only.** Text mode: delivered assistant responses verbatim in operation order, and `/` or subcommand outputs. `--json` mode: one complete JSON document (`schemaVersion`, `sessionId`, `loopId`, `messageId`, `stopReason`, `state`, `finalStatus`, `timedOut`, `turnCount`, `wallMs`, `workspace`, `session`, `turns: [{turnId, ops: [{id, op, origin, status, scope, coordinate}]}]`, `notices`, `response`, `usage` with `accounting.costUsd` as exact decimal string or `null`, `curationWeight`/`curationBudget`, `contextTokens`/`contextCapacity`, `problem: null` when `finalStatus < 400` or RFC 9457 `ProblemDetails` when `finalStatus >= 400`, and `configOptions`), or `{"schemaVersion":6,"problem":ProblemDetails}` on pre-admission failure. Op bodies are never inlined in `--json`. |
 | `fd 2` | `stderr` | **Errors only.** RFC 9457 `ProblemDetails` and `error`-level diagnostics (plus one-shot TTY trace/menus when applicable). |
 | `fd 3` | `events` | **Discrete session telemetry (NDJSON)** when `fd 3` is open (`fstatSync(3)` or in-process stream): `session_bound` (carrying `configOptions`, `availableCommands`, bounded `history` slice, and untruncated `prompts` list for composer recall), `user_message_chunk`, `agent_message_chunk`, `tool_call_update`, `terminal_update`, `terminal_output_chunk`, `usage_update`, `state_update`, `config_option_update`, `available_commands_update`, `replay_complete`, `prompt_suggestions_update`, `cursor_update`, `subagent_update`, `session_message`, `notice` (`info`/`warn`), `composer_updated`, and gate events (`permission_request`, `elicitation_request`, `gate_resolved`) with 8-hex-char `id` hash. |
 | `fd 4` | `reasoning` | **Model reasoning stream (UTF-8)** when `fd 4` is open: raw `agent_thought_chunk` text flushed with trailing `\n` when the turn's reasoning retires. |
@@ -141,11 +141,11 @@ plurnk [options]                             # Term mode (no positionals, TTY st
 
 | Group | Verbs |
 | --- | --- |
-| Inspect | `/help /models /workspaces /sessions /loops /loop` |
+| Inspect | `/help /storage /models /workspaces /sessions /loops /loop` |
 | Policy | `/model /child /effort /persona /mode /yolo` |
 | Workspace | `/workspace /rename /share /rollback /session /fork /parent /enter /older /newer` |
 | Functionality | `/mcp /skills /personas /members /env /schedule` |
-| Compose | `/import /script /editor` |
+| Compose | `/import /script /editor /learn` |
 | Review | `/review /approve /accept /reject /cancel /edit /answer` |
 | Session | `/login /logout /stop /quit /update` |
 
@@ -155,7 +155,7 @@ plurnk [options]                             # Term mode (no positionals, TTY st
 ### §cli-sessions-topology 3.2 Session Topology, Loops, History, and Active Loop Admission
 
 - **Topology & hops**: One ACP stream binds one session, requesting `_meta.plurnk.descendants` delegation observation on `session/new`, `session/resume`, and `session/prompt` requests. Term's status/prompt place prefix uses the canonical web-aligned address `[/~/<workspace>#<session>]` (and `[/~/<workspace>#<session>(<loop>/<turn>)]` once turns exist). `/session <name>` binds or creates `<name>`; `/session` prints the canonical place (`session: recheck [/~/main#recheck]`); `/fork [name]` calls `session/fork` and binds the child; `/sessions` renders the parent/child forest (`●` bound, `○` others, lifecycle marks, `🚦 n` gate counts). Tree hops re-read `workspace.sessions` and rebind: `Alt-h` / `/parent`, `Alt-l` / `/enter` (newest child), `Alt-j` / `/older`, `Alt-k` / `/newer` (`Alt-?` opens `/help`). `/rollback <loop>/<turn>/<item>` calls `session.rollback { to }`.
-- **Loops (`/loops`, `/loop [n]`)**: `/loops` lists the bound session's loops oldest first (`<n>: [<sender>: ]<first line>[…] [<glyph>]`). `/loop [n]` fetches `session.loops` and `GET /acp/<workspaceId>/<sessionId>/messages?session=<sessionId>&loop=<n>`, resolves bodies by reference, and renders loop `n` (or current loop) under `── loop n ──`.
+- **Loops (`/loops`, `/loop [n]`)**: `/loops` lists the bound session's loops oldest first (`<n>: [<sender>: ]<first line>[…] [<glyph>]`). `/loop [n]` fetches `session.loops` (falling back to `log.read` when `updates` are absent) and renders loop `n` (or current loop) under `── loop n ──`.
 - **Session history on attach & reconnect**: Both initial session attach and mid-session auto-reconnect synchronize via `session/resume` with `replayFrom: { type: "start" }`, bounded by the agent's terminal `replay_complete` `SessionUpdate`. `AcpSession.applyUpdate` idempotently deduplicates replayed messages, tool calls, and terminals by durable identity (`id`, `_meta.plurnk.coordinate`, `_meta.plurnk.id`), materializing any turns missed while disconnected without duplicating already-rendered items or suppressing concurrent live updates. `session_bound` renders the `PLURNK_CLIENT_HISTORY_ENTRIES` transcript tail while populating Up-arrow composer recall from the session's `PLURNK_CLIENT_HISTORY_ENTRIES` user `prompts` history (independent of tool-call volume). Replayed entries do not count as live turns or fresh spend.
 - **Active command admission**: During an active loop, inspect/Functionality/policy commands, `/help`, `/import`, `/editor`, `/yolo`, `!`, fenced MCP expression blocks, `/script`, `/stop`, `/quit`, and gate responses remain reachable; plain prompts and `...` inject into the running loop (`session/prompt`, observing `enqueued_new_loop` via `session/resume` observation); `?` or `:` prefixes are refused with an explanation; navigation commands (`/workspace`, `/rename`, `/session <name>`, `/fork`, hops) are refused until the active loop settles.
 
@@ -224,13 +224,13 @@ Subcommands inspect or configure daemon state without running a model loop (`--j
 | `plurnk update` / `/update` | Calls `service.update` (`_plurnk/action`) to refresh the cached model catalog and report package upgrade instructions when `PLURNK_SERVICE_UPDATEABLE=1`. |
 | `plurnk storage [status\|reclaim]` / `/storage` | Calls `service.storage.status` (`refresh: true`, optional `--workspace`) or `service.storage.reclaim` (`_plurnk/action`) to inspect quota/breakdown or trigger non-destructive SQLite/WAL reclamation. |
 | `plurnk workspace list` | Calls `workspace.list`; renders `name / project_root / created` (`(headless)` for `null` root). |
-| `plurnk workspace sessions <name>` | Attaches existing `<name>` via `workspace.attach` (404 if missing) and lists `workspace.sessions` (`name / created`). |
+| `plurnk workspace sessions <name>` | Lists `workspace.sessions` (`name\tlifecycle`) for workspace `<name>`. |
 | `plurnk workspace delete <name> [--delete-files\|--keep-files]` | Calls `workspace.delete` (`_plurnk/action`) to permanently delete a quiescent workspace, optionally deleting or keeping project files on disk, and reports reclaimed bytes. |
 | `plurnk log read` | Calls `log.read` (`--session`, `--loop`, `--turn`, `--since`, `--limit`); renders trace lines `[<status>] <origin> <op>[<sub>] <path> <scope>` or JSON `entries`. |
 | `plurnk config [<id> [<value>]]` | Reads or updates session `configOptions` (`mode`, `model`, `thought_level`, `persona`, `child`); exits `64` (`client/usage`) on an unknown `<id>` (pointing daemon config subcommands to `plurnk daemon config`). |
 | `plurnk effort [level]` | Reads or updates `thought_level` on `configOptions` via `session/set_config_option`. |
 | `plurnk persona [name\|none]` | Reads, selects, or clears `persona` on `configOptions` via `session/set_config_option`. |
-| `plurnk script <file.plk>` | Submits `<file.plk>` via `op.exec` on the resolved workspace/session, retaining binding across proposal resumes; exits `0` on success or `4` on failed operation. |
+| `plurnk script <file>` | Submits `<file>` via `op.exec` on the resolved workspace/session, retaining binding across proposal resumes; exits `0` on success or `4` on failed operation. |
 
 ---
 

@@ -1,18 +1,15 @@
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
 import test from "node:test";
-import type { AcpClient } from "./acp-client.ts";
 import {
-    COLLECTION_PAGE_SIZE,
-    formatDiscoverPageFooter,
-    formatListPageFooter,
-    parseFamilyDiscoverArgs,
-    parseFamilyListArgs,
-    parseModelsArgs,
-} from "./collection-commands.ts";
+    formatFamilyResult,
+    formatFamilyRows,
+    parseFamilyCommand,
+} from "@plurnk/plurnk-contracts";
+import type { AcpClient } from "./acp-client.ts";
+import { COLLECTION_PAGE_SIZE, parseModelsArgs } from "./cli-subcommands.ts";
 import { executeFamilyCommand, formatModelsRows } from "./repl-commands.ts";
 import { dispatchSlashCommand, type ReplSlashCommandContext } from "./repl-slash-commands.ts";
-import { parseScheduleCommand } from "./schedule-command.ts";
 import { completeInput } from "./term-completion.ts";
 
 const makeBufferStream = (): { readonly stream: Writable; read: () => string } => {
@@ -28,39 +25,47 @@ const makeBufferStream = (): { readonly stream: Writable; read: () => string } =
 
 test("{§cli-configuration-source} {§cli-subcommands} collection browsing parsers support filter, offset/limit, cursor pagination, and models default limit 10", () => {
     assert.equal(COLLECTION_PAGE_SIZE, 10);
-    assert.deepEqual(parseFamilyListArgs(["git", "--state", "active", "--origin=workspace", "--offset", "10", "--limit", "10"]), {
-        query: "git",
-        state: "active",
-        origin: "workspace",
-        offset: 10,
-        limit: 10,
-    });
-    assert.throws(() => parseFamilyListArgs(["--state", "bogus"]), /Invalid --state/u);
-    assert.throws(() => parseFamilyListArgs(["--limit", "101"]), /--limit/u);
+    assert.deepEqual(
+        parseFamilyCommand("mcp", ["list", "git", "--state", "active", "--origin=workspace", "--offset", "10", "--limit", "10"]).params,
+        {
+            query: "git",
+            state: "active",
+            origin: "workspace",
+            offset: 10,
+            limit: 10,
+        },
+    );
+    assert.throws(() => parseFamilyCommand("mcp", ["list", "--state", "bogus"]), /--state/u);
+    assert.throws(() => parseFamilyCommand("mcp", ["list", "--limit", "101"]), /--limit/u);
 
-    assert.deepEqual(parseFamilyDiscoverArgs("mcp", ["--limit", "10", "--cursor", "c2"]), {
+    assert.deepEqual(parseFamilyCommand("mcp", ["discover", "--limit", "10", "--cursor", "c2"]).params, {
         cursor: "c2",
         limit: 10,
     });
-    assert.deepEqual(parseFamilyDiscoverArgs("skills", ["https://git.example/skills.git", "--query", "sql", "--limit", "10"]), {
-        source: "https://git.example/skills.git",
-        query: "sql",
-        limit: 10,
-    });
-    assert.deepEqual(parseFamilyDiscoverArgs("env", ["--query", "PORT", "--source", "defaults", "--limit", "5"]), {
+    assert.deepEqual(
+        parseFamilyCommand("skills", ["discover", "https://git.example/skills.git", "--query", "sql", "--limit", "10"]).params,
+        {
+            source: "https://git.example/skills.git",
+            query: "sql",
+            limit: 10,
+        },
+    );
+    assert.deepEqual(parseFamilyCommand("env", ["discover", "--query", "PORT", "--source", "defaults", "--limit", "5"]).params, {
         query: "PORT",
         source: "defaults",
         limit: 5,
     });
-    assert.deepEqual(parseScheduleCommand(["--state", "disabled", "--limit", "10"]), {
-        kind: "action",
+    assert.deepEqual(parseFamilyCommand("schedule", ["--state", "disabled", "--limit", "10"]), {
+        scopePrefix: "workspace",
         sub: "list",
+        rest: ["--state", "disabled", "--limit", "10"],
         actionName: "workspace.schedule.list",
         params: { state: "disabled", limit: 10 },
     });
-    assert.deepEqual(parseScheduleCommand(["discover", "0 9 * * *", "--limit", "5"]), {
-        kind: "action",
+    assert.deepEqual(parseFamilyCommand("schedule", ["discover", "0 9 * * *", "--limit", "5"]), {
+        scopePrefix: "workspace",
         sub: "discover",
+        rest: ["0 9 * * *", "--limit", "5"],
         actionName: "workspace.schedule.discover",
         params: { rule: "0 9 * * *", limit: 5 },
     });
@@ -74,18 +79,21 @@ test("{§cli-configuration-source} {§cli-subcommands} collection browsing parse
         limit: 25,
     });
 
-    assert.equal(formatListPageFooter({ definitions: [{}, {}], offset: 0, total: 2 }), null);
-    assert.equal(
-        formatListPageFooter({ definitions: [{}, {}], offset: 0, total: 12, nextOffset: 2 }),
-        "Showing 1–2 of 12 (next: --offset 2)",
+    assert.doesNotMatch(
+        formatFamilyRows("mcp", { definitions: [{ alias: "a" }, { alias: "b" }], offset: 0, total: 2 }),
+        /Showing/u,
     );
-    assert.equal(
-        formatDiscoverPageFooter({ candidates: [{}], total: 20, nextCursor: "offset:1" }),
-        "Showing 1 of 20 (next: --cursor offset:1)",
+    assert.match(
+        formatFamilyRows("mcp", { definitions: [{ alias: "a" }, { alias: "b" }], offset: 0, total: 12, nextOffset: 2 }),
+        /Showing 1–2 of 12 \(next: --offset 2\)/u,
     );
-    assert.equal(
-        formatDiscoverPageFooter({ candidates: [{}], nextCursor: "reg-2" }),
-        "Showing 1 (next: --cursor reg-2)",
+    assert.match(
+        formatFamilyResult("mcp", "workspace.mcp.discover", {}, { candidates: [{ alias: "x" }], total: 20, nextCursor: "offset:1" }),
+        /Showing 1 of 20 \(next: --cursor offset:1\)/u,
+    );
+    assert.match(
+        formatFamilyResult("mcp", "workspace.mcp.discover", {}, { candidates: [{ alias: "x" }], nextCursor: "reg-2" }),
+        /Showing 1 \(next: --cursor reg-2\)/u,
     );
     assert.match(
         formatModelsRows({
@@ -204,7 +212,7 @@ test("{§cli-interactive-command-discovery} completeInput suggests list, discove
         ["--query", "--state", "--origin", "--offset", "--limit"],
     );
     const stateVals = await completeInput("/mcp list --state d", ctx);
-    assert.deepEqual(stateVals.suggestions.map((s) => s.value), ["dormant", "disabled"]);
+    assert.deepEqual(stateVals.suggestions.map((s) => s.value), ["disabled", "dormant"]);
     const originVals = await completeInput("/env --scope workspace list --origin w", ctx);
     assert.deepEqual(originVals.suggestions.map((s) => s.value), ["workspace"]);
     const skillDiscFlags = await completeInput("/skills discover /dir --", ctx);

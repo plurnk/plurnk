@@ -136,7 +136,7 @@ export class SessionPresenter {
     costUsd: string | null = null;
     hasUnknownCost = false;
     doing: SessionDoing | null = null;
-    preparation: WorkspacePreparationState | null = null;
+    preparation: readonly WorkspacePreparationState[] = [];
     activity: SearchActivityState | null = null;
     disconnected = false;
     lastLoopStatus: number | null = null;

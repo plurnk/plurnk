@@ -15,6 +15,7 @@ import {
     PROTOCOL_VERSION,
     RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { assembleClientEnv } from "./envdefaults.ts";
 import { refuseBelowFloor } from "./runtime-floor.ts";
@@ -23,7 +24,6 @@ import {
     createCliPermissionHandler,
     ensureDaemonConnected,
     formatProposalDiffPreview,
-    formatServiceUpdateResult,
     matchesRuntimeAcceptance,
     openCliSession,
     runCliPrompt,
@@ -260,14 +260,14 @@ test("{§cli-rendering} {§cli-markdown-projection} {§cli-color-policy}: waterf
         sessionUpdate: "terminal_output_chunk",
         terminalId: "stream:4",
         data: Buffer.from("Result line 1\nResult line 2\nResult line 3\n", "utf8").toString("base64"),
-        _meta: { plurnk: { opId: 4 } },
+        _meta: { plurnk: { entryId: 4 } },
     });
     presenter.apply({
         sessionUpdate: "terminal_update",
         terminalId: "stream:4",
         status: "completed",
         exitStatus: { exitCode: 0, signal: null },
-        _meta: { plurnk: { opId: 4 } },
+        _meta: { plurnk: { entryId: 4 } },
     });
     const execDone = presenter.apply({
         sessionUpdate: "tool_call_update",
@@ -484,18 +484,52 @@ test("{§cli-session-status} {§cli-model-selection}: session status line format
     assert.equal(bar.costUsd, "0.0125");
     assert.match(bar.formattedStatusLine, /mocktest\/default · 150ms · ↓120 ↑45 · \$0\.0125 · working · 🐜 1 · 🚦 1 · 📨 2/);
 
+    // Workspace preparation (`FunctionalityPreparationActivity[]`), derivation activity (`🧮 <percent>%`), and `turnSeq` ({§cli-session-status})
+    const prepSince = new Date(Date.now() - 2500).toISOString();
+    presenter.apply({
+        sessionUpdate: "_plurnk_telemetry",
+        _meta: {
+            plurnk: {
+                loopSeq: 3,
+                turnSeq: 4,
+                workspace: {
+                    name: "alpha",
+                    preparation: [{ family: "mcp", alias: "github", phase: "preparing", since: prepSince }],
+                    activity: { phase: "indexing", completed: 21, total: 50, percent: 42, message: "Indexing", level: "info" },
+                },
+            },
+        },
+    });
+    assert.equal(presenter.turns, 4);
+    const barWithPrep = presenter.buildStatusBar(150, 200);
+    assert.match(barWithPrep.formattedStatusLine, /⚙️ mcp:github preparing \d+(\.\d+)?s/);
+    assert.match(barWithPrep.formattedStatusLine, /🧮 42%/);
+
+    presenter.apply({
+        sessionUpdate: "_plurnk_telemetry",
+        _meta: {
+            plurnk: {
+                preparation: [],
+                workspace: { name: "alpha", activity: null },
+            },
+        },
+    });
+    const barCleared = presenter.buildStatusBar(150, 200);
+    assert.doesNotMatch(barCleared.formattedStatusLine, /⚙️ mcp:github/);
+    assert.doesNotMatch(barCleared.formattedStatusLine, /🧮/);
+
     // engine:turn:results_pending is routed to status_update and never emitted as a waterfall notice
     const pendingFrames = presenter.apply({
         sessionUpdate: "notice",
         severity: "info",
         title: "engine:turn:results_pending",
-        description: 'All Open Work resolved, but 1 operation delivered unread log receipts. Submit `mcp({ server: "plurnk", tool: "done", arguments: { text: "..." } })` if already finished.',
+        description: "All Open Work resolved, but 1 operation delivered unread log receipts. Respond with no tool calls, only a note, or an empty done message to conclude.",
         _meta: {
             plurnk: {
                 notice: {
                     source: "engine:turn",
                     kind: "results_pending",
-                    message: 'All Open Work resolved, but 1 operation delivered unread log receipts. Submit `mcp({ server: "plurnk", tool: "done", arguments: { text: "..." } })` if already finished.',
+                    message: "All Open Work resolved, but 1 operation delivered unread log receipts. Respond with no tool calls, only a note, or an empty done message to conclude.",
                 },
             },
         },
@@ -802,7 +836,7 @@ test("{§cli-repl-mode} {§cli-inline-review} {§cli-interactive-command-discove
     assert.match(workspacesTable, /alpha\s+\/tmp\/alpha\s+2026-10-31/u);
 
     // Service and model catalog update formatting ({§cli-subcommands})
-    const formattedUpdate = formatServiceUpdateResult({
+    const formattedUpdate = formatServiceUpdateReport({
         catalog: { status: "updated", models: 500, providers: 20, addedModels: 4 },
         service: {
             package: "@plurnk/plurnk-service",

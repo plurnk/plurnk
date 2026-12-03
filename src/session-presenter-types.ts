@@ -100,9 +100,10 @@ export interface SessionDoing {
 }
 
 export interface WorkspacePreparationState {
-    readonly state?: string;
-    readonly phase?: string;
-    readonly percent?: number;
+    readonly family: string;
+    readonly alias: string | null;
+    readonly phase: "preparing" | "publishing";
+    readonly since: number;
 }
 
 export interface SearchActivityState {
@@ -293,7 +294,7 @@ export interface PresenterState {
     costUsd: string | null;
     hasUnknownCost: boolean;
     doing: SessionDoing | null;
-    preparation: WorkspacePreparationState | null;
+    preparation: readonly WorkspacePreparationState[];
     activity: SearchActivityState | null;
     disconnected: boolean;
     lastLoopStatus: number | null;

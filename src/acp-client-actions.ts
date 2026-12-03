@@ -10,7 +10,14 @@ import type {
     SessionUpdate,
     UpdateSessionNotification,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type {
+    ScheduledStepReceipt,
+    ScheduledToolCall,
+    ScheduleRunResult,
+} from "@plurnk/plurnk-contracts";
 import type Credential from "./credential.ts";
+
+export type { ScheduledStepReceipt, ScheduledToolCall, ScheduleRunResult };
 
 export type SessionUpdateHandler = (notification: UpdateSessionNotification) => void | Promise<void>;
 
@@ -79,13 +86,6 @@ export interface PlurnkFamilyDiscoverResult extends Record<string, unknown> {
     readonly nextCursor?: string;
 }
 
-export interface ScheduledToolCall {
-    readonly server: string;
-    readonly tool: string;
-    readonly arguments?: Readonly<Record<string, unknown>>;
-    readonly aside?: string;
-}
-
 export type ScheduleActionInput =
     | {
           readonly alias: string;
@@ -102,25 +102,6 @@ export type ScheduleActionInput =
           readonly target?: string;
           readonly catchup?: boolean;
       };
-
-export interface ScheduledStepReceipt {
-    readonly index: number;
-    readonly server: string;
-    readonly tool: string;
-    readonly status: number;
-    readonly uri?: string;
-    readonly preview?: string;
-    readonly problem?: Readonly<Record<string, unknown>>;
-}
-
-export interface ScheduleRunResult {
-    readonly alias: string;
-    readonly status: "open" | "done" | "fail";
-    readonly loopId?: number | null;
-    readonly lastFiredAt?: string | null;
-    readonly doneAt?: string | null;
-    readonly results?: readonly ScheduledStepReceipt[];
-}
 
 export interface PlurnkActionMap {
     readonly ping: PlurnkActionEntry<Record<string, unknown>, { readonly ok?: boolean } & Record<string, unknown>>;
@@ -564,11 +545,11 @@ export interface PlurnkActionMap {
         ScheduleRunResult & Record<string, unknown>
     >;
     readonly "workspace.mcp.oauth.begin": PlurnkActionEntry<
-        { readonly alias: string } & Record<string, unknown>,
-        { readonly authorizationUrl?: string } & Record<string, unknown>
+        { readonly alias: string; readonly redirectUrl?: string } & Record<string, unknown>,
+        { readonly authorization?: { readonly url: string } } & Record<string, unknown>
     >;
     readonly "workspace.mcp.oauth.complete": PlurnkActionEntry<
-        { readonly alias: string; readonly code?: string; readonly callbackUrl?: string } & Record<string, unknown>,
+        { readonly alias: string; readonly callbackUrl: string } & Record<string, unknown>,
         Record<string, unknown>
     >;
     readonly "workspace.mcp.secrets.list": PlurnkActionEntry<
@@ -631,10 +612,10 @@ export interface PlurnkActionMap {
     readonly "service.mcp.remove": PlurnkActionEntry<{ readonly alias: string } & Record<string, unknown>, Record<string, unknown>>;
     readonly "service.mcp.oauth.begin": PlurnkActionEntry<
         { readonly alias: string; readonly redirectUrl?: string } & Record<string, unknown>,
-        { readonly authorizationUrl?: string } & Record<string, unknown>
+        { readonly authorization?: { readonly url: string } } & Record<string, unknown>
     >;
     readonly "service.mcp.oauth.complete": PlurnkActionEntry<
-        { readonly alias: string; readonly code?: string; readonly callbackUrl?: string } & Record<string, unknown>,
+        { readonly alias: string; readonly callbackUrl: string } & Record<string, unknown>,
         Record<string, unknown>
     >;
     readonly "service.mcp.secrets.list": PlurnkActionEntry<

@@ -17,6 +17,7 @@ import {
     PROTOCOL_VERSION,
     type SessionConfigOption,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import {
     assembleCliCommonOptions,
@@ -28,7 +29,6 @@ import {
 import {
     findChromiumAppBrowser,
     formatConfigOption,
-    formatServiceUpdateResult,
     resolveWebUrl,
     runCliCompletion,
     runCliConfig,
@@ -503,8 +503,8 @@ writeFileSync(${JSON.stringify(join(tmpDir, "daemon-args.json"))}, JSON.stringif
 process.exit(0);\n`,
         "utf8",
     );
-    const plkFile = join(tmpDir, "run.plk");
-    writeFileSync(plkFile, 'plurnk.sh({"command":"echo hi"})\n', "utf8");
+    const scriptFile = join(tmpDir, "run.js");
+    writeFileSync(scriptFile, 'plurnk.sh({"command":"echo hi"})\n', "utf8");
 
     const baseOpts: CliCommonOptions = {
         url,
@@ -536,12 +536,12 @@ process.exit(0);\n`,
     process.env.PLURNK_ACP_URL = url;
 
     try {
-        // formatConfigOption & formatServiceUpdateResult
+        // formatConfigOption & formatServiceUpdateReport
         assert.match(formatConfigOption(configOptionsState[0]!), /model \(Model\): fast \[\*fast, pro\]/u);
         assert.match(formatConfigOption(configOptionsState[1]!), /thought_level \(Effort\): medium/u);
         assert.match(formatConfigOption(configOptionsState[3]!), /verbose \(Verbose\): false/u);
         assert.match(
-            formatServiceUpdateResult({
+            formatServiceUpdateReport({
                 catalog: { status: "updated", models: 10, providers: 2, addedModels: 1 },
                 service: { package: "@plurnk/plurnk-service", version: "8.0.0", artifact: "source" },
             }),
@@ -591,8 +591,10 @@ process.exit(0);\n`,
         assert.match(storageReclaimOut.stdout, /Reclaimed.*normal/u);
         const storageJsonOut = await captureProcessOutput(() => runCliStorage("status", { ...baseOpts, json: true }));
         assert.equal(JSON.parse(storageJsonOut.stdout).state, "pressure");
-        const storageBadOut = await captureProcessOutput(() => runCliStorage("bogus", baseOpts));
-        assert.equal(storageBadOut.result, 64);
+        await assert.rejects(
+            () => runCliStorage("bogus", baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
 
         const wsDeleteOut = await captureProcessOutput(() =>
             runCliWorkspace("delete", "ws1", undefined, baseOpts, { deleteFiles: true }),
@@ -603,16 +605,20 @@ process.exit(0);\n`,
             runCliWorkspace("delete", "ws1", undefined, { ...baseOpts, json: true }, { deleteFiles: false }),
         );
         assert.deepEqual(JSON.parse(wsDeleteJson.stdout), { id: 1, deletedFiles: false, reclaimedBytes: 65_536 });
-        const wsDeleteMissing = await captureProcessOutput(() =>
-            runCliWorkspace("delete", undefined, undefined, baseOpts),
+        await assert.rejects(
+            () => runCliWorkspace("delete", undefined, undefined, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
         );
-        assert.equal(wsDeleteMissing.result, 64);
 
-        // Config subcommands (get, set select, set boolean, invalid id)
+        // Config subcommands (get, set select, set boolean, invalid boolean, invalid id)
         const cfgAll = await captureProcessOutput(() => runCliConfig(undefined, undefined, baseOpts));
         assert.match(cfgAll.stdout, /model \(Model\)/u);
         const cfgSet = await captureProcessOutput(() => runCliConfig("verbose", "true", baseOpts));
         assert.match(cfgSet.stdout, /verbose \(Verbose\): true/u);
+        await assert.rejects(
+            () => runCliConfig("verbose", "banana", baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
         const cfgJson = await captureProcessOutput(() =>
             runCliConfig("model", "pro", { ...baseOpts, json: true }),
         );
@@ -634,12 +640,16 @@ process.exit(0);\n`,
         assert.match(wsList.stdout, /ws1/u);
         const wsSess = await captureProcessOutput(() => runCliWorkspace("sessions", "ws1", undefined, baseOpts));
         assert.match(wsSess.stdout, /session1\tidle/u);
-        const wsRenMissing = await captureProcessOutput(() => runCliWorkspace("rename", "ws1", undefined, baseOpts));
-        assert.equal(wsRenMissing.result, 64);
+        await assert.rejects(
+            () => runCliWorkspace("rename", "ws1", undefined, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
         const wsRen = await captureProcessOutput(() => runCliWorkspace("rename", "ws1", "ws2", baseOpts));
         assert.equal(wsRen.stdout.trim(), "ws2");
-        const wsBad = await captureProcessOutput(() => runCliWorkspace("bogus", undefined, undefined, baseOpts));
-        assert.equal(wsBad.result, 64);
+        await assert.rejects(
+            () => runCliWorkspace("bogus", undefined, undefined, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
 
         const logOut = await captureProcessOutput(() =>
             runCliLogRead({ loopId: 1, turnId: 1, sinceId: 0, limit: 10 }, baseOpts),
@@ -649,15 +659,17 @@ process.exit(0);\n`,
         const coordOut = await captureProcessOutput(() => runCliReadCoord("1/1/1", baseOpts));
         assert.equal(coordOut.stdout.trim(), "entry body text");
 
-        const scriptOut = await captureProcessOutput(() => runCliScript("run.plk", baseOpts));
+        const scriptOut = await captureProcessOutput(() => runCliScript("run.js", baseOpts));
         assert.equal(scriptOut.result, 0);
         assert.equal(scriptOut.stdout.trim(), "script-ok");
 
         const compBash = await captureProcessOutput(() => runCliCompletion("bash"));
         assert.equal(compBash.result, 0);
         assert.ok(compBash.stdout.length > 50);
-        const compBad = await captureProcessOutput(() => runCliCompletion("tcsh"));
-        assert.equal(compBad.result, 64);
+        assert.throws(
+            () => runCliCompletion("tcsh"),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
 
         const famHelp = await captureProcessOutput(() => runCliFamily("mcp", ["--help"], baseOpts));
         assert.equal(famHelp.result, 0);
@@ -803,7 +815,7 @@ process.exit(0);\n`,
             0,
         );
         assert.equal(
-            (await captureProcessOutput(() => main(["node", "plurnk", "script", plkFile]))).exitCode,
+            (await captureProcessOutput(() => main(["node", "plurnk", "script", scriptFile]))).exitCode,
             0,
         );
         // plurnk web URL resolution, browser detection, --print-url, --app, and browser fallback

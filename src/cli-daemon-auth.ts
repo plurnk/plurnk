@@ -2,6 +2,7 @@
 // ({§cli-subcommands}, {§cli-problems-and-notices}).
 
 import { spawn } from "node:child_process";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import {
     ClientCliError,
@@ -10,25 +11,6 @@ import {
     type CliCommonOptions,
 } from "./cli-connection.ts";
 import { createOAuthTimeoutSignal } from "./repl-commands.ts";
-
-export const formatServiceUpdateResult = (res: Record<string, unknown>): string => {
-    const cat = (res.catalog ?? {}) as Record<string, unknown>;
-    const svc = (res.service ?? {}) as Record<string, unknown>;
-    const added =
-        typeof cat.addedModels === "number" && cat.addedModels > 0
-            ? `, +${String(cat.addedModels)} new`
-            : "";
-    const catLine = `catalog: ${String(cat.status ?? "updated")} (${String(cat.models ?? 0)} models across ${String(cat.providers ?? 0)} providers${added})`;
-    const pkg = String(svc.package ?? "@plurnk/plurnk-service");
-    const ver = String(svc.version ?? "");
-    const suffix = svc.artifact === "source" ? " (source checkout)" : "";
-    const upgradeCmd =
-        typeof svc.upgradeCommand === "string"
-            ? svc.upgradeCommand
-            : "npm install -g --ignore-scripts @plurnk/plurnk-service@latest @plurnk/plurnk@latest";
-    const verLine = `version: ${pkg}@${ver}${suffix} — to update packages, stop the daemon and run: ${upgradeCmd}`;
-    return `${catLine}\n${verLine}`;
-};
 
 export const runCliUpdate = async (options: CliCommonOptions): Promise<number> => {
     const client = new AcpClient({
@@ -42,7 +24,7 @@ export const runCliUpdate = async (options: CliCommonOptions): Promise<number> =
         if (options.json) {
             process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         } else {
-            process.stdout.write(`${formatServiceUpdateResult(result)}\n`);
+            process.stdout.write(`${formatServiceUpdateReport(result)}\n`);
         }
         return 0;
     } finally {

@@ -190,6 +190,16 @@
       "evidence": ["src/cli.test.ts — entry reading"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation"]
     },
+    "entry.write": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — virtual entry write and append"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "entry.find": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — virtual entry discovery"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
     "op.exec": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — PLURNK dispatch"],

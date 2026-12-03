@@ -519,6 +519,22 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                         return { path: "DOCS.md", mode: "excluded" };
                     case "workspace.files.delete":
                         return { path: "DOCS.md", reclaimedBytes: 12 };
+                    case "entry.write":
+                        return {
+                            entryId: 1,
+                            target: "session://room/chat.jsonl",
+                            channel: "body",
+                            mimetype: "application/jsonl",
+                            created: true,
+                            changed: true,
+                            bytes: 16,
+                        };
+                    case "entry.find":
+                        return {
+                            total: 1,
+                            truncated: false,
+                            items: [{ uri: "session://room/chat.jsonl", mimetype: "application/jsonl", weight: 4, channels: [] }],
+                        };
                     default:
                         throw new Error(`unexpected action: ${params.kind}`);
                 }
@@ -554,6 +570,14 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
         assert.equal(untracked.mode, "excluded");
         const deleted = await client.action("workspace.files.delete", { path: "DOCS.md" }, { workspaceId: 1 });
         assert.equal(deleted.reclaimedBytes, 12);
+        const entryWritten = await client.action(
+            "entry.write",
+            { target: "session://room/chat.jsonl", content: "{\"seq\":1}\n", mode: "append" },
+            { workspaceId: 1 },
+        );
+        assert.equal(entryWritten.created, true);
+        const entryFound = await client.action("entry.find", { path: "session://room/**" }, { workspaceId: 1 });
+        assert.equal(entryFound.total, 1);
         assert.deepEqual(
             received.map((r) => r.kind),
             [
@@ -563,6 +587,8 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "workspace.files.move",
                 "workspace.files.untrack",
                 "workspace.files.delete",
+                "entry.write",
+                "entry.find",
             ],
         );
     } finally {

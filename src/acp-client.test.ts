@@ -535,6 +535,30 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                             truncated: false,
                             items: [{ uri: "session://room/chat.jsonl", mimetype: "application/jsonl", weight: 4, channels: [] }],
                         };
+                    case "stream.append":
+                        return {
+                            entryId: 2,
+                            target: "telegram:///chats/100/messages.jsonl",
+                            channel: "body",
+                            mimetype: "application/jsonl",
+                            state: "passive",
+                            firstLine: 1,
+                            lines: 1,
+                            retainedBytes: 12,
+                            created: true,
+                        };
+                    case "stream.close":
+                        return {
+                            entryId: 2,
+                            target: "telegram:///chats/100/messages.jsonl",
+                            channel: "body",
+                            mimetype: "application/jsonl",
+                            state: "closed",
+                            firstLine: 1,
+                            lines: 1,
+                            retainedBytes: 12,
+                            created: false,
+                        };
                     default:
                         throw new Error(`unexpected action: ${params.kind}`);
                 }
@@ -578,6 +602,19 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
         assert.equal(entryWritten.created, true);
         const entryFound = await client.action("entry.find", { path: "session://room/**" }, { workspaceId: 1 });
         assert.equal(entryFound.total, 1);
+        const streamAppended = await client.action(
+            "stream.append",
+            { target: "telegram:///chats/100/messages.jsonl", content: "{\"seq\":1}\n" },
+            { workspaceId: 1 },
+        );
+        assert.equal(streamAppended.state, "passive");
+        assert.equal(streamAppended.lines, 1);
+        const streamClosed = await client.action(
+            "stream.close",
+            { target: "telegram:///chats/100/messages.jsonl" },
+            { workspaceId: 1 },
+        );
+        assert.equal(streamClosed.state, "closed");
         assert.deepEqual(
             received.map((r) => r.kind),
             [
@@ -589,6 +626,8 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "workspace.files.delete",
                 "entry.write",
                 "entry.find",
+                "stream.append",
+                "stream.close",
             ],
         );
     } finally {

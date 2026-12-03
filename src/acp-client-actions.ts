@@ -358,6 +358,41 @@ export interface PlurnkActionMap {
             } & Record<string, unknown>>;
         } & Record<string, unknown>
     >;
+    readonly "stream.append": PlurnkActionEntry<
+        {
+            readonly target: string;
+            readonly content: string;
+            readonly mimetype?: string;
+            readonly mode?: "append" | "replace";
+        } & Record<string, unknown>,
+        {
+            readonly entryId: number;
+            readonly target: string;
+            readonly channel: string;
+            readonly mimetype: string;
+            readonly state: "passive" | "closed";
+            readonly firstLine: number;
+            readonly lines: number;
+            readonly retainedBytes: number;
+            readonly created: boolean;
+        } & Record<string, unknown>
+    >;
+    readonly "stream.close": PlurnkActionEntry<
+        {
+            readonly target: string;
+        } & Record<string, unknown>,
+        {
+            readonly entryId: number;
+            readonly target: string;
+            readonly channel: string;
+            readonly mimetype: string;
+            readonly state: "passive" | "closed";
+            readonly firstLine: number;
+            readonly lines: number;
+            readonly retainedBytes: number;
+            readonly created: boolean;
+        } & Record<string, unknown>
+    >;
     readonly "op.exec": PlurnkActionEntry<
         { readonly text: string } & Record<string, unknown>,
         {
@@ -712,6 +747,8 @@ export const ACP_ACTION_KINDS = [
     "entry.read",
     "entry.write",
     "entry.find",
+    "stream.append",
+    "stream.close",
     "op.exec",
     "workspace.skills.list",
     "workspace.skills.discover",

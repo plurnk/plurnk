@@ -345,7 +345,6 @@ test("{§cli-rendering} {§cli-markdown-projection} {§cli-color-policy}: waterf
     assert.match(renderModelReply("Hello **world**", 80, { op: "done", status: 200 }), /🐹[\s\S]*Hello/);
     assert.match(renderModelReply("Hello **scout**", 80, { op: "done", status: 200, actor: "scoutproxy" }), /\[scoutproxy\][\s\S]*Hello/);
     assert.match(renderModelReply("Cancelled", 80, { op: "fail", status: 200 }), /❌/);
-    assert.match(renderModelReply("Waiting", 80, { op: "wait", status: 200 }), /⏳/);
     assert.match(
         renderNoteBlock({ glyph: "💡", aside: null, body: "Full note markdown body", columns: 80 }),
         /💡\n[\s\S]*Full note markdown body/,

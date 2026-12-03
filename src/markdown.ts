@@ -254,19 +254,14 @@ export const renderModelReply = (
             ? ModelText.plain(opts.actor.trim())
             : null;
     const glyph =
-        op === "wait"
+        trimmedActor !== null
             ? failed
-                ? "❌"
-                : "⏳"
-            : trimmedActor !== null
-              ? failed
-                  ? `❌ [${trimmedActor}]`
-                  : `[${trimmedActor}]`
-              : failed
-                ? "❌"
-                : "🐹";
-    const cleanAside =
-        (op === "wait" || failed) && opts?.aside ? ModelText.plain(opts.aside).trim() : "";
+                ? `❌ [${trimmedActor}]`
+                : `[${trimmedActor}]`
+            : failed
+              ? "❌"
+              : "🐹";
+    const cleanAside = failed && opts?.aside ? ModelText.plain(opts.aside).trim() : "";
     const lead = `${paint(glyph, failed ? "failure" : "dim")}${
         cleanAside.length > 0 ? ` ${paint(cleanAside, "dim", "italic")}` : ""
     }`;

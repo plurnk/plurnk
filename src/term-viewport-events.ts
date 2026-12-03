@@ -633,9 +633,6 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                         }),
                         frame.messageId,
                     );
-                    if (frame.op === "wait") {
-                        state.updateSurfaceStatus();
-                    }
                 }
                 break;
             case "tool_call":

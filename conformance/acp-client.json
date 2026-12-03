@@ -210,6 +210,26 @@
       "evidence": ["src/acp-client.test.ts — passive stream append and close"],
       "dimensions": ["admission", "projection", "success", "failure", "lifecycle"]
     },
+    "session.reference.bind": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — external session reference bindings"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.reference.read": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — external session reference bindings"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "session.reference.ensure": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — external session reference bindings"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.reference.unbind": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — external session reference bindings"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
     "op.exec": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — PLURNK dispatch"],

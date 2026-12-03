@@ -200,6 +200,16 @@
       "evidence": ["src/acp-client.test.ts — virtual entry discovery"],
       "dimensions": ["admission", "projection", "success", "failure"]
     },
+    "stream.append": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — passive stream append and close"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "stream.close": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — passive stream append and close"],
+      "dimensions": ["admission", "projection", "success", "failure", "lifecycle"]
+    },
     "op.exec": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — PLURNK dispatch"],

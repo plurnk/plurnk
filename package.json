@@ -72,7 +72,7 @@
         "protobufjs@7.6.6": false
     },
     "dependencies": {
-        "@agentclientprotocol/sdk": "^2.12.0",
+        "@agentclientprotocol/sdk": "^2.12.1",
         "@earendil-works/pi-tui": "1.8.0",
         "@plurnk/plurnk-contracts": "^11.0.1 || ^12.0.0",
         "beautiful-mermaid": "^1.1.3",

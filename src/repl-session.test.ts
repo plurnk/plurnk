@@ -795,13 +795,23 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "? careful question",
             ": literal text",
             "/learn --scope invalid",
-            "/stop",
-            "/quit",
         ];
 
         for (const cmd of commands) {
             stdin.write(`${cmd}\n`);
         }
+
+        const promptDeadline = Date.now() + 3000;
+        while (
+            (!promptsReceived.some((p) => p.text === "careful question")
+                || !promptsReceived.some((p) => p.text === "literal text"))
+            && Date.now() < promptDeadline
+        ) {
+            await new Promise((r) => setTimeout(r, 15));
+        }
+
+        stdin.write("/stop\n");
+        stdin.write("/quit\n");
 
         const exitCode = await replPromise;
         assert.equal(exitCode, 0);

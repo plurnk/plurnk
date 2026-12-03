@@ -393,6 +393,65 @@ export interface PlurnkActionMap {
             readonly created: boolean;
         } & Record<string, unknown>
     >;
+    readonly "session.reference.bind": PlurnkActionEntry<
+        {
+            readonly namespace?: string;
+            readonly reference: string;
+        } & Record<string, unknown>,
+        {
+            readonly namespace: string;
+            readonly reference: string;
+            readonly workspaceId: number;
+            readonly workspaceName: string;
+            readonly sessionId: number;
+            readonly sessionName: string;
+            readonly canonicalSessionId: string;
+        } & Record<string, unknown>
+    >;
+    readonly "session.reference.read": PlurnkActionEntry<
+        {
+            readonly namespace?: string;
+            readonly reference: string;
+        } & Record<string, unknown>,
+        (
+            | {
+                  readonly namespace: string;
+                  readonly reference: string;
+                  readonly workspaceId: number;
+                  readonly workspaceName: string;
+                  readonly sessionId: number;
+                  readonly sessionName: string;
+                  readonly canonicalSessionId: string;
+              }
+            | null
+        )
+    >;
+    readonly "session.reference.ensure": PlurnkActionEntry<
+        {
+            readonly namespace?: string;
+            readonly reference: string;
+        } & Record<string, unknown>,
+        {
+            readonly namespace: string;
+            readonly reference: string;
+            readonly workspaceId: number;
+            readonly workspaceName: string;
+            readonly sessionId: number;
+            readonly sessionName: string;
+            readonly canonicalSessionId: string;
+        } & Record<string, unknown>
+    >;
+    readonly "session.reference.unbind": PlurnkActionEntry<
+        {
+            readonly namespace?: string;
+            readonly reference: string;
+        } & Record<string, unknown>,
+        {
+            readonly namespace: string;
+            readonly reference: string;
+            readonly unbound: boolean;
+        } & Record<string, unknown>
+    >;
     readonly "op.exec": PlurnkActionEntry<
         { readonly text: string } & Record<string, unknown>,
         {
@@ -749,6 +808,10 @@ export const ACP_ACTION_KINDS = [
     "entry.find",
     "stream.append",
     "stream.close",
+    "session.reference.bind",
+    "session.reference.read",
+    "session.reference.ensure",
+    "session.reference.unbind",
     "op.exec",
     "workspace.skills.list",
     "workspace.skills.discover",

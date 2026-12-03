@@ -559,6 +559,24 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                             retainedBytes: 12,
                             created: false,
                         };
+                    case "session.reference.bind":
+                    case "session.reference.read":
+                    case "session.reference.ensure":
+                        return {
+                            namespace: "telegram",
+                            reference: "chat:100",
+                            workspaceId: 1,
+                            workspaceName: "ws-1",
+                            sessionId: 1,
+                            sessionName: "main",
+                            canonicalSessionId: "1#main",
+                        };
+                    case "session.reference.unbind":
+                        return {
+                            namespace: "telegram",
+                            reference: "chat:100",
+                            unbound: true,
+                        };
                     default:
                         throw new Error(`unexpected action: ${params.kind}`);
                 }
@@ -615,6 +633,18 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
             { workspaceId: 1 },
         );
         assert.equal(streamClosed.state, "closed");
+        const refBound = await client.action(
+            "session.reference.bind",
+            { namespace: "telegram", reference: "chat:100" },
+            { workspaceId: 1, session: "main" },
+        );
+        assert.equal(refBound.canonicalSessionId, "1#main");
+        const refRead = await client.action("session.reference.read", { namespace: "telegram", reference: "chat:100" });
+        assert.equal(refRead?.canonicalSessionId, "1#main");
+        const refEnsured = await client.action("session.reference.ensure", { namespace: "telegram", reference: "chat:100" });
+        assert.equal(refEnsured.canonicalSessionId, "1#main");
+        const refUnbound = await client.action("session.reference.unbind", { namespace: "telegram", reference: "chat:100" });
+        assert.equal(refUnbound.unbound, true);
         assert.deepEqual(
             received.map((r) => r.kind),
             [
@@ -628,6 +658,10 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "entry.find",
                 "stream.append",
                 "stream.close",
+                "session.reference.bind",
+                "session.reference.read",
+                "session.reference.ensure",
+                "session.reference.unbind",
             ],
         );
     } finally {

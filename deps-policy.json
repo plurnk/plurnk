@@ -13,8 +13,8 @@
         {
             "name": "@agentclientprotocol/sdk",
             "requirement": "caret",
-            "resolved": "2.12.0",
-            "verifiedLatest": "2.12.0",
+            "resolved": "2.12.1",
+            "verifiedLatest": "2.12.1",
             "verifiedAt": "2026-12-03",
             "maxLag": "any version",
             "budgetDays": 14,

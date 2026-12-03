@@ -322,6 +322,42 @@ export interface PlurnkActionMap {
             readonly problem?: Record<string, unknown>;
         } & Record<string, unknown>
     >;
+    readonly "entry.write": PlurnkActionEntry<
+        {
+            readonly target: string;
+            readonly content: string;
+            readonly mode?: "replace" | "append";
+        } & Record<string, unknown>,
+        {
+            readonly entryId: number | null;
+            readonly target: string;
+            readonly channel: string;
+            readonly mimetype: string;
+            readonly created: boolean;
+            readonly changed: boolean;
+            readonly bytes: number;
+        } & Record<string, unknown>
+    >;
+    readonly "entry.find": PlurnkActionEntry<
+        {
+            readonly path: string;
+            readonly pattern?: string;
+            readonly limit?: number;
+        } & Record<string, unknown>,
+        {
+            readonly total: number;
+            readonly truncated: boolean;
+            readonly items: ReadonlyArray<{
+                readonly uri: string;
+                readonly mimetype: string | null;
+                readonly weight: number;
+                readonly lines?: number;
+                readonly aside?: string;
+                readonly matchCount?: number;
+                readonly channels: readonly string[];
+            } & Record<string, unknown>>;
+        } & Record<string, unknown>
+    >;
     readonly "op.exec": PlurnkActionEntry<
         { readonly text: string } & Record<string, unknown>,
         {
@@ -674,6 +710,8 @@ export const ACP_ACTION_KINDS = [
     "workspace.files.untrack",
     "session.rollback",
     "entry.read",
+    "entry.write",
+    "entry.find",
     "op.exec",
     "workspace.skills.list",
     "workspace.skills.discover",

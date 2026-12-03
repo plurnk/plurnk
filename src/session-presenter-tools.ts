@@ -177,11 +177,9 @@ export const projectToolCallUpdate = (
     const rawAside =
         typeof rawInput?.aside === "string" && rawInput.aside.trim().length > 0
             ? rawInput.aside.trim()
-            : typeof rawInput?.comment === "string" && rawInput.comment.trim().length > 0
-              ? rawInput.comment.trim()
-              : typeof metaPlurnk.attrs?.aside === "string" && metaPlurnk.attrs.aside.trim().length > 0
-                ? metaPlurnk.attrs.aside.trim()
-                : extractTitleAside(effectiveTitle);
+            : typeof metaPlurnk.attrs?.aside === "string" && metaPlurnk.attrs.aside.trim().length > 0
+              ? metaPlurnk.attrs.aside.trim()
+              : extractTitleAside(effectiveTitle);
 
     if (effectiveStatus === "in_progress" || effectiveStatus === "pending") {
         internals.pendingToolCalls.set(update.toolCallId, {
@@ -437,10 +435,10 @@ export const projectTerminalUpdate = (
 ): void => {
     if (update.exitStatus === undefined) return;
     const metaPlurnk = (
-        update._meta as { plurnk?: { target?: string; opId?: number } } | undefined
+        update._meta as { plurnk?: { target?: string; entryId?: number } } | undefined
     )?.plurnk;
     const concludedTarget = metaPlurnk?.target;
-    const opId = metaPlurnk?.opId;
+    const entryId = metaPlurnk?.entryId;
     const exitCode = update.exitStatus?.exitCode;
     const concludedCode =
         typeof exitCode === "number"
@@ -453,8 +451,8 @@ export const projectTerminalUpdate = (
               ? 500
               : 200;
     internals.concludedStreams.set(update.terminalId, concludedCode);
-    if (typeof opId === "number") {
-        internals.concludedStreams.set(`term:${String(opId)}`, concludedCode);
+    if (typeof entryId === "number") {
+        internals.concludedStreams.set(`term:${String(entryId)}`, concludedCode);
     }
     if (typeof concludedTarget === "string" && concludedTarget.length > 0) {
         internals.concludedStreams.set(concludedTarget, concludedCode);
@@ -464,7 +462,7 @@ export const projectTerminalUpdate = (
         if (
             st.terminalIds.includes(update.terminalId) ||
             (st.entryId !== null && `term:${String(st.entryId)}` === update.terminalId) ||
-            (typeof opId === "number" && st.entryId === opId) ||
+            (typeof entryId === "number" && st.entryId === entryId) ||
             (typeof concludedTarget === "string" &&
                 concludedTarget.length > 0 &&
                 st.target === concludedTarget)
@@ -479,7 +477,7 @@ export const projectTerminalOutputChunk = (
     update: Extract<SessionUpdate, { readonly sessionUpdate: "terminal_output_chunk" }>,
     frames: PresentationFrame[],
 ): void => {
-    const metaPlurnk = (update._meta as { plurnk?: { target?: string; opId?: number } } | undefined)?.plurnk;
+    const metaPlurnk = (update._meta as { plurnk?: { target?: string; entryId?: number } } | undefined)?.plurnk;
     const target = metaPlurnk?.target ?? update.terminalId;
     internals.lastStreamTarget = target;
     let decodedText = update.data;

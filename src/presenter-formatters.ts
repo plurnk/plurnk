@@ -1,6 +1,8 @@
 // Pure formatting, glyph resolution, and receipt-extraction helpers for SessionPresenter
 // ({§cli-rendering}, {§cli-session-status}, {§cli-model-selection}).
 
+import { extractActor } from "@plurnk/plurnk-contracts";
+
 export const OPERATION_GLYPH_MAP: Readonly<Record<string, string>> = {
     note: "🗒️",
     find: "🔍",
@@ -309,61 +311,10 @@ export const extractMessageActor = (
     candidates.push(plurnkMeta.source, plurnkMeta.target, plurnkMeta.address);
     for (const candidate of candidates) {
         if (typeof candidate !== "string" || candidate.length === 0) continue;
-        const exteriorMatch = /^(?:acp|mcp):\/\/([^/?#]+)/u.exec(candidate);
-        if (exteriorMatch !== null) {
-            try {
-                const principal = decodeURIComponent(exteriorMatch[1] ?? "").trim();
-                if (
-                    principal.length > 0 &&
-                    principal !== "operator" &&
-                    principal !== "anonymous" &&
-                    principal !== "client" &&
-                    principal !== "owner"
-                ) {
-                    return principal;
-                }
-            } catch {
-                // fall through
-            }
-            continue;
-        }
-        const sessionMatch = /^session:\/\/([^/?#]+)/u.exec(candidate);
-        if (sessionMatch !== null) {
-            try {
-                const worker = decodeURIComponent(sessionMatch[1] ?? "").trim();
-                if (worker.length > 0 && worker !== "_plurnk") return worker;
-            } catch {
-                // fall through
-            }
-            continue;
-        }
-        const scheduleMatch = /^schedule:\/\/\/?([^/?#]+)/u.exec(candidate);
-        if (scheduleMatch !== null) {
-            try {
-                const alias = decodeURIComponent(scheduleMatch[1] ?? "").trim();
-                if (alias.length > 0) return `schedule:${alias}`;
-            } catch {
-                // fall through
-            }
-            continue;
-        }
-        const messageMatch = /^message:\/\/[^/?#]+\/([^/?#]+)_([0-9a-zA-Z]{2,5})$/u.exec(candidate);
-        if (messageMatch !== null) {
-            try {
-                const principal = decodeURIComponent(messageMatch[1] ?? "").trim();
-                if (
-                    principal.length > 0 &&
-                    principal !== "operator" &&
-                    principal !== "anonymous" &&
-                    principal !== "client" &&
-                    principal !== "owner" &&
-                    principal !== "_plurnk"
-                ) {
-                    return principal;
-                }
-            } catch {
-                // fall through
-            }
+        const normalized = candidate.replace(/^schedule:\/\/(?!\/)/u, "schedule:///");
+        const actor = extractActor(normalized);
+        if (actor !== undefined) {
+            return candidate.startsWith("schedule:") ? `schedule:${actor}` : actor;
         }
     }
     return null;

@@ -473,7 +473,7 @@ test("{§cli-inline-review} {§cli-repl-mode}: dispatchGateSlashCommand and REPL
 test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSession executes slash topology, loops, compose, config, !shell, MCP expressions, and prompts", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-repl-intg-"));
     writeFileSync(join(tmpDir, "draft.md"), "Imported context", "utf8");
-    writeFileSync(join(tmpDir, "ops.plk"), 'plurnk.sh({"command":"echo plk"})\n', "utf8");
+    writeFileSync(join(tmpDir, "ops.js"), 'plurnk.sh({"command":"echo js"})\n', "utf8");
     const fakeEditor = join(tmpDir, "editor.mjs");
     writeFileSync(
         fakeEditor,
@@ -643,9 +643,10 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
                 case "workspace.sessions":
                     return {
                         sessions: [
-                            { id: 1, name: "session1", parentSessionId: null, lifecycle: "idle" },
-                            { id: 2, name: "childA", parentSessionId: 1, lifecycle: "running" },
-                            { id: 3, name: "childB", parentSessionId: 1, lifecycle: "idle" },
+                            { id: 99, name: "_plurnk", parentSessionId: null, origin: "system", lifecycle: "idle" },
+                            { id: 1, name: "session1", parentSessionId: null, origin: "model", lifecycle: "idle" },
+                            { id: 2, name: "childA", parentSessionId: 1, origin: "model", lifecycle: "running" },
+                            { id: 3, name: "childB", parentSessionId: 1, origin: "model", lifecycle: "idle" },
                         ],
                     };
                 case "workspace.list":
@@ -777,7 +778,7 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "/import draft.md",
             "/editor",
             "/script",
-            "/script ops.plk",
+            "/script ops.js",
             "/model",
             "/model fast high",
             "/child inherit",

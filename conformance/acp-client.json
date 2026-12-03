@@ -922,8 +922,8 @@
         ]
       },
       "isCustom": {
-        "posture": "ignored",
-        "evidence": ["src/session-presenter.ts — custom notifications are ignored by presentation"]
+        "posture": "native",
+        "evidence": ["src/session-presenter.ts — _plurnk_telemetry status-line gauge updates"]
       }
     }
   }

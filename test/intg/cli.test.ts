@@ -370,7 +370,7 @@ const createMockAcpServer = async () => {
                     { type: "command", name: "members", description: "Manage file members" },
                     { type: "command", name: "env", description: "Manage environment" },
                     { type: "command", name: "schedule", description: "Manage scheduled messages" },
-                    { type: "command", name: "script", description: "Execute .plk script" },
+                    { type: "command", name: "script", description: "Execute MCP expression script" },
                 ],
                 _meta: {
                     plurnk: {
@@ -593,7 +593,7 @@ const createMockAcpServer = async () => {
                         sessionUpdate: "terminal_output_chunk",
                         terminalId: "term:4",
                         data: Buffer.from("Sana'a result 1\nSana'a result 2\n", "utf8").toString("base64"),
-                        _meta: { plurnk: { opId: 4, target: "brave_web_search" } },
+                        _meta: { plurnk: { entryId: 4, target: "brave_web_search" } },
                     },
                 });
                 await client.notify(methods.client.session.update, {

@@ -25,7 +25,6 @@ import {
 } from "./cli-permission.ts";
 import {
     formatConfigOption,
-    formatServiceUpdateResult,
     formatStorageReclaimResult,
     formatStorageStatus,
     runCliCompletion,
@@ -68,7 +67,6 @@ export {
     formatConfigOption,
     formatFamilyRows,
     formatProposalDiffPreview,
-    formatServiceUpdateResult,
     formatStorageReclaimResult,
     formatStorageStatus,
     matchesRuntimeAcceptance,
@@ -502,6 +500,32 @@ export const runCliPrompt = async (
                 }
             }
             const turns = [...turnsById.entries()].map(([turnId, ops]) => ({ turnId, ops }));
+            const notices: Record<string, unknown>[] = [];
+            for (const item of turnItems) {
+                if (item.kind !== "notice") continue;
+                const rawNotice = (item.meta?.plurnk as { notice?: unknown } | undefined)?.notice;
+                if (rawNotice !== null && typeof rawNotice === "object" && !Array.isArray(rawNotice)) {
+                    const rec = rawNotice as Record<string, unknown>;
+                    if (
+                        rec.source === "engine:turn" ||
+                        rec.kind === "loop_status" ||
+                        rec.kind === "search_progress"
+                    ) {
+                        continue;
+                    }
+                    notices.push(rec);
+                } else {
+                    notices.push({
+                        level: item.severity === "warning" ? "warn" : item.severity,
+                        source: "acp:notice",
+                        kind: item.title,
+                        message:
+                            typeof item.description === "string" && item.description.length > 0
+                                ? item.description
+                                : item.title,
+                    });
+                }
+            }
 
             const finalStatus = !turnSettled
                 ? typeof disconnectProblem?.status === "number"
@@ -579,6 +603,7 @@ export const runCliPrompt = async (
                     workspace: plurnkSessionMeta.workspace ?? { name: options.workspace ?? "default" },
                     session: plurnkSessionMeta.session ?? { name: options.sessionId ?? "session1" },
                     turns,
+                    notices,
                     response: finalAnswer,
                     usage: mergedUsage,
                     problem: problemRecord,

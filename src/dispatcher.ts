@@ -268,7 +268,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             exitCode = await runCliLogout(common);
         } else if (first === "script") {
             if (!positionals[1]) {
-                throw usageError("Missing script path", "plurnk script requires a <file.plk> path.");
+                throw usageError("Missing script path", "plurnk script requires a <file> path.");
             }
             exitCode = await runCliScript(positionals[1], common);
         } else if (common.repl && positionals.length === 0) {

@@ -11,24 +11,7 @@ import { AvailableCommand, type ContentBlock } from "@agentclientprotocol/sdk/ex
 import * as Contracts from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
-import {
-    formatDiscoverPageFooter,
-    formatListPageFooter,
-    isImplicitListFlag,
-    parseFamilyDiscoverArgs,
-    parseFamilyListArgs,
-} from "./collection-commands.ts";
 import { receiveAuthorization } from "./oauth.ts";
-import {
-    extractScheduleProblem,
-    formatScheduleInspect,
-    formatScheduleRows,
-    formatScheduleRunResult,
-    formatScheduleStatusResult,
-    parseScheduleCommand,
-    SCHEDULE_USAGE,
-    ScheduleCommandUsageError,
-} from "./schedule-command.ts";
 
 export interface ClientStreams {
     readonly stdin: NodeJS.ReadableStream;
@@ -255,15 +238,8 @@ export const extractPromptHistory = (targetSession: AcpSession, maxEntries?: num
     return prompts;
 };
 
-export const formatFamilyRows = (family: string, result: Record<string, unknown>): string => {
-    if (family === "schedule") return formatScheduleRows(result);
-    const base = Contracts.formatFamilyRows(family, result);
-    const footer = formatListPageFooter(result);
-    if (footer !== null && !base.includes("Showing ")) {
-        return `${base.endsWith("\n") ? base : `${base}\n`}${footer}\n`;
-    }
-    return base;
-};
+export const formatFamilyRows = (family: string, result: Record<string, unknown>): string =>
+    Contracts.formatFamilyRows(family, result);
 
 export const formatExecResultLine = (r: {
     readonly status?: number;
@@ -459,302 +435,96 @@ export const executeFamilyCommand = async (
     if (family === "schedule") {
         const firstTok = args.find((t) => t.length > 0);
         if (firstTok === "help" || firstTok === "--help" || firstTok === "-h") {
-            io.stdout.write(SCHEDULE_USAGE);
+            io.stdout.write(Contracts.SCHEDULE_USAGE);
             return;
         }
-        let parsedSchedule;
-        try {
-            parsedSchedule = parseScheduleCommand(args);
-        } catch (err) {
-            if (err instanceof ScheduleCommandUsageError) {
-                io.onError(err.problem);
-                return;
-            }
-            throw err;
-        }
-        if (parsedSchedule.kind === "inspect") {
-            const listed = await client.action<Record<string, unknown>>("workspace.schedule.list", {}, binding);
-            const defs = Array.isArray(listed.definitions) ? listed.definitions : [];
-            const found = defs.find(
-                (item): item is Record<string, unknown> =>
-                    Contracts.isRecord(item) && item.alias === parsedSchedule.alias,
-            );
-            if (found === undefined) {
-                io.onError({
-                    type: "https://problems.plurnk.xyz/schedule/not-found",
-                    title: "Schedule not found",
-                    status: 404,
-                    detail: `Schedule '${parsedSchedule.alias}' not found.`,
-                });
-                return;
-            }
-            if (io.json) {
-                io.stdout.write(`${JSON.stringify(found, null, 2)}\n`);
-            } else {
-                io.stdout.write(formatScheduleInspect(found));
-            }
-            return;
-        }
-        const alias = typeof parsedSchedule.params.alias === "string" ? parsedSchedule.params.alias : undefined;
-        try {
-            const result = await client.action<Record<string, unknown>>(
-                parsedSchedule.actionName,
-                parsedSchedule.params,
-                binding,
-            );
-            if (io.json) {
-                io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-                return;
-            }
-            if (parsedSchedule.sub === "list") {
-                io.stdout.write(formatScheduleRows(result));
-                return;
-            }
-            if (parsedSchedule.actionName === "workspace.schedule.run") {
-                io.stdout.write(formatScheduleRunResult(alias ?? "", result));
-                return;
-            }
-            if (parsedSchedule.actionName === "workspace.schedule.status") {
-                io.stdout.write(formatScheduleStatusResult(alias ?? "", result));
-                return;
-            }
-            if (Contracts.isRecord(result.definition) && typeof result.definition.alias === "string") {
-                io.stdout.write(formatScheduleRows({ definitions: [result.definition] }));
-                return;
-            }
-            if (result.removed === true && typeof result.alias === "string") {
-                io.stdout.write(`${result.alias}  removed\n`);
-                return;
-            }
-            if (Array.isArray(result.candidates)) {
-                io.stdout.write(
-                    `${Contracts.formatFamilyResult("schedule", parsedSchedule.actionName, parsedSchedule.params, result)}\n`,
-                );
-                return;
-            }
-            io.stdout.write(`${JSON.stringify(result)}\n`);
-        } catch (err) {
-            const extracted = extractScheduleProblem(err, {
-                ...(alias !== undefined ? { alias } : {}),
-                surface: io.surface ?? "repl",
+    }
+
+    let parsed: Contracts.ParsedFamilyCommand;
+    try {
+        parsed = Contracts.parseFamilyCommand(family, args);
+    } catch (err) {
+        const prob =
+            Contracts.isRecord(err) && Contracts.isRecord(err.problem) ? err.problem : null;
+        if (
+            prob !== null &&
+            typeof prob.type === "string" &&
+            typeof prob.title === "string" &&
+            typeof prob.status === "number" &&
+            typeof prob.detail === "string"
+        ) {
+            io.onError({
+                type: prob.type,
+                title: prob.title,
+                status: prob.status,
+                detail: prob.detail,
+                ...(typeof prob.recovery === "string" ? { recovery: prob.recovery } : {}),
             });
-            if (extracted !== null) {
-                if (!io.json && extracted.receiptLines.length > 0) {
-                    io.stdout.write(`${extracted.receiptLines.join("\n")}\n`);
-                }
-                io.onError(extracted.problem);
-                return;
-            }
-            throw err;
+            return;
         }
+        io.onError({
+            type: "https://problems.plurnk.xyz/client/usage",
+            title: "Invalid command arguments",
+            status: 400,
+            detail: err instanceof Error ? err.message : String(err),
+        });
         return;
     }
 
-    const SERVICE_FAMILIES = new Set(["mcp", "skills", "personas", "env"]);
-    const parseExplicitScope = (raw: string): "service" | "session" | "workspace" => {
-        if (raw === "service" && SERVICE_FAMILIES.has(family)) return "service";
-        if (raw === "workspace") return "workspace";
-        return family === "env" ? "session" : "workspace";
-    };
-    const filteredPreserveEmpty: string[] = [];
-    let explicitScope: "service" | "session" | "workspace" | null = null;
-    for (let i = 0; i < args.length; i += 1) {
-        const tok = args[i] ?? "";
-        if (tok === "--scope" && args[i + 1] !== undefined) {
-            explicitScope = parseExplicitScope(args[i + 1] ?? "");
-            i += 1;
-        } else if (tok.startsWith("--scope=")) {
-            explicitScope = parseExplicitScope(tok.slice("--scope=".length));
-        } else {
-            filteredPreserveEmpty.push(tok);
+    const { scopePrefix, sub, rest, actionName, params } = parsed;
+
+    if (family === "schedule" && sub === "inspect") {
+        const inspectAlias = rest[0] ?? "";
+        const listed = await client.action<Record<string, unknown>>("workspace.schedule.list", {}, binding);
+        const defs = Array.isArray(listed.definitions) ? listed.definitions : [];
+        const found = defs.find(
+            (item): item is Record<string, unknown> =>
+                Contracts.isRecord(item) && item.alias === inspectAlias,
+        );
+        if (found === undefined) {
+            io.onError({
+                type: "https://problems.plurnk.xyz/schedule/not-found",
+                title: "Schedule not found",
+                status: 404,
+                detail: `Schedule '${inspectAlias}' not found.`,
+            });
+            return;
         }
+        io.stdout.write(io.json ? `${JSON.stringify(found, null, 2)}\n` : Contracts.formatScheduleInspect(found));
+        return;
     }
-    const headTok = filteredPreserveEmpty[0];
-    const implicitList = isImplicitListFlag(headTok);
-    const rawSub = implicitList ? "list" : (headTok ?? "list");
-    const rawRest = implicitList ? filteredPreserveEmpty : filteredPreserveEmpty.slice(1);
-    const resolvedScopePrefix = explicitScope ?? (family === "env" ? "session" : "workspace");
-    let scopePrefix: "service" | "session" | "workspace";
-    let sub: string;
-    let actionName: string;
-    let params: Record<string, unknown>;
-    if (rawSub === "list") {
-        scopePrefix = resolvedScopePrefix;
-        sub = "list";
-        actionName = `${scopePrefix}.${family}.list`;
-        try {
-            params = parseFamilyListArgs(rawRest);
-        } catch (err) {
-            if (err instanceof ScheduleCommandUsageError) {
-                io.onError(err.problem);
-                return;
-            }
-            throw err;
-        }
-    } else if (rawSub === "discover") {
-        scopePrefix = resolvedScopePrefix;
-        sub = "discover";
-        actionName = `${scopePrefix}.${family}.discover`;
-        try {
-            params = parseFamilyDiscoverArgs(family, rawRest);
-        } catch (err) {
-            if (err instanceof ScheduleCommandUsageError) {
-                io.onError(err.problem);
-                return;
-            }
-            throw err;
-        }
-    } else if (rawSub === "secrets" && family === "mcp") {
-        const secretScope = resolvedScopePrefix === "service" ? "service" : "workspace";
-        scopePrefix = secretScope;
-        const secVerb = rawRest[0] === "set" || rawRest[0] === "unset" || rawRest[0] === "list" ? rawRest[0] : "list";
-        const secArgs = rawRest[0] === "set" || rawRest[0] === "unset" || rawRest[0] === "list" ? rawRest.slice(1) : rawRest;
-        sub = `secrets.${secVerb}`;
-        actionName = `${secretScope}.mcp.secrets.${secVerb}`;
-        if (secVerb === "set") {
-            const alias = secArgs[0] ?? "";
-            const secrets: Record<string, string> = {};
-            let invalidPair = false;
-            for (const pair of secArgs.slice(1)) {
-                const eq = pair.indexOf("=");
-                if (eq <= 0) {
-                    invalidPair = true;
-                    break;
-                }
-                secrets[pair.slice(0, eq)] = pair.slice(eq + 1);
-            }
-            if (alias.length === 0 || invalidPair || Object.keys(secrets).length === 0) {
-                io.onError({
-                    type: "https://problems.plurnk.xyz/client/usage",
-                    title: "Invalid mcp secrets arguments",
-                    status: 400,
-                    detail: "usage: /mcp [--scope workspace|service] secrets set <alias> <KEY=VALUE...>",
-                });
-                return;
-            }
-            params = { alias, secrets };
-        } else if (secVerb === "unset") {
-            const alias = secArgs[0] ?? "";
-            if (alias.length === 0) {
-                io.onError({
-                    type: "https://problems.plurnk.xyz/client/usage",
-                    title: "Invalid mcp secrets arguments",
-                    status: 400,
-                    detail: "usage: /mcp [--scope workspace|service] secrets unset <alias> [KEY...]",
-                });
-                return;
-            }
-            const keys = secArgs.slice(1).filter((k) => k.length > 0);
-            params = keys.length > 0 ? { alias, keys } : { alias };
-        } else {
-            const alias = secArgs[0];
-            params = alias !== undefined && alias.length > 0 ? { alias } : {};
-        }
-    } else {
-        try {
-            const parsedCmd = Contracts.parseFamilyCommand(
-                family,
-                explicitScope === "service" ? filteredPreserveEmpty : args,
-            );
-            const rawPrefix: string = parsedCmd.scopePrefix;
-            scopePrefix =
-                explicitScope === "service" || rawPrefix === "service"
-                    ? "service"
-                    : rawPrefix === "session"
-                      ? "session"
-                      : "workspace";
-            sub = parsedCmd.sub;
-            actionName =
-                scopePrefix === "service" && !parsedCmd.actionName.startsWith("service.")
-                    ? parsedCmd.actionName.replace(/^(?:workspace|session)\./u, "service.")
-                    : parsedCmd.actionName;
-            params = parsedCmd.params;
-        } catch (err) {
-            if (err instanceof ScheduleCommandUsageError) {
-                io.onError(err.problem);
-                return;
-            }
+
+    if (family === "mcp" && sub === "secrets.set") {
+        const alias = typeof params.alias === "string" ? params.alias : "";
+        const secrets = Contracts.isRecord(params.secrets) ? params.secrets : {};
+        const pairArgs = rest[0] === "set" ? rest.slice(2) : rest.slice(1);
+        const invalidPair = pairArgs.some((pair) => pair.indexOf("=") <= 0);
+        if (alias.length === 0 || invalidPair || Object.keys(secrets).length === 0) {
             io.onError({
                 type: "https://problems.plurnk.xyz/client/usage",
-                title: "Invalid command arguments",
+                title: "Invalid mcp secrets arguments",
                 status: 400,
-                detail: err instanceof Error ? err.message : String(err),
+                detail: "usage: /mcp [--scope workspace|service] secrets set <alias> <KEY=VALUE...>",
+            });
+            return;
+        }
+    } else if (family === "mcp" && sub === "secrets.unset") {
+        const alias = typeof params.alias === "string" ? params.alias : "";
+        if (alias.length === 0) {
+            io.onError({
+                type: "https://problems.plurnk.xyz/client/usage",
+                title: "Invalid mcp secrets arguments",
+                status: 400,
+                detail: "usage: /mcp [--scope workspace|service] secrets unset <alias> [KEY...]",
             });
             return;
         }
     }
 
-    const writeResult = (result: Record<string, unknown>): void => {
-        if (io.json) {
-            io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-            return;
-        }
-        if (actionName.includes(".mcp.secrets.")) {
-            if (actionName.endsWith(".list") && Contracts.isRecord(result.byServer) && typeof params.alias !== "string") {
-                const rows = Object.entries(result.byServer).flatMap(([srv, val]) => {
-                    if (Array.isArray(val)) {
-                        const ks = val.filter((k): k is string => typeof k === "string");
-                        return ks.length > 0 ? [`${srv}  ${ks.join(", ")}`] : [];
-                    }
-                    if (Contracts.isRecord(val)) {
-                        const ks = Array.isArray(val.keys) ? val.keys.filter((k): k is string => typeof k === "string") : [];
-                        const inh = Array.isArray(val.inheritedKeys) ? val.inheritedKeys.filter((k): k is string => typeof k === "string") : [];
-                        const parts = [
-                            ...(ks.length > 0 ? [ks.join(", ")] : []),
-                            ...(inh.length > 0 ? [`inherited: ${inh.join(", ")}`] : []),
-                        ];
-                        return parts.length > 0 ? [`${srv}  ${parts.join(" · ")}`] : [];
-                    }
-                    return [];
-                });
-                io.stdout.write(`${rows.length > 0 ? rows.join("\n") : "mcp secrets: none"}\n`);
-                return;
-            }
-            const alias =
-                typeof result.alias === "string"
-                    ? result.alias
-                    : typeof params.alias === "string"
-                      ? params.alias
-                      : "";
-            const keys = Array.isArray(result.keys)
-                ? result.keys.filter((k): k is string => typeof k === "string")
-                : [];
-            const inheritedKeys = Array.isArray(result.inheritedKeys)
-                ? result.inheritedKeys.filter((k): k is string => typeof k === "string")
-                : [];
-            const segments = [
-                keys.length > 0 ? `secrets: ${keys.join(", ")}` : "secrets: none",
-                ...(inheritedKeys.length > 0 ? [`inherited: ${inheritedKeys.join(", ")}`] : []),
-            ];
-            io.stdout.write(`${alias}  ${segments.join(" · ")}\n`);
-            return;
-        }
-        const hasStructuredFamilyPayload =
-            Array.isArray(result.definitions) ||
-            Array.isArray(result.candidates) ||
-            Array.isArray(result.skills) ||
-            Contracts.isRecord(result.definition) ||
-            Contracts.isRecord(result.skill) ||
-            Contracts.isRecord(result.completion) ||
-            result.removed === true;
-        if (hasStructuredFamilyPayload) {
-            let formatted = Contracts.formatFamilyResult(family, actionName, params, result);
-            if (Array.isArray(result.candidates)) {
-                const footer = formatDiscoverPageFooter(result);
-                if (footer !== null && !formatted.includes("Showing ")) {
-                    formatted = `${formatted}\n${footer}`;
-                }
-            }
-            io.stdout.write(`${formatted}\n`);
-            return;
-        }
-        io.stdout.write(`${JSON.stringify(result)}\n`);
-    };
-
-    if (rawSub === "oauth" && family === "mcp") {
-        const alias = rawRest[0] ?? "";
-        const callbackUrl = rawRest[1];
-        if (alias.length === 0 || rawRest.length > 2 || callbackUrl === "") {
+    if (sub === "oauth" && family === "mcp") {
+        const alias = rest[0] ?? "";
+        const callbackUrl = rest[1];
+        if (alias.length === 0 || rest.length > 2 || callbackUrl === "" || args.some((a) => a === "")) {
             io.onError({
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Invalid mcp oauth arguments",
@@ -850,8 +620,8 @@ export const executeFamilyCommand = async (
         return;
     }
 
-    if (rawSub === "import" && family === "env") {
-        const filePath = rawRest[0];
+    if (sub === "import" && family === "env") {
+        const filePath = rest[0];
         if (!filePath) {
             io.onError({
                 type: "https://problems.plurnk.xyz/client/usage",
@@ -861,8 +631,8 @@ export const executeFamilyCommand = async (
             });
             return;
         }
-        const parsed = parseEnv(readFileSync(resolve(cwd, filePath), "utf8"));
-        const entries = Object.entries(parsed);
+        const parsedEnv = parseEnv(readFileSync(resolve(cwd, filePath), "utf8"));
+        const entries = Object.entries(parsedEnv);
         let landed = 0;
         for (const [alias, val] of entries) {
             try {
@@ -891,14 +661,65 @@ export const executeFamilyCommand = async (
         return;
     }
 
-    const result = await client.action<Record<string, unknown>>(
-        actionName,
-        params,
-        scopePrefix === "service" ? undefined : binding,
-    );
-    if (sub === "list") {
-        io.stdout.write(io.json ? `${JSON.stringify(result, null, 2)}\n` : formatFamilyRows(family, result));
+    let result: Record<string, unknown>;
+    try {
+        result = await client.action<Record<string, unknown>>(
+            actionName,
+            params,
+            scopePrefix === "service" ? undefined : binding,
+        );
+    } catch (err) {
+        if (family === "schedule") {
+            const alias = typeof params.alias === "string" ? params.alias : undefined;
+            const extracted = Contracts.extractScheduleProblem(err, alias);
+            if (extracted !== null) {
+                const errData = Contracts.isRecord(err) && Contracts.isRecord(err.data) ? err.data : null;
+                if (!io.json && errData !== null && Array.isArray(errData.results)) {
+                    const receiptLines = Contracts.formatScheduleStepReceipts(errData.results);
+                    if (receiptLines.length > 0) {
+                        io.stdout.write(`${receiptLines.join("\n")}\n`);
+                    }
+                }
+                const recovery =
+                    io.surface === "cli" && typeof extracted.recovery === "string"
+                        ? extracted.recovery.replace(/^\/schedule\b/u, "plurnk schedule")
+                        : extracted.recovery;
+                io.onError({
+                    type: extracted.type,
+                    title: extracted.title,
+                    status: extracted.status,
+                    detail: extracted.detail,
+                    ...(typeof recovery === "string" ? { recovery } : {}),
+                });
+                return;
+            }
+        }
+        throw err;
+    }
+
+    if (io.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return;
     }
-    writeResult(result);
+    if (sub === "list") {
+        io.stdout.write(formatFamilyRows(family, result));
+        return;
+    }
+    const hasStructuredFamilyPayload =
+        Array.isArray(result.definitions) ||
+        Array.isArray(result.candidates) ||
+        Array.isArray(result.skills) ||
+        Contracts.isRecord(result.definition) ||
+        Contracts.isRecord(result.skill) ||
+        Contracts.isRecord(result.completion) ||
+        result.removed === true ||
+        actionName.includes(".mcp.secrets.") ||
+        actionName === "workspace.schedule.run" ||
+        actionName === "workspace.schedule.status";
+    if (hasStructuredFamilyPayload) {
+        const formatted = Contracts.formatFamilyResult(family, actionName, params, result).trimEnd();
+        io.stdout.write(`${formatted}\n`);
+        return;
+    }
+    io.stdout.write(`${JSON.stringify(result)}\n`);
 };

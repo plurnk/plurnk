@@ -38,23 +38,22 @@ export const applyEngineNoticeMeta = (
     internals: PresenterInternals,
     meta: unknown,
     frames: PresentationFrame[],
-    legacyTitle?: string,
 ): boolean => {
     const plurnkMeta = (
         meta as { plurnk?: { notice?: Record<string, unknown> } } | undefined
     )?.plurnk;
     const rawNotice = plurnkMeta?.notice;
 
-    if (rawNotice?.source === "engine:turn" || legacyTitle?.startsWith("engine:turn:")) {
-        if (rawNotice?.kind === "turn_queued" || legacyTitle === "engine:turn:turn_queued") {
+    if (rawNotice?.source === "engine:turn") {
+        if (rawNotice.kind === "turn_queued") {
             retireReasoning(internals, frames);
             if (internals.loopConcluded) {
                 resetLoopTurns(state, internals);
             }
             state.lastLoopStatus = null;
             state.lifecycle = "queued";
-            const queuePosition = typeof rawNotice?.queuePosition === "number" ? rawNotice.queuePosition : null;
-            const queueDepth = typeof rawNotice?.queueDepth === "number" ? rawNotice.queueDepth : null;
+            const queuePosition = typeof rawNotice.queuePosition === "number" ? rawNotice.queuePosition : null;
+            const queueDepth = typeof rawNotice.queueDepth === "number" ? rawNotice.queueDepth : null;
             state.doing = {
                 phase: "queued",
                 since: state.doing?.phase === "queued" ? state.doing.since : Date.now(),
@@ -69,7 +68,7 @@ export const applyEngineNoticeMeta = (
             });
             return true;
         }
-        if (rawNotice?.kind === "turn_awaiting_model" || legacyTitle === "engine:turn:turn_awaiting_model") {
+        if (rawNotice.kind === "turn_awaiting_model") {
             retireReasoning(internals, frames);
             if (internals.loopConcluded) {
                 resetLoopTurns(state, internals);
@@ -87,12 +86,12 @@ export const applyEngineNoticeMeta = (
             });
             return true;
         }
-        if (rawNotice?.kind === "turn_generated" || legacyTitle === "engine:turn:turn_generated") {
+        if (rawNotice.kind === "turn_generated") {
             retireReasoning(internals, frames);
             state.lastLoopStatus = null;
             state.lifecycle = "running";
             state.doing = { phase: "working", since: Date.now(), op: null, target: null };
-            const acc = rawNotice?.accounting as
+            const acc = rawNotice.accounting as
                 | {
                       requests?: number;
                       inputTokens?: number;
@@ -150,7 +149,7 @@ export const applyEngineNoticeMeta = (
             });
             return true;
         }
-        if (rawNotice?.kind === "results_pending" || legacyTitle === "engine:turn:results_pending") {
+        if (rawNotice.kind === "results_pending") {
             state.lastLoopStatus = null;
             state.lifecycle = "running";
             state.doing = { phase: "working", since: Date.now(), op: null, target: null };
@@ -230,10 +229,7 @@ export const applyEngineNoticeMeta = (
     }
 
     // Over-budget curation moment ({§cli-rendering}): render green/dim as `📌 — curating context`.
-    if (
-        (rawNotice?.source === "engine:capacity" && rawNotice?.kind === "budget_exceeded") ||
-        legacyTitle === "engine:capacity:budget_exceeded"
-    ) {
+    if (rawNotice?.source === "engine:capacity" && rawNotice.kind === "budget_exceeded") {
         flushPendingHistoryLost(internals, frames);
         frames.push({
             kind: "tool_call",
@@ -340,7 +336,6 @@ export const projectThoughtUpdate = (
                       status?: number;
                       loopSeq?: number;
                       turnSeq?: number;
-                      turn?: number;
                   };
               }
             | undefined
@@ -350,8 +345,7 @@ export const projectThoughtUpdate = (
         state,
         internals,
         thoughtPlurnk?.loopSeq ?? thoughtCoord.loopSeq,
-        (typeof thoughtPlurnk?.turnSeq === "number" ? thoughtPlurnk.turnSeq : thoughtPlurnk?.turn) ??
-            thoughtCoord.turnSeq,
+        thoughtPlurnk?.turnSeq ?? thoughtCoord.turnSeq,
     );
     const deltaText = SessionUpdate.isAgentThoughtChunk(update)
         ? contentBlockToText(update.content)
@@ -432,19 +426,7 @@ export const projectNoticeUpdate = (
     update: Extract<SessionUpdate, { readonly sessionUpdate: "notice" }>,
     frames: PresentationFrame[],
 ): void => {
-    // Route workspace state/preparation, engine turn progress, loop status, and search progress
-    // to the right of the status line instead of the waterfall ({§cli-session-status}, {§cli-rendering}).
-    if (update.title === "workspace:state" || update.title === "workspace:preparation") {
-        ingestPresenterMeta(state, internals, update._meta as MetaRecord | undefined);
-        flushPendingHistoryLost(internals, frames);
-        frames.push({
-            kind: "status_update",
-            status: buildPresenterStatusBar(state, internals),
-        });
-        return;
-    }
-
-    if (applyEngineNoticeMeta(state, internals, update._meta, frames, update.title)) {
+    if (applyEngineNoticeMeta(state, internals, update._meta, frames)) {
         return;
     }
 

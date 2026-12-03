@@ -149,13 +149,34 @@ const parseTimestampMs = (raw: unknown): number | null => {
     return null;
 };
 
-const extractPreparationState = (raw: unknown): WorkspacePreparationState | null => {
-    if (!raw || typeof raw !== "object") return null;
-    const prep = raw as Record<string, unknown>;
+const extractPreparationState = (raw: unknown): readonly WorkspacePreparationState[] | null => {
+    if (!Array.isArray(raw)) return null;
+    const items: WorkspacePreparationState[] = [];
+    for (const entry of raw) {
+        if (!entry || typeof entry !== "object") continue;
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.family !== "string" || rec.family.length === 0) continue;
+        if (rec.phase !== "preparing" && rec.phase !== "publishing") continue;
+        const alias = typeof rec.alias === "string" && rec.alias.length > 0 ? rec.alias : null;
+        const since = parseTimestampMs(rec.since) ?? Date.now();
+        items.push({ family: rec.family, alias, phase: rec.phase, since });
+    }
+    return items;
+};
+
+const extractWorkspaceActivity = (raw: unknown): { readonly phase: string; readonly percent?: number } | null | undefined => {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw !== "object") return undefined;
+    const act = raw as Record<string, unknown>;
+    const phase = typeof act.phase === "string" ? act.phase : "indexing";
+    const pct = typeof act.percent === "number" && Number.isFinite(act.percent) ? act.percent : undefined;
+    if (phase === "complete" || phase === "failed" || (pct !== undefined && pct >= 100)) {
+        return null;
+    }
     return {
-        ...(typeof prep.state === "string" ? { state: prep.state } : {}),
-        ...(typeof prep.phase === "string" ? { phase: prep.phase } : {}),
-        ...(typeof prep.percent === "number" ? { percent: prep.percent } : {}),
+        phase,
+        ...(pct !== undefined ? { percent: pct } : {}),
     };
 };
 
@@ -180,11 +201,13 @@ export const ingestPresenterMeta = (
     if (wsPrep !== null) state.preparation = wsPrep;
     const topPrep = extractPreparationState(plurnk.preparation);
     if (topPrep !== null) state.preparation = topPrep;
+    const wsActivity = extractWorkspaceActivity(ws?.activity);
+    if (wsActivity !== undefined) state.activity = wsActivity;
 
     if (typeof plurnk.sessionName === "string" && plurnk.sessionName.length > 0) {
         state.sessionName = plurnk.sessionName;
     }
-    syncLoopAndTurn(state, internals, plurnk.loopSeq, plurnk.turn);
+    syncLoopAndTurn(state, internals, plurnk.loopSeq, plurnk.turnSeq);
 
     const status = plurnk.status as Record<string, unknown> | undefined;
     if (status) {
@@ -685,20 +708,17 @@ export const buildPresenterStatusBar = (
     if (state.inboxCount > 0) baseParts.push(`📨 ${String(state.inboxCount)}`);
     if (state.openStreams > 0) baseParts.push(`📡 ${String(state.openStreams)}`);
 
-    if (state.preparation && state.preparation.state && state.preparation.state !== "ready") {
-        const label = state.preparation.phase ?? state.preparation.state;
-        const pct =
-            typeof state.preparation.percent === "number"
-                ? ` ${String(Math.round(state.preparation.percent))}%`
-                : "";
-        baseParts.push(`🧮 ${label}${pct}`);
+    for (const item of state.preparation) {
+        const subject = item.alias !== null ? `${item.family}:${item.alias}` : item.family;
+        const elapsed = formatLiveWait(Math.max(0, Date.now() - item.since));
+        baseParts.push(`⚙️ ${subject} ${item.phase} ${elapsed}`);
     }
     if (state.activity !== null) {
-        const pct =
+        const label =
             typeof state.activity.percent === "number"
-                ? ` ${String(Math.round(state.activity.percent))}%`
-                : "";
-        baseParts.push(`🔍 ${state.activity.phase}${pct}`);
+                ? `${String(Math.round(state.activity.percent))}%`
+                : state.activity.phase;
+        baseParts.push(`🧮 ${label}`);
     }
 
     const formattedStatusLine = baseParts.join(" · ");

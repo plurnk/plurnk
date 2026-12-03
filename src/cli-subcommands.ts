@@ -9,21 +9,21 @@ import {
     SessionConfigOption,
     ToolCallContent,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { SCHEDULE_USAGE } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText } from "./acp-session.ts";
 import {
+    ClientCliError,
     ensureDaemonConnected,
     openCliSession,
     type CliCommonOptions,
 } from "./cli-connection.ts";
 import {
-    formatServiceUpdateResult,
     runCliDaemon,
     runCliLogin,
     runCliLogout,
     runCliUpdate,
 } from "./cli-daemon-auth.ts";
-import { COLLECTION_PAGE_SIZE } from "./collection-commands.ts";
 import {
     executeFamilyCommand,
     formatExecResultLine,
@@ -32,12 +32,10 @@ import {
     formatWorkspacesRows,
     writeErrorJsonl,
 } from "./repl-commands.ts";
-import { SCHEDULE_USAGE } from "./schedule-command.ts";
 import { findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
     findChromiumAppBrowser,
-    formatServiceUpdateResult,
     resolveWebUrl,
     runCliDaemon,
     runCliLogin,
@@ -47,7 +45,92 @@ export {
     type WebLauncher,
 };
 
+export const COLLECTION_PAGE_SIZE = 10;
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const subcommandUsageError = (title: string, detail: string): ClientCliError =>
+    new ClientCliError(
+        {
+            type: "https://problems.plurnk.xyz/client/usage",
+            title,
+            status: 400,
+            detail,
+        },
+        64,
+    );
+
+export const parseModelsArgs = (args: readonly string[]): {
+    readonly search?: string;
+    readonly provider?: string;
+    readonly all?: boolean;
+    readonly offset?: number;
+    readonly limit: number;
+} => {
+    const requireOpt = (flag: string, val: string | undefined): string => {
+        if (val === undefined) {
+            throw subcommandUsageError("Missing option value", `${flag} requires a value.`);
+        }
+        return val;
+    };
+    const parseIntOpt = (flag: string, raw: string, min: number, max?: number): number => {
+        if (!/^\d+$/u.test(raw)) {
+            throw subcommandUsageError(
+                `Invalid ${flag} value`,
+                `${flag} requires an integer${max !== undefined ? ` between ${String(min)} and ${String(max)}` : ` >= ${String(min)}`}.`,
+            );
+        }
+        const parsed = Number.parseInt(raw, 10);
+        if (!Number.isSafeInteger(parsed) || parsed < min || (max !== undefined && parsed > max)) {
+            throw subcommandUsageError(
+                `Invalid ${flag} value`,
+                `${flag} must be between ${String(min)} and ${String(max ?? "MAX_SAFE_INTEGER")}.`,
+            );
+        }
+        return parsed;
+    };
+
+    let provider: string | undefined;
+    let all = false;
+    let offset: number | undefined;
+    let limit: number | undefined;
+    const searchTerms: string[] = [];
+
+    for (let i = 0; i < args.length; i += 1) {
+        const tok = args[i] ?? "";
+        if (tok === "--provider") {
+            provider = requireOpt("--provider", args[++i]);
+        } else if (tok.startsWith("--provider=")) {
+            provider = tok.slice("--provider=".length);
+        } else if (tok === "--all") {
+            all = true;
+        } else if (tok === "--offset") {
+            offset = parseIntOpt("--offset", requireOpt("--offset", args[++i]), 0);
+        } else if (tok.startsWith("--offset=")) {
+            offset = parseIntOpt("--offset", tok.slice("--offset=".length), 0);
+        } else if (tok === "--limit") {
+            limit = parseIntOpt("--limit", requireOpt("--limit", args[++i]), 1, 100);
+        } else if (tok.startsWith("--limit=")) {
+            limit = parseIntOpt("--limit", tok.slice("--limit=".length), 1, 100);
+        } else if (tok.startsWith("--")) {
+            throw subcommandUsageError(
+                "Unknown models option",
+                `Unknown models option '${tok}'. Expected --provider, --all, --offset, or --limit.`,
+            );
+        } else if (tok.length > 0) {
+            searchTerms.push(tok);
+        }
+    }
+
+    const search = searchTerms.length > 0 ? searchTerms.join(" ") : undefined;
+    return {
+        ...(search !== undefined ? { search } : {}),
+        ...(provider !== undefined && provider.trim().length > 0 ? { provider: provider.trim() } : {}),
+        ...(all ? { all: true } : {}),
+        ...(offset !== undefined ? { offset } : {}),
+        limit: limit ?? COLLECTION_PAGE_SIZE,
+    };
+};
 
 export const runCliListSessions = async (options: CliCommonOptions): Promise<number> => {
     const client = new AcpClient({
@@ -281,20 +364,22 @@ export const runCliConfig = async (
                         ? ` To inspect or manage daemon configuration, run: plurnk daemon config ${configId}`
                         : " To inspect daemon configuration, run: plurnk daemon config";
                 const detail = `Unknown session config option "${configId}" (available: ${known.join(", ") || "none"}).${serviceHint}`;
-                throw Object.assign(new Error(detail), {
-                    exitCode: 64,
-                    problem: {
-                        type: "https://problems.plurnk.xyz/client/usage",
-                        title: "Invalid configuration option",
-                        status: 400,
-                        detail,
-                    },
-                });
+                throw subcommandUsageError("Invalid configuration option", detail);
             }
             if (value !== undefined) {
-                const parsedValue = SessionConfigOption.isBoolean(existing)
-                    ? value === "true" || value === "1" || value === "on"
-                    : value;
+                let parsedValue: string | boolean = value;
+                if (SessionConfigOption.isBoolean(existing)) {
+                    if (value === "true" || value === "1") {
+                        parsedValue = true;
+                    } else if (value === "false" || value === "0") {
+                        parsedValue = false;
+                    } else {
+                        throw subcommandUsageError(
+                            "Invalid boolean value",
+                            `Boolean config option "${configId}" requires true, false, 1, or 0 (got "${value}").`,
+                        );
+                    }
+                }
                 const res = await client.setConfigOption(session.sessionId, configId, parsedValue);
                 session.configOptions = [...res.configOptions];
             }
@@ -441,8 +526,10 @@ export const runCliStorage = async (
 ): Promise<number> => {
     const mode = (sub ?? "status").toLowerCase();
     if (mode !== "status" && mode !== "reclaim") {
-        process.stderr.write(`Unknown storage subcommand: ${sub}\n`);
-        return 64;
+        throw subcommandUsageError(
+            "Unknown storage subcommand",
+            `Unknown storage subcommand "${String(sub)}". Expected: plurnk storage [status|reclaim]`,
+        );
     }
     const client = new AcpClient({
         url: options.url,
@@ -515,8 +602,10 @@ export const runCliWorkspace = async (
         }
         if (sub === "rename") {
             if (!arg1 || !arg2) {
-                process.stderr.write("plurnk workspace rename requires <name> <newname>.\n");
-                return 64;
+                throw subcommandUsageError(
+                    "Missing workspace arguments",
+                    "plurnk workspace rename requires <name> <newname>.",
+                );
             }
             const result = await client.action(
                 "workspace.rename",
@@ -532,8 +621,10 @@ export const runCliWorkspace = async (
         }
         if (sub === "delete") {
             if (!arg1) {
-                process.stderr.write("plurnk workspace delete requires <name>.\n");
-                return 64;
+                throw subcommandUsageError(
+                    "Missing workspace name",
+                    "plurnk workspace delete requires <name>.",
+                );
             }
             const result = await client.action<{
                 readonly id: number;
@@ -558,8 +649,10 @@ export const runCliWorkspace = async (
             }
             return 0;
         }
-        process.stderr.write(`Unknown workspace subcommand: ${sub}\n`);
-        return 64;
+        throw subcommandUsageError(
+            "Unknown workspace subcommand",
+            `Unknown workspace subcommand "${String(sub)}". Expected: list, sessions, rename, or delete.`,
+        );
     } finally {
         client.close();
     }
@@ -681,8 +774,10 @@ export const runCliCompletion = (shell: string | undefined): number => {
     };
     const rel = shell !== undefined ? map[shell] : undefined;
     if (rel === undefined) {
-        process.stderr.write("usage: plurnk completion <bash|zsh|fish>\n");
-        return 64;
+        throw subcommandUsageError(
+            "Invalid completion shell",
+            "usage: plurnk completion <bash|zsh|fish>",
+        );
     }
     const content = readFileSync(resolve(ROOT, rel), "utf8");
     process.stdout.write(content);
@@ -696,7 +791,7 @@ export const runCliFamily = async (
 ): Promise<number> => {
     if (familyArgs.includes("--help") || familyArgs.includes("-h")) {
         if (family === "schedule") {
-            process.stdout.write(SCHEDULE_USAGE);
+            process.stdout.write(SCHEDULE_USAGE.replace(/^usage: \/schedule\b/u, "usage: plurnk schedule"));
             return 0;
         }
         const extra = family === "mcp" ? "|oauth|secrets|skills|complete" : family === "env" ? "|set|unset|import" : "";

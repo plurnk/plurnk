@@ -727,7 +727,7 @@ test("{§cli-session-status} {§cli-markdown-projection}: aggregate spend preser
         exitStatus: { exitCode: 0, signal: null },
         _meta: {
             plurnk: {
-                opId: 701,
+                entryId: 701,
                 target: "gitea://1",
             },
         },

@@ -68,12 +68,10 @@ export const toAcpWebSocketUrl = (rawUrl: string): string => {
 
 const CREDENTIAL_PROBLEM_CODES = new Set([
     "acp/http/bearer-token-invalid",
-    "acp/http/credential-revoked",
 ]);
 
 const CREDENTIAL_PROBLEM_TYPES = new Set([
     "https://problems.plurnk.xyz/acp/http/bearer-token-invalid",
-    "https://problems.plurnk.xyz/acp/http/credential-revoked",
 ]);
 
 const isCredentialProblemRecord = (rec: Record<string, unknown>): boolean =>
@@ -218,8 +216,7 @@ export const wrapStreamWithMetaScrubber = <M>(stream: {
     return { readable, writable };
 };
 
-export const isTruthyKnob = (val: string | undefined): boolean =>
-    val === "1" || val === "true" || val === "yes" || val === "on";
+export const isTruthyKnob = (val: string | undefined): boolean => val === "1";
 
 export const fetchWithCredentialRetry = async (
     credential: Credential | null,

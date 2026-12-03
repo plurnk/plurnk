@@ -9,16 +9,20 @@ import type {
     ForkSessionResponse,
     SessionUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import {
+    formatServiceUpdateReport,
+    isRecord,
+    tokenizeSlashArgs,
+} from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import {
     formatConfigOption,
-    formatServiceUpdateResult,
     formatStorageReclaimResult,
     formatStorageStatus,
+    parseModelsArgs,
 } from "./cli-subcommands.ts";
-import { parseModelsArgs } from "./collection-commands.ts";
 import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
 import {
     createOAuthTimeoutSignal,
@@ -39,7 +43,6 @@ import {
     type PendingGate,
     type PendingPermissionGate,
 } from "./repl-gate-commands.ts";
-import { ScheduleCommandUsageError, tokenizeSlashArgs } from "./schedule-command.ts";
 import { lifecycleGlyphFor } from "./session-presenter.ts";
 
 export {
@@ -123,7 +126,7 @@ export const dispatchSlashCommand = async (
                 readonly origin?: string;
             }>;
         }>("workspace.sessions", {}, bindingContext());
-        const sessions = (res.sessions ?? []).filter((s) => s.origin !== "maintenance" && s.origin !== "scratch");
+        const sessions = (res.sessions ?? []).filter((s) => s.origin === undefined || s.origin === "model");
         const parentOf = (s: { readonly parentSessionId?: number | null } | undefined): number | null =>
             s?.parentSessionId ?? null;
         const currentSessionName = ctx.getSessionName();
@@ -199,7 +202,7 @@ export const dispatchSlashCommand = async (
 
         if (cmd === "update") {
             const result = await client.action<Record<string, unknown>>("service.update", {});
-            streams.stdout.write(`${formatServiceUpdateResult(result)}\n`);
+            streams.stdout.write(`${formatServiceUpdateReport(result)}\n`);
             return "continue";
         }
 
@@ -218,7 +221,12 @@ export const dispatchSlashCommand = async (
                 streams.stdout.write(formatStorageStatus(result));
                 return "continue";
             }
-            streams.stderr.write("Usage: /storage [status|reclaim]\n");
+            writeErrorJsonl(streams.stderr, {
+                type: "https://problems.plurnk.xyz/client/usage",
+                title: "Invalid storage subcommand",
+                status: 400,
+                detail: "usage: /storage [status|reclaim]",
+            });
             return "continue";
         }
 
@@ -337,7 +345,7 @@ export const dispatchSlashCommand = async (
                 const tokenized = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
                 modelsParams = parseModelsArgs(tokenized);
             } catch (err) {
-                if (err instanceof ScheduleCommandUsageError) {
+                if (isRecord(err) && isRecord(err.problem)) {
                     writeErrorJsonl(streams.stderr, err.problem);
                     return "continue";
                 }
@@ -647,7 +655,7 @@ export const dispatchSlashCommand = async (
             try {
                 familyArgs = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
             } catch (err) {
-                if (err instanceof ScheduleCommandUsageError) {
+                if (isRecord(err) && isRecord(err.problem)) {
                     writeErrorJsonl(streams.stderr, err.problem);
                     return "continue";
                 }

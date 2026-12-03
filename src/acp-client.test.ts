@@ -423,7 +423,7 @@ test("{§cli-problems-and-notices} {§cli-conformance}: classifyPreFlightDisconn
         classifyPreFlightDisconnect(
             Object.assign(new Error("RPC error"), {
                 code: -32000,
-                data: { code: "acp/http/credential-revoked" },
+                data: { type: "https://problems.plurnk.xyz/acp/http/bearer-token-invalid" },
             }),
             activeController.signal,
         ),

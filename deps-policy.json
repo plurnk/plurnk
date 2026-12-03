@@ -3,8 +3,8 @@
         {
             "name": "@earendil-works/pi-tui",
             "requirement": "exact",
-            "resolved": "1.7.0",
-            "verifiedLatest": "1.7.0",
+            "resolved": "1.8.0",
+            "verifiedLatest": "1.8.0",
             "verifiedAt": "2026-12-03",
             "maxLag": "0 minors",
             "budgetDays": 14,

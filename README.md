@@ -21,9 +21,9 @@ algebra reaches every one of them; the edges speak ACPv2, MCP, and Agent Skills.
 Read the full argument in
 [MANIFESTO.md](https://github.com/plurnk/plurnk-service/blob/main/MANIFESTO.md).
 
-This repository provides the Unix CLI and Plurnk Term for
-[plurnk-service](https://github.com/plurnk/plurnk-service), alongside its
-built-in browser interface ([plurnk-web](https://github.com/plurnk/plurnk-web)).
+This repository provides the `plurnk` CLI and **Plurnk Term** for **Plurnk Service**
+([`@plurnk/plurnk-service`](https://github.com/plurnk/plurnk-service)), alongside its
+built-in **Plurnk Web** browser and PWA client ([`@plurnk/plurnk-web`](https://github.com/plurnk/plurnk-web)).
 Workspaces, sessions, and history live in the daemon independently of any
 attached local or cloud client.
 
@@ -31,11 +31,11 @@ attached local or cloud client.
 
 ## Get started
 
-Install with the POSIX installer (`git` plus `curl` or `wget`; reuses Node.js 26+
-on `PATH` when available, or installs an isolated SHA-256-verified Node.js 26
-runtime under `~/.local/share/plurnk/node` without modifying your system Node; on
-Linux and WSLg it also registers a `Plurnk` desktop launcher unless
-`PLURNK_INSTALL_DESKTOP=0`):
+Install on Linux, macOS, or Windows via WSL2 with the POSIX installer (`git`
+plus `curl` or `wget`; reuses Node.js 26+ on `PATH` when available, or installs
+an isolated SHA-256-verified Node.js 26 runtime under `~/.local/share/plurnk/node`
+without modifying your system Node; on Linux and WSLg it also registers a
+`Plurnk` desktop launcher unless `PLURNK_INSTALL_DESKTOP=0`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
@@ -100,10 +100,13 @@ served at `http://127.0.0.1:1066/`). Set `PLURNK_ACP_URL` to attach to a remote
 daemon (`plurnk login` signs in via OIDC), and set `PLURNK_CLIENT_AUTOSTART=0`
 to disable local autostart.
 
-To start it at login on Linux, install the service package's example [systemd user unit](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
-(`plurnk.service` in `@plurnk/plurnk-service`); its comments cover installation,
-executable paths, and environment setup. The service must receive your provider
-credentials—systemd does not source your interactive shell.
+To start it at login, install the service package's example
+[systemd user unit](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
+(`plurnk.service` on Linux/WSL2) or
+[launchd user agent](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.plist)
+(`plurnk.plist` on macOS) from `@plurnk/plurnk-service`; their comments cover
+installation, executable paths, and environment setup. The service must receive
+your provider credentials—`systemd` and `launchd` do not source your interactive shell.
 
 ## Plurnk Term and CLI
 

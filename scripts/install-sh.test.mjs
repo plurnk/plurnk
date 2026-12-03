@@ -335,3 +335,69 @@ exit 0
         rmSync(tmp, { recursive: true, force: true });
     }
 });
+
+test("{§cli-invocation} {§cli-conformance}: install.sh rejects native Windows shells before creating directories even with Node >= 26 on PATH and emits macOS ~/.zprofile PATH hint (#302)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "plurnk-install-os-"));
+    try {
+        const stubBin = join(tmp, "stub-uname");
+        mkdirSync(stubBin, { recursive: true });
+        const writeUnameStub = (unameS) => {
+            writeFileSync(
+                join(stubBin, "uname"),
+                `#!/bin/sh
+if [ "\${1:-}" = "-s" ]; then
+    printf '%s\\n' '${unameS}'
+    exit 0
+fi
+exec /usr/bin/uname "$@"
+`,
+                "utf8",
+            );
+            chmodSync(join(stubBin, "uname"), 0o755);
+        };
+
+        for (const winShell of ["MINGW64_NT-10.0-22631", "MSYS_NT-10.0-19045", "CYGWIN_NT-10.0", "Windows_NT"]) {
+            writeUnameStub(winShell);
+            const winHome = join(tmp, `win-home-${winShell}`);
+            const winBin = join(tmp, `win-bin-${winShell}`);
+            const res = spawnSync("sh", [INSTALL_SH], {
+                encoding: "utf8",
+                env: {
+                    ...process.env,
+                    PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+                    PLURNK_INSTALL_HOME: winHome,
+                    PLURNK_BIN_DIR: winBin,
+                    PLURNK_NPM_PACKAGE: join(tmp, "never-fetched.tgz"),
+                },
+            });
+            assert.notEqual(res.status, 0, `${winShell} must fail closed`);
+            assert.match(res.stderr, /WSL2/u, `${winShell} stderr must direct user to WSL2: ${res.stderr}`);
+            assert.equal(existsSync(winHome), false, `${winShell} must not create PLURNK_INSTALL_HOME`);
+            assert.equal(existsSync(winBin), false, `${winShell} must not create PLURNK_BIN_DIR`);
+        }
+
+        const tarball = buildSyntheticPackageTarball(tmp);
+        writeUnameStub("Darwin");
+        const darwinHome = join(tmp, "darwin-share", "plurnk");
+        const darwinBin = join(tmp, "darwin-bin");
+        const darwinXdg = join(tmp, "darwin-xdg");
+        const darwinRes = spawnSync("sh", [INSTALL_SH], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                HOME: tmp,
+                XDG_DATA_HOME: darwinXdg,
+                PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+                PLURNK_INSTALL_HOME: darwinHome,
+                PLURNK_BIN_DIR: darwinBin,
+                PLURNK_NPM_PACKAGE: tarball,
+                PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+            },
+        });
+        assert.equal(darwinRes.status, 0, `stdout: ${darwinRes.stdout}\nstderr: ${darwinRes.stderr}`);
+        assert.match(darwinRes.stdout, /~\/\.zprofile/u);
+        assert.equal(existsSync(join(darwinXdg, "applications", "plurnk.desktop")), false, "Darwin skips Freedesktop .desktop file");
+    } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});

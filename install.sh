@@ -58,6 +58,20 @@ desktop_exec_arg() {
     esac
 }
 
+UNAME_S="$(uname -s)"
+case "$UNAME_S" in
+    Linux) OS="linux" ;;
+    Darwin) OS="darwin" ;;
+    MINGW*|MSYS*|CYGWIN*|Windows_NT)
+        printf 'plurnk install: Windows host shell (%s) is not supported; run this installer inside WSL2.\n' "$UNAME_S" >&2
+        exit 1
+        ;;
+    *)
+        printf 'plurnk install: unsupported operating system: %s\n' "$UNAME_S" >&2
+        exit 1
+        ;;
+esac
+
 ISOLATED=1
 if [ "$FORCE_ISOLATED" != "1" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
     NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || printf '0')"
@@ -72,16 +86,6 @@ fi
 mkdir -p "$INSTALL_HOME/app" "$BIN_DIR"
 
 if [ "$ISOLATED" -eq 1 ]; then
-    UNAME_S="$(uname -s)"
-    case "$UNAME_S" in
-        Linux) OS="linux" ;;
-        Darwin) OS="darwin" ;;
-        *)
-            printf 'plurnk install: unsupported operating system: %s\n' "$UNAME_S" >&2
-            exit 1
-            ;;
-    esac
-
     UNAME_M="$(uname -m)"
     case "$UNAME_M" in
         x86_64|amd64) ARCH="x64" ;;
@@ -162,7 +166,7 @@ EOF
 fi
 chmod 0755 "$WRAPPER"
 
-if [ "$INSTALL_DESKTOP" != "0" ] && [ "$(uname -s)" = "Linux" ]; then
+if [ "$INSTALL_DESKTOP" != "0" ] && [ "$OS" = "linux" ]; then
     POSIX_DIR="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/dist/posix"
     if [ -f "$POSIX_DIR/applications/plurnk.desktop" ]; then
         DESKTOP_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -210,6 +214,10 @@ case ":${PATH:-}:" in
         printf 'Run plurnk to start.\n'
         ;;
     *)
-        printf 'Add %s to PATH, then run plurnk.\n' "$BIN_DIR"
+        if [ "$OS" = "darwin" ]; then
+            printf 'Add %s to PATH (for example in ~/.zprofile), then run plurnk.\n' "$BIN_DIR"
+        else
+            printf 'Add %s to PATH, then run plurnk.\n' "$BIN_DIR"
+        fi
         ;;
 esac

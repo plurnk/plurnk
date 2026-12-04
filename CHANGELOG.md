@@ -1,5 +1,17 @@
 # @plurnk/plurnk
 
+## 11.0.0
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Upgrade
+
+Upgrade this client, `@plurnk/plurnk-service` (`11.0.0`), and `@plurnk/plurnk-web` (`6.0.0`) together.
+
+- **Storage Quota, Workspace Files & Web Launcher:** Add `storage status` / `storage reclaim` and `workspace delete` CLI and interactive commands with `Files`, `Extended`, `Sessions`, and `Other` breakdown (`#297`, `#299`), add `plurnk web` desktop launcher, Freedesktop entry, and icons (`#298`), and enforce top-level WSL2 boundaries and macOS `PATH` installer guidance (`#302`).
+- **ACP v2 Action & Stream Conformance:** Classify and bind `service.quiescence` (`#295`), `session.config.{list,set,unset}` (`#296`), `workspace.files.*` (`#300`), `entry.write` and `entry.find` (`#304`), `stream.append` and `stream.close` (`#306`), and `session.reference.*` (`#307`), consume `state_update.background` and `cursor_update` (`#294`), align `🔍` find and `⚡` disconnect glyphs (`#293`), and retire dead `wait` speech and compatibility shims (`#301`, `#303`).
+- **Dependencies:** Bump `@agentclientprotocol/sdk` (`^2.12.1`, `#305`) and `@earendil-works/pi-tui` (`1.8.0`, `#304`), and widen `@plurnk/plurnk-contracts` (`^11.0.1 || ^12.0.0`) and optional `@plurnk/plurnk-service` (`^10.0.1 || ^11.0.0`) dependency ranges for `11.0.0` (`#309`).
+
 ## 10.0.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

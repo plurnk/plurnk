@@ -15,6 +15,19 @@ const DEFAULT_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const run = promisify(execFile);
 const DAY_MS = 86_400_000;
+const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+const hasValidWaiver = (waivers, veto, name) => {
+    if (veto.has(name)) return false;
+    const w = waivers?.[name];
+    return Boolean(
+        w &&
+        typeof w === "object" &&
+        typeof w.reason === "string" && w.reason.trim().length > 0 &&
+        typeof w.issue === "string" && w.issue.trim().length > 0 &&
+        typeof w.lane === "string" && w.lane.trim().length > 0,
+    );
+};
 
 export const evaluateDriftAge = (policy, nowMs = Date.now()) => {
     const violations = [];
@@ -28,16 +41,17 @@ export const evaluateDriftAge = (policy, nowMs = Date.now()) => {
         if (elapsedDays > entry.budgetDays) {
             violations.push(
                 `${entry.name}: verifiedAt ${entry.verifiedAt} is ${elapsedDays}d old (budget: ${entry.budgetDays}d). ` +
-                `Remedy: inspect 'npm view ${entry.name} version', bump or update verifiedAt/verifiedLatest in deps-policy.json.`,
+                `Remedy: inspect 'npm view ${entry.name} version', bump or update verifiedAt/verifiedLatest in deps-waivers.json.`,
             );
         }
     }
     return violations;
 };
 
-export const evaluateRegistryDrift = ({ policy, latestByPackage, outdatedReport }) => {
+export const evaluateRegistryDrift = ({ policy, manifest = null, lockfile = null, latestByPackage, outdatedReport }) => {
     const violations = [];
     const excused = [];
+    const excusedNames = new Set();
     const veto = new Set(policy?.ownerVeto ?? []);
     const waivers = policy?.waivers ?? {};
 
@@ -48,24 +62,54 @@ export const evaluateRegistryDrift = ({ policy, latestByPackage, outdatedReport 
             continue;
         }
         if (registryLatest !== entry.verifiedLatest || registryLatest !== entry.resolved) {
-            violations.push(
-                `${entry.name}: resolved ${entry.resolved} (verifiedLatest ${entry.verifiedLatest}) trails registry latest ${registryLatest} (maxLag: ${entry.maxLag}). ` +
-                `Remedy: bump ${entry.name} to ${registryLatest} and update deps-policy.json.`,
-            );
+            if (hasValidWaiver(waivers, veto, entry.name)) {
+                excusedNames.add(entry.name);
+                excused.push({ name: entry.name, current: entry.resolved, latest: registryLatest, waiver: waivers[entry.name] });
+            } else {
+                violations.push(
+                    `${entry.name}: resolved ${entry.resolved} (verifiedLatest ${entry.verifiedLatest}) trails registry latest ${registryLatest} (maxLag: ${entry.maxLag}). ` +
+                    `Remedy: bump ${entry.name} to ${registryLatest} and update deps-waivers.json.`,
+                );
+            }
+        }
+    }
+
+    if (manifest !== null) {
+        for (const section of DEP_SECTIONS) {
+            for (const [name, spec] of Object.entries(manifest?.[section] ?? {})) {
+                const registryLatest = latestByPackage[name];
+                if (typeof registryLatest !== "string" || registryLatest.length === 0) {
+                    violations.push(`${name}: registry returned no latest version`);
+                    continue;
+                }
+                const floor = String(spec).replace(/^\^/u, "");
+                const locked = lockfile?.packages?.[`node_modules/${name}`]?.version;
+                if (floor === registryLatest && (lockfile === null || locked === registryLatest)) continue;
+                if (hasValidWaiver(waivers, veto, name)) {
+                    if (!excusedNames.has(name)) {
+                        excusedNames.add(name);
+                        excused.push({ name, current: locked ?? floor, latest: registryLatest, waiver: waivers[name] });
+                    }
+                    continue;
+                }
+                violations.push(
+                    `${section}.${name}: spec=${String(spec)} locked=${locked ?? "missing"} → ${registryLatest}` +
+                    `${veto.has(name) ? " [ownerVeto — waiver forbidden]" : " (unwaived in deps-waivers.json)"}`,
+                );
+            }
         }
     }
 
     for (const [name, info] of Object.entries(outdatedReport ?? {})) {
-        if (name.startsWith("@plurnk/")) continue;
         const rec = Array.isArray(info) ? info[0] : info;
         if (!rec || rec.current === rec.latest) continue;
-        const w = waivers[name];
-        const canWaive = Boolean(w?.reason && w?.issue) && !veto.has(name);
-        if (canWaive) {
-            excused.push({ name, current: rec.current, latest: rec.latest, waiver: w });
+        if (excusedNames.has(name)) continue;
+        if (hasValidWaiver(waivers, veto, name)) {
+            excusedNames.add(name);
+            excused.push({ name, current: rec.current, latest: rec.latest, waiver: waivers[name] });
         } else {
             violations.push(
-                `${name}: ${rec.current} → ${rec.latest}${veto.has(name) ? " [ownerVeto — waiver forbidden]" : " (unwaived in deps-policy.json)"}`,
+                `${name}: ${rec.current} → ${rec.latest}${veto.has(name) ? " [ownerVeto — waiver forbidden]" : " (unwaived in deps-waivers.json)"}`,
             );
         }
     }
@@ -104,7 +148,14 @@ export const runDepsDrift = async (rootDir = DEFAULT_ROOT, nowMs = Date.now()) =
         return 1;
     }
 
-    const policy = JSON.parse(await readFile(path.join(rootDir, "deps-policy.json"), "utf8"));
+    const [policyRaw, manifestRaw, lockfileRaw] = await Promise.all([
+        readFile(path.join(rootDir, "deps-waivers.json"), "utf8"),
+        readFile(path.join(rootDir, "package.json"), "utf8"),
+        readFile(path.join(rootDir, "package-lock.json"), "utf8"),
+    ]);
+    const policy = JSON.parse(policyRaw);
+    const manifest = JSON.parse(manifestRaw);
+    const lockfile = JSON.parse(lockfileRaw);
     const ageViolations = evaluateDriftAge(policy, nowMs);
     if (ageViolations.length > 0) {
         console.error("deps:drift FAILED verification age budget:");
@@ -113,13 +164,19 @@ export const runDepsDrift = async (rootDir = DEFAULT_ROOT, nowMs = Date.now()) =
     }
 
     try {
+        const directNames = new Set([
+            ...(policy.watched ?? []).map((entry) => entry.name),
+            ...DEP_SECTIONS.flatMap((section) => Object.keys(manifest[section] ?? {})),
+        ]);
         const latestEntries = await Promise.all(
-            (policy.watched ?? []).map(async (entry) => [entry.name, await queryLatestVersion(entry.name)]),
+            [...directNames].map(async (pkgName) => [pkgName, await queryLatestVersion(pkgName)]),
         );
         const latestByPackage = Object.fromEntries(latestEntries);
         const outdatedReport = await queryOutdated(rootDir);
         const { violations, excused } = evaluateRegistryDrift({
             policy,
+            manifest,
+            lockfile,
             latestByPackage,
             outdatedReport,
         });

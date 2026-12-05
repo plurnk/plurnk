@@ -13,17 +13,47 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+const CARET_SEMVER_RE = /^\^\d+\.\d+\.\d+$/u;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/u;
 const DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+const hasValidWaiver = (waivers, ownerVeto, name) => {
+    if (ownerVeto.has(name)) return false;
+    const w = waivers?.[name];
+    return Boolean(
+        w &&
+        typeof w === "object" &&
+        typeof w.reason === "string" && w.reason.trim().length > 0 &&
+        typeof w.issue === "string" && w.issue.trim().length > 0 &&
+        typeof w.lane === "string" && w.lane.trim().length > 0,
+    );
+};
 
 export const evaluateDepsPolicy = ({ policy, manifest, lockfile, piTuiHasNativePrebuilds }) => {
     const violations = [];
     const watched = Array.isArray(policy?.watched) ? policy.watched : [];
     const watchedFamilies = Array.isArray(policy?.watchedFamilies) ? policy.watchedFamilies : [];
     const ownerVeto = new Set(Array.isArray(policy?.ownerVeto) ? policy.ownerVeto : []);
+    const waivers = policy?.waivers && typeof policy.waivers === "object" && !Array.isArray(policy.waivers)
+        ? policy.waivers
+        : {};
 
     if (watched.length === 0) {
-        violations.push("deps-policy.json: watched list must not be empty");
+        violations.push("deps-waivers.json: watched list must not be empty");
+    }
+
+    for (const [name, w] of Object.entries(waivers)) {
+        if (ownerVeto.has(name)) {
+            violations.push(`deps-waivers.json: ${name} is listed in ownerVeto and cannot be waived`);
+        }
+        if (
+            !w || typeof w !== "object" || Array.isArray(w) ||
+            typeof w.reason !== "string" || w.reason.trim().length === 0 ||
+            typeof w.issue !== "string" || w.issue.trim().length === 0 ||
+            typeof w.lane !== "string" || w.lane.trim().length === 0
+        ) {
+            violations.push(`deps-waivers.json: waiver for ${name} requires non-empty { reason, issue, lane }`);
+        }
     }
 
     const allDeps = new Map();
@@ -37,33 +67,33 @@ export const evaluateDepsPolicy = ({ policy, manifest, lockfile, piTuiHasNativeP
     for (const entry of watched) {
         const { name, requirement, resolved, verifiedLatest, verifiedAt, maxLag, budgetDays, why } = entry ?? {};
         if (typeof name !== "string" || name.length === 0) {
-            violations.push("deps-policy.json: watched entry is missing a package name");
+            violations.push("deps-waivers.json: watched entry is missing a package name");
             continue;
         }
         watchedNames.add(name);
-        if (!ownerVeto.has(name)) {
-            violations.push(`deps-policy.json: watched dependency ${name} must also be listed in ownerVeto`);
+        if (!ownerVeto.has(name) && !Object.hasOwn(waivers, name)) {
+            violations.push(`deps-waivers.json: watched dependency ${name} must also be listed in ownerVeto or waivers`);
         }
         if (typeof why !== "string" || why.trim().length === 0) {
-            violations.push(`deps-policy.json: ${name} is missing a non-empty 'why' rationale`);
+            violations.push(`deps-waivers.json: ${name} is missing a non-empty 'why' rationale`);
         }
         if (!SEMVER_RE.test(String(resolved))) {
-            violations.push(`deps-policy.json: ${name}.resolved '${String(resolved)}' is not an exact semver`);
+            violations.push(`deps-waivers.json: ${name}.resolved '${String(resolved)}' is not an exact semver`);
         }
         if (!SEMVER_RE.test(String(verifiedLatest))) {
-            violations.push(`deps-policy.json: ${name}.verifiedLatest '${String(verifiedLatest)}' is not an exact semver`);
+            violations.push(`deps-waivers.json: ${name}.verifiedLatest '${String(verifiedLatest)}' is not an exact semver`);
         }
         if (resolved !== verifiedLatest) {
-            violations.push(`deps-policy.json: ${name}.resolved (${String(resolved)}) does not match verifiedLatest (${String(verifiedLatest)})`);
+            violations.push(`deps-waivers.json: ${name}.resolved (${String(resolved)}) does not match verifiedLatest (${String(verifiedLatest)})`);
         }
         if (!DATE_RE.test(String(verifiedAt)) || Number.isNaN(Date.parse(`${String(verifiedAt)}T00:00:00Z`))) {
-            violations.push(`deps-policy.json: ${name}.verifiedAt '${String(verifiedAt)}' must be YYYY-MM-DD`);
+            violations.push(`deps-waivers.json: ${name}.verifiedAt '${String(verifiedAt)}' must be YYYY-MM-DD`);
         }
         if (maxLag !== "0 minors" && maxLag !== "any version") {
-            violations.push(`deps-policy.json: ${name}.maxLag '${String(maxLag)}' must be '0 minors' or 'any version'`);
+            violations.push(`deps-waivers.json: ${name}.maxLag '${String(maxLag)}' must be '0 minors' or 'any version'`);
         }
         if (!Number.isSafeInteger(budgetDays) || budgetDays <= 0 || budgetDays > 30) {
-            violations.push(`deps-policy.json: ${name}.budgetDays must be an integer in 1..30`);
+            violations.push(`deps-waivers.json: ${name}.budgetDays must be an integer in 1..30`);
         }
 
         const dep = allDeps.get(name);
@@ -81,20 +111,27 @@ export const evaluateDepsPolicy = ({ policy, manifest, lockfile, piTuiHasNativeP
                 violations.push(`package.json: ${name} requires caret range '${expected}', found '${String(dep.spec)}'`);
             }
         } else {
-            violations.push(`deps-policy.json: ${name}.requirement '${String(requirement)}' must be 'exact' or 'caret'`);
+            violations.push(`deps-waivers.json: ${name}.requirement '${String(requirement)}' must be 'exact' or 'caret'`);
         }
 
         const lockEntry = lockfile?.packages?.[`node_modules/${name}`];
         if (!lockEntry || typeof lockEntry.version !== "string") {
             violations.push(`package-lock.json: missing node_modules/${name} resolution`);
         } else if (lockEntry.version !== resolved) {
-            violations.push(`package-lock.json: node_modules/${name} resolves to '${lockEntry.version}', expected '${String(resolved)}' from deps-policy.json`);
+            violations.push(`package-lock.json: node_modules/${name} resolves to '${lockEntry.version}', expected '${String(resolved)}' from deps-waivers.json`);
         }
     }
 
-    for (const [name] of allDeps) {
+    for (const [name, { section, spec }] of allDeps) {
         if (watchedFamilies.some((prefix) => name.startsWith(prefix)) && !watchedNames.has(name)) {
-            violations.push(`package.json: ${name} belongs to a watched family (${watchedFamilies.join(", ")}) and must be listed in deps-policy.json`);
+            violations.push(`package.json: ${name} belongs to a watched family (${watchedFamilies.join(", ")}) and must be listed in deps-waivers.json`);
+        }
+        if (!watchedNames.has(name) && !CARET_SEMVER_RE.test(String(spec)) && !hasValidWaiver(waivers, ownerVeto, name)) {
+            violations.push(`package.json: ${section}.${name} requires caret range '^x.y.z' (found '${String(spec)}') unless watched or waived in deps-waivers.json`);
+        }
+        const lockEntry = lockfile?.packages?.[`node_modules/${name}`];
+        if (!lockEntry || typeof lockEntry.version !== "string" || lockEntry.version.length === 0) {
+            violations.push(`package-lock.json: missing resolution for package.json ${section}.${name}`);
         }
     }
 
@@ -368,7 +405,7 @@ export const evaluateRuntimeCycles = async (rootDir = DEFAULT_ROOT) => {
 
 export const runDepsCheck = async (rootDir = DEFAULT_ROOT) => {
     const [policyRaw, manifestRaw, lockfileRaw, conformanceRaw, cycleViolations] = await Promise.all([
-        readFile(path.join(rootDir, "deps-policy.json"), "utf8"),
+        readFile(path.join(rootDir, "deps-waivers.json"), "utf8"),
         readFile(path.join(rootDir, "package.json"), "utf8"),
         readFile(path.join(rootDir, "package-lock.json"), "utf8"),
         readFile(path.join(rootDir, "conformance/acp-client.json"), "utf8"),

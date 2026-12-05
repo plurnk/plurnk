@@ -2,7 +2,12 @@
 // ({§cli-inline-review}).
 
 import { Container, decodeKittyPrintable, Editor, SelectList, Text, type Focusable } from "@earendil-works/pi-tui";
-import { Validator } from "@plurnk/plurnk-contracts";
+import {
+    extractPrimaryType,
+    isRecord,
+    resolveLocalSchemaRef,
+    Validator,
+} from "@plurnk/plurnk-contracts";
 import TermSurface, { ModelText, editorTheme, paint } from "./term-surface.ts";
 
 export type QuestionAnswer =
@@ -72,6 +77,8 @@ export class QuestionForm {
         "title",
         "description",
         "$schema",
+        "$defs",
+        "definitions",
     ]);
     static readonly #FIELD_KEYS = new Set([
         "type",
@@ -97,21 +104,27 @@ export class QuestionForm {
         "exclusiveMinimum",
         "exclusiveMaximum",
         "multipleOf",
+        "$ref",
         "_meta",
     ]);
 
     static #isSupportedField(field: unknown): field is Record<string, unknown> {
-        if (field === null || typeof field !== "object" || Array.isArray(field)) return false;
-        const rec = field as Record<string, unknown>;
-        if (!Object.keys(rec).every((key) => QuestionForm.#FIELD_KEYS.has(key))) return false;
-        if (rec.type === "string" || rec.type === "number" || rec.type === "integer" || rec.type === "boolean") {
-            if ((rec.oneOf !== undefined || rec.anyOf !== undefined) && extractFieldChoiceOptions(rec).length === 0) {
+        if (!isRecord(field)) return false;
+        if (!Object.keys(field).every((key) => QuestionForm.#FIELD_KEYS.has(key))) return false;
+        const primaryType = extractPrimaryType(field);
+        if (
+            primaryType === "string" ||
+            primaryType === "number" ||
+            primaryType === "integer" ||
+            primaryType === "boolean"
+        ) {
+            if ((field.oneOf !== undefined || field.anyOf !== undefined) && extractFieldChoiceOptions(field).length === 0) {
                 return false;
             }
             return true;
         }
-        if (rec.type === "array") {
-            return extractFieldChoiceOptions(rec).length > 0;
+        if (primaryType === "array") {
+            return extractFieldChoiceOptions(field).length > 0;
         }
         return false;
     }
@@ -120,19 +133,43 @@ export class QuestionForm {
         this.#schema = schema;
         this.#toolName = toolName;
         const properties = schema.properties ?? {};
-        if (properties === null || typeof properties !== "object" || Array.isArray(properties)) {
+        if (!isRecord(properties)) {
             this.#required = new Set();
             this.#fields = null;
             return;
         }
-        const fields = Object.entries(properties as Record<string, unknown>);
+        const defs = isRecord(schema.$defs)
+            ? schema.$defs
+            : isRecord(schema.definitions)
+              ? schema.definitions
+              : null;
+        const rawFields = Object.entries(properties);
+        const resolvedFields: Array<[string, Record<string, unknown>]> = [];
+        let allSupported = true;
+        for (const [key, rawField] of rawFields) {
+            if (!isRecord(rawField)) {
+                allSupported = false;
+                break;
+            }
+            const { $ref: _resolvedRef, ...resolved } = resolveLocalSchemaRef(rawField, defs);
+            void _resolvedRef;
+            const normalized =
+                typeof resolved.type === "string"
+                    ? resolved
+                    : { ...resolved, ...(extractPrimaryType(resolved, defs) !== undefined ? { type: extractPrimaryType(resolved, defs) } : {}) };
+            if (!QuestionForm.#isSupportedField(normalized)) {
+                allSupported = false;
+                break;
+            }
+            resolvedFields.push([key, normalized]);
+        }
         this.#required = new Set(Array.isArray(schema.required) ? (schema.required as string[]) : []);
         this.#fields =
             (schema.type === undefined || schema.type === "object") &&
             Object.keys(schema).every((key) => QuestionForm.#FORM_KEYS.has(key)) &&
             [...this.#required].every((key) => Object.hasOwn(properties, key)) &&
-            fields.every(([, field]) => QuestionForm.#isSupportedField(field))
-                ? (fields as Array<[string, Record<string, unknown>]>)
+            allSupported
+                ? resolvedFields
                 : null;
     }
 

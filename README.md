@@ -68,15 +68,18 @@ review for one prompt, and `! <command>` runs a shell command directly).
 
 ## Models
 
-Supply your provider's API key in the environment—for example, `export DEEPSEEK_API_KEY="your-api-key"`
-before launching Plurnk. The service reads environment credentials when it
-starts, so export them before the first launch, or restart the daemon
-(`plurnk daemon restart`).
+Supply a provider API key via the encrypted service store (`plurnk daemon config set DEEPSEEK_API_KEY`),
+in the browser interface (`plurnk web`, `/settings/models`), or in the daemon's
+environment (`export DEEPSEEK_API_KEY="your-api-key"` before the daemon starts).
+Keys stored via `plurnk daemon config set` or `/settings/models` take effect
+immediately without restarting the daemon; shell-exported environment variables
+require starting or restarting the daemon (`plurnk daemon restart`).
 In Plurnk Term, `/models` lists models with configured credentials and
 `/model <provider/model>` selects one. You can also launch with
 `--model=<provider/model>`; aliases are optional.
 
-To set a default for new sessions, add your chosen route to
+To set a default for new sessions, store `PLURNK_MODEL` via
+`plurnk daemon config set PLURNK_MODEL deepseek/deepseek-v4-flash` or add it to
 `~/.config/plurnk/.env` (`$XDG_CONFIG_HOME/plurnk/.env` when set):
 
 ```dotenv
@@ -100,13 +103,16 @@ served at `http://127.0.0.1:1066/`). Set `PLURNK_ACP_URL` to attach to a remote
 daemon (`plurnk login` signs in via OIDC), and set `PLURNK_CLIENT_AUTOSTART=0`
 to disable local autostart.
 
-To start it at login, install the service package's example
-[systemd user unit](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
-(`plurnk.service` on Linux/WSL2) or
+To start it at login (or on demand with scale-to-zero idle hibernation via
+`plurnk.socket` and `PLURNK_SERVICE_IDLE_SHUTDOWN_MS` on Linux), install the
+service package's example
+[systemd user units](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
+(`plurnk.service` and optional `plurnk.socket` on Linux/WSL2) or
 [launchd user agent](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.plist)
 (`plurnk.plist` on macOS) from `@plurnk/plurnk-service`; their comments cover
-installation, executable paths, and environment setup. The service must receive
-your provider credentials—`systemd` and `launchd` do not source your interactive shell.
+installation, executable paths, and environment setup. Because `systemd` and
+`launchd` do not source your interactive shell, store provider keys via
+`plurnk daemon config set <KEY>` or in `~/.config/plurnk/.env`.
 
 ## Plurnk Term and CLI
 

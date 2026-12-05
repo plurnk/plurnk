@@ -1,9 +1,10 @@
 // OIDC / OAuth 2.1 PKCE browser sign-in and grant persistence for @plurnk/plurnk ({§cli-problems-and-notices}).
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { generatePkcePair } from "@plurnk/plurnk-contracts";
 import { receiveAuthorization } from "./oauth.ts";
 
 export interface StoredGrant {
@@ -397,8 +398,7 @@ export default class Credential {
     async login(acpUrl: string, options: CredentialLoginOptions): Promise<StoredGrant> {
         const origin = toHttpOrigin(acpUrl);
         const endpoints = await discoverEndpoints(origin, options.signal);
-        const codeVerifier = randomBytes(32).toString("base64url");
-        const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+        const { codeVerifier, codeChallenge } = await generatePkcePair();
         const state = randomBytes(24).toString("base64url");
 
         let resolvedClientId = "";

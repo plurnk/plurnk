@@ -435,6 +435,18 @@ test("{§cli-inline-review} {§cli-repl-mode}: dispatchGateSlashCommand and REPL
     assert.deepEqual(await pendingPermPromise, { outcome: { outcome: "cancelled" } });
     assert.match(evtBuf, /settled_elsewhere/u);
 
+    // External elicitation completion settles pending ElicitationGateController
+    const liveElicitPromise = elicitHandler(
+        { sessionId: "1#s1", mode: "url", elicitationId: "ext-elicit-1", message: "Authorize", url: "https://example.com" },
+        new AbortController().signal,
+    );
+    const pendingElicit = [...runtimeState.pendingGates.values()].find(
+        (g) => g.kind === "elicitation" && g.controller?.id === "ext-elicit-1",
+    );
+    assert.ok(pendingElicit?.kind === "elicitation" && pendingElicit.controller !== undefined);
+    pendingElicit.controller.completeExternally();
+    assert.deepEqual(await liveElicitPromise, { action: "cancel" });
+
     // Catalog fetchers caching & efforts lookup
     let providerFetcher: ((p: string) => Promise<readonly string[]>) | null = null;
     let searchFetcher: ((q: string) => Promise<readonly string[]>) | null = null;
@@ -763,6 +775,7 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "/workspace",
             "/workspace ws1",
             "/rename",
+            "/rename 123",
             "/rename wsRenamed",
             "/models",
             "/loops",

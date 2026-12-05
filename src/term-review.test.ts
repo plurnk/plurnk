@@ -134,6 +134,23 @@ test("{§cli-inline-review}: type guards, QuestionForm multi-field validation, a
     ]);
     assert.deepEqual(titledForm.submit("2"), { kind: "complete", content: { answer: "postgres" } });
 
+    // Local $defs/$ref resolution via @plurnk/plurnk-contracts
+    const refForm = new QuestionForm({
+        type: "object",
+        $defs: {
+            EnvChoice: {
+                type: "string",
+                enum: ["staging", "prod"],
+            },
+        },
+        properties: {
+            target: { $ref: "#/$defs/EnvChoice", title: "Environment" },
+        },
+        required: ["target"],
+    });
+    assert.deepEqual(refForm.choices, ["staging", "prod"]);
+    assert.deepEqual(refForm.submit("1"), { kind: "complete", content: { target: "staging" } });
+
     // Multi-select array with titled anyOf and spacebar/enter interactive toggle
     review.addElicitationGate({
         id: "99aabbcc",

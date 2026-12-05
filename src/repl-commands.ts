@@ -535,9 +535,14 @@ export const executeFamilyCommand = async (
         }
         const oauthScope = scopePrefix === "service" ? "service" : "workspace";
         const oauthBinding = oauthScope === "service" ? undefined : binding;
-        const complete = async (cbUrl: string): Promise<Record<string, unknown>> =>
+        type OAuthActionOutcome = {
+            readonly status?: number;
+            readonly alias?: string;
+            readonly definition?: unknown;
+        };
+        const complete = async (cbUrl: string): Promise<OAuthActionOutcome> =>
             await client.action(`${oauthScope}.mcp.oauth.complete`, { alias, callbackUrl: cbUrl }, oauthBinding);
-        let result: Record<string, unknown>;
+        let result: OAuthActionOutcome;
         if (callbackUrl !== undefined) {
             result = await complete(callbackUrl);
         } else {
@@ -550,8 +555,7 @@ export const executeFamilyCommand = async (
             const listed = await client.action(`${oauthScope}.mcp.list`, {}, oauthBinding);
             const definitions = Array.isArray(listed.definitions) ? listed.definitions : [];
             const entry = definitions.find(
-                (item): item is Record<string, unknown> =>
-                    item !== null && typeof item === "object" && (item as { alias?: unknown }).alias === alias,
+                (item) => item !== null && typeof item === "object" && item.alias === alias,
             );
             if (entry === undefined || entry.state === "disabled") {
                 throw new Error(`MCP server '${alias}' is not enabled in this ${oauthScope}.`);

@@ -9,7 +9,7 @@ import {
     SessionConfigOption,
     ToolCallContent,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { SCHEDULE_USAGE } from "@plurnk/plurnk-contracts";
+import { SCHEDULE_USAGE, validateWorkspaceName } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText } from "./acp-session.ts";
 import {
@@ -606,6 +606,10 @@ export const runCliWorkspace = async (
                     "Missing workspace arguments",
                     "plurnk workspace rename requires <name> <newname>.",
                 );
+            }
+            const nameValidation = validateWorkspaceName(arg2, "newname");
+            if (!nameValidation.ok) {
+                throw subcommandUsageError("Invalid workspace name", nameValidation.detail);
             }
             const result = await client.action(
                 "workspace.rename",

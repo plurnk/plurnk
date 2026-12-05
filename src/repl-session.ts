@@ -307,9 +307,19 @@ export const runReplSession = async (
         env: options.env,
         onDisconnect: () => {
             state.currentLifecycle = "idle";
+            for (const gate of [...state.pendingGates.values()]) {
+                gate.controller?.abortOnDisconnect();
+            }
             writeEventJsonl(streams.events, {
                 sessionUpdate: "connection_lost",
             });
+        },
+        onElicitationComplete: (elicitationId) => {
+            for (const gate of [...state.pendingGates.values()]) {
+                if (gate.kind === "elicitation" && gate.controller?.id === elicitationId) {
+                    gate.controller.completeExternally();
+                }
+            }
         },
         onPermissionRequest: createReplPermissionHandler(state),
         onElicitationRequest: createReplElicitationHandler(state),

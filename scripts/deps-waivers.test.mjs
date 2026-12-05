@@ -1,4 +1,4 @@
-// Coverage for deps-policy.json, deps:check, deps:drift, and ACP v2 SDK surface alignment ({§cli-conformance}, #232).
+// Coverage for deps-waivers.json, deps:check, deps:drift, and ACP v2 SDK surface alignment ({§cli-conformance}, #232, #310).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -17,7 +17,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const loadRepoInputs = async () => {
     const [policyRaw, manifestRaw, lockfileRaw, conformanceRaw] = await Promise.all([
-        readFile(path.join(ROOT, "deps-policy.json"), "utf8"),
+        readFile(path.join(ROOT, "deps-waivers.json"), "utf8"),
         readFile(path.join(ROOT, "package.json"), "utf8"),
         readFile(path.join(ROOT, "package-lock.json"), "utf8"),
         readFile(path.join(ROOT, "conformance/acp-client.json"), "utf8"),
@@ -83,6 +83,22 @@ test("{§cli-conformance} deps:check rejects unwatched packages in watched famil
         v2.some((msg) => msg.includes("allowScripts does not review install script for some-native-pkg@1.0.0")),
         `Expected allowScripts violation, got: ${JSON.stringify(v2)}`,
     );
+
+    const unionRangeManifest = structuredClone(manifest);
+    unionRangeManifest.dependencies["@plurnk/plurnk-contracts"] = "^11.0.0 || ^12.0.0";
+    const v3 = evaluateDepsPolicy({ policy, manifest: unionRangeManifest, lockfile, piTuiHasNativePrebuilds: true });
+    assert.ok(
+        v3.some((msg) => msg.includes("dependencies.@plurnk/plurnk-contracts requires caret range '^x.y.z'")),
+        `Expected union-range violation, got: ${JSON.stringify(v3)}`,
+    );
+
+    const adHocExactManifest = structuredClone(manifest);
+    adHocExactManifest.dependencies["open"] = "11.0.4";
+    const v4 = evaluateDepsPolicy({ policy, manifest: adHocExactManifest, lockfile, piTuiHasNativePrebuilds: true });
+    assert.ok(
+        v4.some((msg) => msg.includes("dependencies.open requires caret range '^x.y.z'")),
+        `Expected ad-hoc exact-pin violation, got: ${JSON.stringify(v4)}`,
+    );
 });
 
 test("{§cli-conformance} deps:check verifies conformance/acp-client.json against the ACP v2 SDK method and SessionUpdate surface (#232)", async () => {
@@ -126,13 +142,27 @@ test("{§cli-conformance} deps:drift enforces the verification age budget, regis
         policy: {
             ...policy,
             waivers: {
-                "@agentclientprotocol/sdk": { reason: "attempt to waive vetoed package", issue: "#232" },
-                "open": { reason: "pinned for test", issue: "#232" },
+                "@agentclientprotocol/sdk": { reason: "attempt to waive vetoed package", issue: "#232", lane: "cli" },
+                "open": { reason: "pinned for test", issue: "#232", lane: "cli" },
+            },
+        },
+        manifest: {
+            dependencies: {
+                "@plurnk/plurnk-contracts": "^11.0.1",
+                "open": "^11.0.4",
+            },
+        },
+        lockfile: {
+            packages: {
+                "node_modules/@plurnk/plurnk-contracts": { version: "12.0.0" },
+                "node_modules/open": { version: "11.0.4" },
             },
         },
         latestByPackage: {
             "@earendil-works/pi-tui": "99.0.0",
             "@agentclientprotocol/sdk": acpResolved,
+            "@plurnk/plurnk-contracts": "12.0.0",
+            "open": "11.1.0",
         },
         outdatedReport: {
             "@agentclientprotocol/sdk": { current: acpResolved, latest: "99.0.0" },
@@ -144,6 +174,10 @@ test("{§cli-conformance} deps:drift enforces the verification age budget, regis
     assert.ok(
         driftResult.violations.some((msg) => msg.includes(`@earendil-works/pi-tui: resolved ${piTuiResolved}`)),
         `Expected watched latest violation, got: ${JSON.stringify(driftResult.violations)}`,
+    );
+    assert.ok(
+        driftResult.violations.some((msg) => msg.includes("dependencies.@plurnk/plurnk-contracts: spec=^11.0.1 locked=12.0.0 → 12.0.0")),
+        `Expected manifest floor drift violation, got: ${JSON.stringify(driftResult.violations)}`,
     );
     assert.ok(
         driftResult.violations.some((msg) => msg.includes(`@agentclientprotocol/sdk: ${acpResolved} → 99.0.0 [ownerVeto`)),

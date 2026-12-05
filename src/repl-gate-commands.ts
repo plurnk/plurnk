@@ -8,6 +8,10 @@ import type {
     RequestPermissionRequest,
     RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type {
+    ElicitationGateController,
+    PermissionGateController,
+} from "@plurnk/plurnk-acp/client";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession } from "./acp-session.ts";
 import {
@@ -21,6 +25,7 @@ export interface PendingPermissionGate {
     readonly id: string;
     readonly sessionId: string;
     readonly request: RequestPermissionRequest;
+    readonly controller?: PermissionGateController;
     readonly resolveGate: (res: RequestPermissionResponse) => void;
 }
 
@@ -29,6 +34,7 @@ export interface PendingElicitationGate {
     readonly id: string;
     readonly sessionId: string;
     readonly request: CreateElicitationRequest;
+    readonly controller?: ElicitationGateController;
     readonly resolveGate: (res: CreateElicitationResponse) => void;
 }
 

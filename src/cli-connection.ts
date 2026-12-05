@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { isLoopbackHost } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
@@ -51,9 +52,6 @@ export interface CliCommonOptions {
     readonly mermaidTimeoutMs: number;
     readonly color: string;
 }
-
-const isLoopbackHost = (host: string): boolean =>
-    host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
 
 const DAEMON_POLL_MS = 100;
 

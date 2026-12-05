@@ -1,5 +1,5 @@
-// ACP v2 transport helpers: URL normalization, WebSocket header bridging, `_meta` scrubbing,
-// pre-flight disconnect classification, OAuth `resource_link` hydration, and session replay
+// ACP v2 transport helpers: WebSocket header bridging, `_meta` scrubbing,
+// OAuth `resource_link` hydration, and session replay
 // ({§cli-invocation}, {§cli-rendering}, {§cli-sessions-topology}, {§cli-problems-and-notices}).
 
 import { readFileSync } from "node:fs";
@@ -11,8 +11,15 @@ import {
     type ClientConnection,
     type UpdateSessionNotification,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import {
+    classifyPreFlightDisconnect,
+    normalizeAcpUrl,
+    toAcpWebSocketUrl,
+} from "@plurnk/plurnk-acp/client";
 import type { AcpSession } from "./acp-session.ts";
 import type Credential from "./credential.ts";
+
+export { classifyPreFlightDisconnect, normalizeAcpUrl, toAcpWebSocketUrl };
 
 const readPackageClientVersion = (): string => {
     try {
@@ -50,114 +57,6 @@ export class NodeWebSocket extends globalThis.WebSocket {
         }
     }
 }
-
-export const normalizeAcpUrl = (rawUrl: string): string => {
-    const url = new URL(rawUrl);
-    if (url.pathname === "/" || url.pathname === "") {
-        url.pathname = "/acp";
-    }
-    return url.toString();
-};
-
-export const toAcpWebSocketUrl = (rawUrl: string): string => {
-    const url = new URL(normalizeAcpUrl(rawUrl));
-    if (url.protocol === "http:") url.protocol = "ws:";
-    else if (url.protocol === "https:") url.protocol = "wss:";
-    return url.toString();
-};
-
-const CREDENTIAL_PROBLEM_CODES = new Set([
-    "acp/http/bearer-token-invalid",
-]);
-
-const CREDENTIAL_PROBLEM_TYPES = new Set([
-    "https://problems.plurnk.xyz/acp/http/bearer-token-invalid",
-]);
-
-const isCredentialProblemRecord = (rec: Record<string, unknown>): boolean =>
-    (typeof rec.code === "string" && CREDENTIAL_PROBLEM_CODES.has(rec.code)) ||
-    (typeof rec.type === "string" && CREDENTIAL_PROBLEM_TYPES.has(rec.type));
-
-export const classifyPreFlightDisconnect = (
-    err: unknown,
-    connSignal?: AbortSignal,
-): { readonly staleConnection: boolean; readonly credentialInvalid: boolean } => {
-    if (!err || typeof err !== "object") {
-        return { staleConnection: false, credentialInvalid: false };
-    }
-    const errRec = err as {
-        readonly status?: unknown;
-        readonly code?: unknown;
-        readonly body?: unknown;
-        readonly data?: unknown;
-        readonly message?: unknown;
-    };
-
-    const directStatus = typeof errRec.status === "number" ? errRec.status : undefined;
-    const dataRec =
-        errRec.data !== null && typeof errRec.data === "object"
-            ? (errRec.data as Record<string, unknown>)
-            : undefined;
-    const dataStatus = typeof dataRec?.status === "number" ? dataRec.status : undefined;
-    const status = directStatus ?? dataStatus;
-
-    // 409 Conflict (e.g. session already active or state conflict) is a domain refusal, never a dropped connection.
-    if (status === 409) {
-        return { staleConnection: false, credentialInvalid: false };
-    }
-
-    let bodyRec: Record<string, unknown> | undefined;
-    if (typeof errRec.body === "string" && errRec.body.trim().startsWith("{")) {
-        try {
-            const parsed = JSON.parse(errRec.body) as unknown;
-            if (parsed !== null && typeof parsed === "object") {
-                bodyRec = parsed as Record<string, unknown>;
-            }
-        } catch {
-            // Non-JSON response body
-        }
-    } else if (errRec.body !== null && typeof errRec.body === "object") {
-        bodyRec = errRec.body as Record<string, unknown>;
-    }
-
-    const credentialInvalid =
-        status === 401 ||
-        (dataRec !== undefined && isCredentialProblemRecord(dataRec)) ||
-        (bodyRec !== undefined && isCredentialProblemRecord(bodyRec));
-    if (credentialInvalid) {
-        return { staleConnection: true, credentialInvalid: true };
-    }
-
-    const dataType = typeof dataRec?.type === "string" ? dataRec.type : undefined;
-    const isDomainProblem =
-        dataType !== undefined && !dataType.startsWith("https://problems.plurnk.xyz/acp/http/");
-    if (isDomainProblem) {
-        return { staleConnection: false, credentialInvalid: false };
-    }
-
-    // HTTP 404 on an active ACP stream (HttpResponseError or SDK http-stream 404 wrapper)
-    // indicates an expired or unknown Acp-Connection-Id on the server.
-    if (directStatus === 404 || (dataStatus === 404 && !isDomainProblem)) {
-        return { staleConnection: true, credentialInvalid: false };
-    }
-
-    // If the error is a structured JSON-RPC domain error (numeric code without transport abort), do not reconnect.
-    if (typeof errRec.code === "number" && !connSignal?.aborted) {
-        return { staleConnection: false, credentialInvalid: false };
-    }
-
-    // Transport stream closure aborts conn.signal or throws the SDK's uncoded "ACP HTTP stream is closed" Error.
-    if (
-        connSignal?.aborted === true ||
-        (errRec.code === undefined &&
-            status === undefined &&
-            errRec.message === "ACP HTTP stream is closed")
-    ) {
-        return { staleConnection: true, credentialInvalid: false };
-    }
-
-    return { staleConnection: false, credentialInvalid: false };
-};
 
 export const scrubAcpMeta = <T>(value: T): T => {
     if (Array.isArray(value)) {

@@ -13,6 +13,7 @@ import {
     formatServiceUpdateReport,
     isRecord,
     tokenizeSlashArgs,
+    validateWorkspaceName,
 } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
@@ -324,6 +325,16 @@ export const dispatchSlashCommand = async (
                     title: "Missing workspace name",
                     status: 400,
                     detail: "usage: /rename <name>",
+                });
+                return "continue";
+            }
+            const nameValidation = validateWorkspaceName(newName, "name");
+            if (!nameValidation.ok) {
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/usage",
+                    title: "Invalid workspace name",
+                    status: 400,
+                    detail: nameValidation.detail,
                 });
                 return "continue";
             }

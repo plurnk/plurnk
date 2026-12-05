@@ -1,7 +1,11 @@
 // Standard ACP v2 client built on `@agentclientprotocol/sdk` (Streamable HTTP + WebSocket)
 // ({§cli-conformance}, {§cli-sessions-topology}, {§cli-inline-review}).
 
-import { createHttpStream } from "@agentclientprotocol/sdk/experimental/http-client";
+import {
+    createHttpStream,
+    MemoryAcpCookieStore,
+    type AcpCookieStore,
+} from "@agentclientprotocol/sdk/experimental/http-client";
 import { createWebSocketStream, type WebSocketConstructor } from "@agentclientprotocol/sdk/experimental/ws-client";
 import {
     client,
@@ -66,13 +70,20 @@ import {
     wrapStreamWithMetaScrubber,
     type BoundSessionEntry,
 } from "./acp-client-transport.ts";
+import {
+    ElicitationGateController,
+    PermissionGateController,
+} from "@plurnk/plurnk-acp/client";
 import type { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
 
 export {
     ACP_ACTION_KINDS,
     classifyPreFlightDisconnect,
+    ElicitationGateController,
+    MemoryAcpCookieStore,
     normalizeAcpUrl,
+    PermissionGateController,
     scrubAcpMeta,
     toAcpWebSocketUrl,
     type AcpClientOptions,
@@ -94,6 +105,7 @@ export {
 export class AcpClient {
     readonly #url: string;
     readonly #credential: Credential | null;
+    readonly #cookieStore: AcpCookieStore;
     readonly #staticHeaders: Record<string, string>;
     readonly #clientName: string;
     readonly #clientVersion: string;
@@ -107,12 +119,14 @@ export class AcpClient {
     readonly #updateListeners = new Set<SessionUpdateHandler>();
     readonly #authStatusListeners = new Set<AuthStatusUpdateHandler>();
     readonly #disconnectListeners = new Set<() => void | Promise<void>>();
+    readonly #elicitationCompleteListeners = new Set<(elicitationId: string) => void | Promise<void>>();
     #permissionHandler: PermissionRequestHandler | undefined;
     #elicitationHandler: ElicitationRequestHandler | undefined;
 
     constructor(options: AcpClientOptions) {
         this.#url = normalizeAcpUrl(options.url);
         this.#credential = options.credential ?? (options.token ? null : new Credential(options.env));
+        this.#cookieStore = new MemoryAcpCookieStore();
         this.#staticHeaders = {
             ...(options.headers ?? {}),
             ...(options.token !== undefined && options.token.length > 0
@@ -133,6 +147,9 @@ export class AcpClient {
         }
         if (options.onDisconnect !== undefined) {
             this.#disconnectListeners.add(options.onDisconnect);
+        }
+        if (options.onElicitationComplete !== undefined) {
+            this.#elicitationCompleteListeners.add(options.onElicitationComplete);
         }
         this.#permissionHandler = options.onPermissionRequest;
         this.#elicitationHandler = options.onElicitationRequest;
@@ -176,6 +193,13 @@ export class AcpClient {
         this.#disconnectListeners.add(listener);
         return () => {
             this.#disconnectListeners.delete(listener);
+        };
+    }
+
+    onElicitationComplete(listener: (elicitationId: string) => void | Promise<void>): () => void {
+        this.#elicitationCompleteListeners.add(listener);
+        return () => {
+            this.#elicitationCompleteListeners.delete(listener);
         };
     }
 
@@ -239,6 +263,12 @@ export class AcpClient {
             }
         });
 
+        app.onNotification(methods.client.elicitation.complete, async ({ params }) => {
+            for (const listener of this.#elicitationCompleteListeners) {
+                await listener(params.elicitationId);
+            }
+        });
+
         app.onRequest(methods.client.session.requestPermission, async (ctx): Promise<RequestPermissionResponse> => {
             if (this.#permissionHandler === undefined) {
                 throw new Error("No permission handler registered on this client.");
@@ -260,9 +290,11 @@ export class AcpClient {
             ? createWebSocketStream(this.#url, {
                   WebSocket: NodeWebSocket as unknown as WebSocketConstructor,
                   headers: initialHeaders,
+                  cookieStore: this.#cookieStore,
               })
             : createHttpStream(this.#url, {
                   fetch: async (input, init) => this.#fetchWithAuth(input, init),
+                  cookieStore: this.#cookieStore,
               });
         const stream = this.#debugNoMeta ? wrapStreamWithMetaScrubber(rawStream) : rawStream;
 

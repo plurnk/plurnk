@@ -11,6 +11,12 @@ import {
     type RequestPermissionResponse,
     type SessionUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import {
+    ElicitationGateController,
+    PermissionGateController,
+    type ElicitationAcceptContent,
+} from "@plurnk/plurnk-acp/client";
+import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import { openCliSession, type CliCommonOptions } from "./cli-connection.ts";
@@ -88,33 +94,47 @@ export const createReplPermissionHandler =
             return { outcome };
         }
 
-        return await new Promise<RequestPermissionResponse>((resolveGate) => {
-            const finishGate = (res: RequestPermissionResponse, reason?: string): void => {
-                if (!state.pendingGates.has(id)) return;
-                state.pendingGates.delete(id);
-                writeEventJsonl(state.streams.events, {
-                    sessionUpdate: "gate_resolved",
-                    id,
-                    outcome: res.outcome,
-                    ...(reason !== undefined ? { reason } : {}),
-                });
-                resolveGate(res);
-            };
-            const onAbort = (): void => {
-                finishGate({ outcome: { outcome: "cancelled" } }, "settled_elsewhere");
-            };
-            signal.addEventListener("abort", onAbort, { once: true });
-            state.pendingGates.set(id, {
-                kind: "permission",
+        const controller = new PermissionGateController(request, signal, () => {
+            state.pendingGates.delete(id);
+        });
+        controller.onCancelled(() => {
+            writeEventJsonl(state.streams.events, {
+                sessionUpdate: "gate_resolved",
                 id,
-                sessionId,
-                request,
-                resolveGate: (res) => {
-                    signal.removeEventListener("abort", onAbort);
-                    finishGate(res);
-                },
+                outcome: { outcome: "cancelled" },
+                reason: "settled_elsewhere",
             });
         });
+        state.pendingGates.set(id, {
+            kind: "permission",
+            id,
+            sessionId,
+            request,
+            controller,
+            resolveGate: (res) => {
+                const body =
+                    isRecord(res._meta) &&
+                    isRecord(res._meta.plurnk) &&
+                    typeof res._meta.plurnk.body === "string"
+                        ? res._meta.plurnk.body
+                        : undefined;
+                const settled =
+                    res.outcome.outcome === "selected"
+                        ? controller.select(
+                              String(res.outcome.optionId),
+                              body !== undefined ? { body } : undefined,
+                          )
+                        : controller.cancel();
+                if (settled) {
+                    writeEventJsonl(state.streams.events, {
+                        sessionUpdate: "gate_resolved",
+                        id,
+                        outcome: res.outcome,
+                    });
+                }
+            },
+        });
+        return await controller.responsePromise;
     };
 
 export const createReplElicitationHandler =
@@ -154,33 +174,40 @@ export const createReplElicitationHandler =
             return outcome;
         }
 
-        return await new Promise<CreateElicitationResponse>((resolveGate) => {
-            const finishGate = (res: CreateElicitationResponse, reason?: string): void => {
-                if (!state.pendingGates.has(id)) return;
-                state.pendingGates.delete(id);
-                writeEventJsonl(state.streams.events, {
-                    sessionUpdate: "gate_resolved",
-                    id,
-                    outcome: res,
-                    ...(reason !== undefined ? { reason } : {}),
-                });
-                resolveGate(res);
-            };
-            const onAbort = (): void => {
-                finishGate({ action: "cancel" }, "settled_elsewhere");
-            };
-            signal.addEventListener("abort", onAbort, { once: true });
-            state.pendingGates.set(id, {
-                kind: "elicitation",
+        const controller = new ElicitationGateController(request, signal, () => {
+            state.pendingGates.delete(id);
+        });
+        controller.onCancelled(() => {
+            writeEventJsonl(state.streams.events, {
+                sessionUpdate: "gate_resolved",
                 id,
-                sessionId,
-                request,
-                resolveGate: (res) => {
-                    signal.removeEventListener("abort", onAbort);
-                    finishGate(res);
-                },
+                outcome: { action: "cancel" },
+                reason: "settled_elsewhere",
             });
         });
+        state.pendingGates.set(id, {
+            kind: "elicitation",
+            id,
+            sessionId,
+            request,
+            controller,
+            resolveGate: (res) => {
+                const settled =
+                    res.action === "accept"
+                        ? controller.accept(res.content as ElicitationAcceptContent)
+                        : res.action === "decline"
+                          ? controller.decline()
+                          : controller.cancel();
+                if (settled) {
+                    writeEventJsonl(state.streams.events, {
+                        sessionUpdate: "gate_resolved",
+                        id,
+                        outcome: res,
+                    });
+                }
+            },
+        });
+        return await controller.responsePromise;
     };
 
 export const createReplCatalogFetchers = (

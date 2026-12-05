@@ -1,5 +1,10 @@
 export {
     AcpClient,
+    classifyPreFlightDisconnect,
+    ElicitationGateController,
+    MemoryAcpCookieStore,
+    normalizeAcpUrl,
+    PermissionGateController,
     scrubAcpMeta,
     toAcpWebSocketUrl,
     type AcpClientOptions,

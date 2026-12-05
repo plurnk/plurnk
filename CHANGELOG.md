@@ -1,5 +1,14 @@
 # @plurnk/plurnk
 
+## 11.0.1
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Patch Changes
+
+- Converge CLI actions, permission/question gates, `$<skill>` prompt block parsing, and client lifecycle bindings onto the shared `@plurnk/plurnk-acp` `^5.2.0` and `@plurnk/plurnk-contracts` `^12.1.0` client SDKs, decomposing CLI and interactive Term orchestrators along domain seams (`#308`).
+- Unify `deps-waivers.json`, version-range grammar, floor freshness checks, and optional `@plurnk/plurnk-service` `^11.1.0` alignment (`#310`, `#311`).
+
 ## 11.0.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

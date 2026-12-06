@@ -74,6 +74,11 @@ import {
     ElicitationGateController,
     PermissionGateController,
 } from "@plurnk/plurnk-acp/client";
+import {
+    createUnixSocketFetch,
+    parseUnixSocketUrl,
+    type ShareExportFormat,
+} from "@plurnk/plurnk-contracts/port";
 import type { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
 
@@ -100,10 +105,13 @@ export {
     type ScheduledToolCall,
     type ScheduleRunResult,
     type SessionUpdateHandler,
+    type ShareExportFormat,
 };
 
 export class AcpClient {
     readonly #url: string;
+    readonly #fetchImpl: typeof globalThis.fetch;
+    readonly #useUnixSocket: boolean;
     readonly #credential: Credential | null;
     readonly #cookieStore: AcpCookieStore;
     readonly #staticHeaders: Record<string, string>;
@@ -124,7 +132,18 @@ export class AcpClient {
     #elicitationHandler: ElicitationRequestHandler | undefined;
 
     constructor(options: AcpClientOptions) {
-        this.#url = normalizeAcpUrl(options.url);
+        const unixUrl = parseUnixSocketUrl(options.url);
+        const explicitRemoteAcpUrl =
+            unixUrl === null &&
+            typeof options.env?.PLURNK_ACP_URL === "string" &&
+            options.env.PLURNK_ACP_URL.trim().length > 0;
+        const resolvedSocketPath =
+            unixUrl?.socketPath ??
+            options.socketPath?.trim() ??
+            (explicitRemoteAcpUrl ? "" : (options.env?.PLURNK_SOCKET?.trim() ?? ""));
+        this.#url = normalizeAcpUrl(unixUrl !== null ? `${unixUrl.origin}${unixUrl.path}` : options.url);
+        this.#useUnixSocket = resolvedSocketPath.length > 0;
+        this.#fetchImpl = this.#useUnixSocket ? createUnixSocketFetch(resolvedSocketPath) : globalThis.fetch;
         this.#credential = options.credential ?? (options.token ? null : new Credential(options.env));
         this.#cookieStore = new MemoryAcpCookieStore();
         this.#staticHeaders = {
@@ -228,7 +247,42 @@ export class AcpClient {
             () => this.#resolveHeaders(),
             input,
             init,
+            this.#fetchImpl,
         );
+    }
+
+    async fetch(
+        input: Parameters<typeof globalThis.fetch>[0],
+        init?: Parameters<typeof globalThis.fetch>[1],
+    ): Promise<Response> {
+        return await this.#fetchWithAuth(input, init);
+    }
+
+    shareUrl(query?: {
+        readonly format?: ShareExportFormat;
+        readonly workspaceId?: number;
+        readonly workspace?: string;
+    }): string {
+        const parsed = new URL(this.#url);
+        if (parsed.protocol === "ws:") {
+            parsed.protocol = "http:";
+        } else if (parsed.protocol === "wss:") {
+            parsed.protocol = "https:";
+        }
+        parsed.hash = "";
+        parsed.search = "";
+        parsed.pathname = /\/acp\/?$/u.test(parsed.pathname)
+            ? parsed.pathname.replace(/\/acp\/?$/u, "/share")
+            : "/share";
+        if (query?.format !== undefined) {
+            parsed.searchParams.set("format", query.format);
+        }
+        if (query?.workspaceId !== undefined) {
+            parsed.searchParams.set("workspaceId", String(query.workspaceId));
+        } else if (query?.workspace !== undefined && query.workspace.length > 0) {
+            parsed.searchParams.set("workspace", query.workspace);
+        }
+        return parsed.href;
     }
 
     async connect(): Promise<InitializeResponse> {
@@ -284,7 +338,8 @@ export class AcpClient {
         });
 
         const parsedUrl = new URL(this.#url);
-        const isWebSocket = parsedUrl.protocol === "ws:" || parsedUrl.protocol === "wss:";
+        const isWebSocket =
+            !this.#useUnixSocket && (parsedUrl.protocol === "ws:" || parsedUrl.protocol === "wss:");
 
         const rawStream = isWebSocket
             ? createWebSocketStream(this.#url, {

@@ -31,6 +31,7 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliShare,
     runCliStorage,
     runCliUpdate,
     runCliWeb,
@@ -203,6 +204,23 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 {
                     ...(parsed.values.app === true ? { app: true } : {}),
                     ...(parsed.values["print-url"] === true ? { printUrl: true } : {}),
+                },
+                common,
+            );
+        } else if (first === "share") {
+            if (positionals.length > 2) {
+                throw usageError(
+                    "Unexpected argument",
+                    `plurnk share accepts at most [<dest>] (got ${positionals.slice(1).join(" ")}).`,
+                );
+            }
+            exitCode = await runCliShare(
+                {
+                    ...(positionals[1] !== undefined ? { dest: positionals[1] } : {}),
+                    ...(typeof parsed.values.format === "string" ? { format: parsed.values.format } : {}),
+                    ...(typeof parsed.values.workspace === "string"
+                        ? { explicitWorkspace: parsed.values.workspace }
+                        : {}),
                 },
                 common,
             );

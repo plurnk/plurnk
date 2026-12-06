@@ -1,8 +1,6 @@
 // Standard ACP v2 CLI runner for one-shot prompts, session connection, and interactive dispatch
 // ({§cli-invocation}, {§cli-output-channels}, {§cli-subcommands}).
 
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import {
     CreateElicitationRequest,
     SessionUpdate,
@@ -24,9 +22,11 @@ import {
     type CliPermissionHandlerOptions,
 } from "./cli-permission.ts";
 import {
+    downloadShareToPath,
     formatConfigOption,
     formatStorageReclaimResult,
     formatStorageStatus,
+    resolveSessionShareScope,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -42,10 +42,12 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliShare,
     runCliStorage,
     runCliUpdate,
     runCliWeb,
     runCliWorkspace,
+    SHARE_UNREDACTED_NOTICE,
 } from "./cli-subcommands.ts";
 import {
     buildPromptBlocks,
@@ -63,6 +65,7 @@ export {
     ClientCliError,
     createCliElicitationHandler,
     createCliPermissionHandler,
+    downloadShareToPath,
     ensureDaemonConnected,
     formatConfigOption,
     formatFamilyRows,
@@ -73,6 +76,7 @@ export {
     openCliSession,
     openProcessStreams,
     resolveServiceCommand,
+    resolveSessionShareScope,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -88,12 +92,14 @@ export {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliShare,
     runCliStorage,
     runCliUpdate,
     runCliWeb,
     runCliWorkspace,
     runReplSession,
     runTermViewport,
+    SHARE_UNREDACTED_NOTICE,
     type CliCommonOptions,
     type CliPermissionHandlerOptions,
     type ClientStreams,
@@ -385,42 +391,17 @@ export const runCliPrompt = async (
             flushReasoningNewline();
 
             if (options.shareFolder !== undefined && options.shareFolder.length > 0) {
-                const resolvedShare = options.shareFolder.startsWith("~/")
-                    ? join(options.env.HOME || homedir(), options.shareFolder.slice(2))
-                    : resolve(options.cwd, options.shareFolder);
-                try {
-                    await client.action(
-                        "workspace.share",
-                        { folder: resolvedShare },
-                        { sessionId: session.sessionId, workspace: options.workspace },
-                    );
-                } catch (shareErr) {
-                    if (shareErr instanceof ClientCliError) {
-                        throw shareErr;
-                    }
-                    const errData = (shareErr as { readonly data?: Record<string, unknown> } | undefined)?.data;
-                    const detail =
-                        typeof errData?.detail === "string"
-                            ? errData.detail
-                            : shareErr instanceof Error
-                              ? shareErr.message
-                              : String(shareErr);
-                    throw new ClientCliError(
-                        {
-                            type:
-                                typeof errData?.type === "string"
-                                    ? errData.type
-                                    : "https://problems.plurnk.xyz/client/share-failed",
-                            title:
-                                typeof errData?.title === "string"
-                                    ? errData.title
-                                    : "Workspace share failed",
-                            status: typeof errData?.status === "number" ? errData.status : 500,
-                            detail,
-                        },
-                        1,
-                    );
-                }
+                const scope = resolveSessionShareScope({
+                    sessionId: session.sessionId,
+                    sessionMeta: session.meta,
+                    workspace: options.workspace,
+                });
+                await downloadShareToPath(client, options, {
+                    dest: options.shareFolder,
+                    format: "digest-tar",
+                    forceMode: "directory",
+                    ...scope,
+                });
             }
 
             const disconnectProblem: Record<string, unknown> | undefined = !turnSettled

@@ -51,10 +51,12 @@ export {
     runCliNewSession,
     runCliPrompt,
     runCliResumeSession,
+    runCliShare,
     runCliUpdate,
     runInteractiveSession,
     runReplSession,
     runTermViewport,
+    SHARE_UNREDACTED_NOTICE,
     type CliCommonOptions,
     type ClientStreams,
 } from "./cli-runner.ts";

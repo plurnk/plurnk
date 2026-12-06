@@ -63,6 +63,7 @@ export type ElicitationRequestHandler = (
 
 export interface AcpClientOptions {
     readonly url: string;
+    readonly socketPath?: string;
     readonly token?: string;
     readonly credential?: Credential;
     readonly env?: Record<string, string | undefined>;

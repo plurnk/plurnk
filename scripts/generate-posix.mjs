@@ -147,6 +147,7 @@ Terminal=false
 Categories=Utility;
 Keywords=agent;ai;assistant;workspace;terminal;
 StartupNotify=true
+StartupWMClass=plurnk
 Actions=open-browser;
 
 [Desktop Action open-browser]
@@ -158,6 +159,7 @@ await mkdir(new URL("../dist/posix/man", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/completions", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/applications", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/icons/hicolor/scalable/apps", import.meta.url), { recursive: true });
+await mkdir(new URL("../dist/posix/icons/hicolor/symbolic/apps", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/icons/hicolor/192x192/apps", import.meta.url), { recursive: true });
 await mkdir(new URL("../dist/posix/icons/hicolor/512x512/apps", import.meta.url), { recursive: true });
 await writeFile(new URL("../dist/posix/man/plurnk.1", import.meta.url), man);
@@ -166,6 +168,7 @@ await writeFile(new URL("../dist/posix/completions/_plurnk", import.meta.url), z
 await writeFile(new URL("../dist/posix/completions/plurnk.fish", import.meta.url), fish);
 await writeFile(new URL("../dist/posix/applications/plurnk.desktop", import.meta.url), desktopEntry);
 await copyFile(new URL("../assets/icons/plurnk.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/scalable/apps/plurnk.svg", import.meta.url));
+await copyFile(new URL("../assets/icons/plurnk-symbolic.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/symbolic/apps/plurnk-symbolic.svg", import.meta.url));
 await copyFile(new URL("../assets/icons/plurnk-192.png", import.meta.url), new URL("../dist/posix/icons/hicolor/192x192/apps/plurnk.png", import.meta.url));
 await copyFile(new URL("../assets/icons/plurnk-512.png", import.meta.url), new URL("../dist/posix/icons/hicolor/512x512/apps/plurnk.png", import.meta.url));
 await copyFile(new URL("../assets/icons/NOTO-NOTICE.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/NOTO-NOTICE.txt", import.meta.url));

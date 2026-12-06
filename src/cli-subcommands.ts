@@ -46,9 +46,10 @@ import {
     formatWorkspacesRows,
     writeErrorJsonl,
 } from "./repl-commands.ts";
-import { findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
+import { buildChromiumAppArgs, findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
+    buildChromiumAppArgs,
     downloadShareToPath,
     expandSharePath,
     findChromiumAppBrowser,

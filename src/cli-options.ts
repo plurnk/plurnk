@@ -58,6 +58,7 @@ export const CLIENT_OPTIONS = {
     "delete-files": { type: "boolean" },
     "keep-files": { type: "boolean" },
     app: { type: "boolean" },
+    "app-id": { type: "string" },
     "print-url": { type: "boolean" },
     format: { type: "string" },
     days: { type: "string" },
@@ -226,6 +227,8 @@ options:
       --delete-files      (workspace delete) remove workspace project files on disk
       --keep-files        (workspace delete) keep workspace project files on disk
       --app               (web) open in a standalone Chromium-family app window when available
+      --app-id <id>       (web) Linux Wayland/X11 window class for --app (default: plurnk;
+                          overrides PLURNK_CLIENT_APP_ID)
       --print-url         (web) print the resolved web UI URL without opening a browser
       --format <fmt>      (share) export format: sqlite (whole DB) or digest-tar (digest folder/.tar.gz)
       --days <n>          (usage) calendar window in days (1..366)
@@ -609,6 +612,16 @@ export const assembleCliCommonOptions = (
             `--color / PLURNK_CLIENT_COLOR must be "always", "auto", or "never" (got ${JSON.stringify(color)}).`,
         );
     }
+    const rawAppId = typeof parsedValues["app-id"] === "string"
+        ? parsedValues["app-id"]
+        : env.PLURNK_CLIENT_APP_ID;
+    const appId = rawAppId.trim();
+    if (!/^[A-Za-z0-9._-]+$/u.test(appId)) {
+        throw usageError(
+            "Invalid --app-id",
+            `--app-id / PLURNK_CLIENT_APP_ID must be a non-empty ASCII class identifier (got ${JSON.stringify(rawAppId)}).`,
+        );
+    }
 
     return {
         url,
@@ -647,5 +660,6 @@ export const assembleCliCommonOptions = (
         historyEntries,
         mermaidTimeoutMs,
         color,
+        appId,
     };
 };

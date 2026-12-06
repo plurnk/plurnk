@@ -1,6 +1,6 @@
 {
     "name": "@plurnk/plurnk",
-    "version": "11.0.1",
+    "version": "11.1.0",
     "description": "Plurnk terminal client — one-shot CLI and scrollback-native interactive ACP client.",
     "type": "module",
     "license": "MIT",

@@ -52,6 +52,7 @@ export interface CliCommonOptions {
     readonly historyEntries: number;
     readonly mermaidTimeoutMs: number;
     readonly color: string;
+    readonly appId?: string;
 }
 
 const DAEMON_POLL_MS = 100;

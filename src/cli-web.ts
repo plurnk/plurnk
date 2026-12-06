@@ -30,7 +30,7 @@ const DARWIN_APP_BROWSERS = [
 
 export interface WebLauncher {
     readonly findAppBrowser: () => string | null;
-    readonly launchApp: (binary: string, url: string) => Promise<void>;
+    readonly launchApp: (binary: string, url: string, args: readonly string[]) => Promise<void>;
     readonly openBrowser: (url: string) => Promise<void>;
 }
 
@@ -64,9 +64,27 @@ export const findChromiumAppBrowser = (
     return null;
 };
 
-export const launchChromiumAppWindow = async (binary: string, url: string): Promise<void> => {
+export const buildChromiumAppArgs = (
+    url: string,
+    options?: { readonly appId?: string; readonly platform?: NodeJS.Platform },
+): string[] => {
+    const platform = options?.platform ?? process.platform;
+    if (platform === "linux") {
+        const appId = options?.appId !== undefined && options.appId.trim().length > 0
+            ? options.appId.trim()
+            : "plurnk";
+        return ["--ozone-platform-hint=auto", `--class=${appId}`, `--app=${url}`];
+    }
+    return [`--app=${url}`];
+};
+
+export const launchChromiumAppWindow = async (
+    binary: string,
+    url: string,
+    args: readonly string[] = buildChromiumAppArgs(url),
+): Promise<void> => {
     await new Promise<void>((resolveSpawn, rejectSpawn) => {
-        const child = spawn(binary, [`--app=${url}`], {
+        const child = spawn(binary, [...args], {
             detached: true,
             stdio: "ignore",
         });
@@ -141,8 +159,11 @@ export const runCliWeb = async (
     if (webOptions.app === true) {
         const binary = findAppBrowser();
         if (binary !== null) {
+            const appArgs = buildChromiumAppArgs(webUrl, {
+                ...(options.appId !== undefined ? { appId: options.appId } : {}),
+            });
             try {
-                await launchApp(binary, webUrl);
+                await launchApp(binary, webUrl, appArgs);
                 mode = "app";
             } catch {
                 await openBrowser(webUrl);

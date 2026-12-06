@@ -21,11 +21,16 @@ test("[{§cli-interactive-command-discovery}] generated desktop entry and hicolo
     assert.match(desktop, /^Exec=plurnk web --app$/mu);
     assert.match(desktop, /^Icon=plurnk$/mu);
     assert.match(desktop, /^Terminal=false$/mu);
+    assert.match(desktop, /^StartupWMClass=plurnk$/mu);
     assert.match(desktop, /^\[Desktop Action open-browser\]$/mu);
     assert.match(desktop, /^Exec=plurnk web$/mu);
 
     const svg = await readFile(resolve(root, "dist/posix/icons/hicolor/scalable/apps/plurnk.svg"), "utf8");
     assert.match(svg, /^<svg\b/u);
+    const symbolicSvg = await readFile(resolve(root, "dist/posix/icons/hicolor/symbolic/apps/plurnk-symbolic.svg"), "utf8");
+    assert.match(symbolicSvg, /^<svg\b[^>]*viewBox="0 0 16 16"/u);
+    assert.match(symbolicSvg, /currentColor/u);
+    assert.match(symbolicSvg, /#bebebe/u);
     const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     for (const rel of [
         "dist/posix/icons/hicolor/192x192/apps/plurnk.png",

@@ -28,6 +28,7 @@ import {
     parseSwitchValue,
 } from "./dispatcher.ts";
 import {
+    buildChromiumAppArgs,
     findChromiumAppBrowser,
     formatConfigOption,
     resolveWebUrl,
@@ -927,18 +928,31 @@ process.exit(0);\n`,
             launched: false,
         });
 
-        const launchedCalls: string[] = [];
+        assert.deepEqual(
+            buildChromiumAppArgs("http://127.0.0.1:1066/", { platform: "linux" }),
+            ["--ozone-platform-hint=auto", "--class=plurnk", "--app=http://127.0.0.1:1066/"],
+        );
+        assert.deepEqual(
+            buildChromiumAppArgs("http://127.0.0.1:1066/", { platform: "linux", appId: "org.plurnk.Plurnk" }),
+            ["--ozone-platform-hint=auto", "--class=org.plurnk.Plurnk", "--app=http://127.0.0.1:1066/"],
+        );
+        assert.deepEqual(
+            buildChromiumAppArgs("http://127.0.0.1:1066/", { platform: "darwin", appId: "org.plurnk.Plurnk" }),
+            ["--app=http://127.0.0.1:1066/"],
+        );
+
+        const launchedCalls: Array<{ bin: string; url: string; args: readonly string[] }> = [];
         const webAppOut = await captureProcessOutput(() =>
             runCliWeb(
                 { app: true },
-                { ...baseOpts, json: true },
+                { ...baseOpts, json: true, appId: "org.plurnk.Plurnk" },
                 {
                     findAppBrowser: () => fakeChrome,
-                    launchApp: async (bin, targetUrl) => {
-                        launchedCalls.push(`app:${bin}:${targetUrl}`);
+                    launchApp: async (bin, targetUrl, args) => {
+                        launchedCalls.push({ bin, url: targetUrl, args });
                     },
-                    openBrowser: async (targetUrl) => {
-                        launchedCalls.push(`browser:${targetUrl}`);
+                    openBrowser: async () => {
+                        throw new Error("should not fall back to openBrowser");
                     },
                 },
             ),
@@ -946,7 +960,19 @@ process.exit(0);\n`,
         assert.equal(webAppOut.result, 0);
         assert.equal(JSON.parse(webAppOut.stdout).mode, "app");
         assert.equal(launchedCalls.length, 1);
-        assert.ok(launchedCalls[0]!.startsWith(`app:${fakeChrome}:http://127.0.0.1:${String(port)}/`));
+        assert.equal(launchedCalls[0]!.bin, fakeChrome);
+        assert.ok(launchedCalls[0]!.url.startsWith(`http://127.0.0.1:${String(port)}/`));
+        if (process.platform === "linux") {
+            assert.deepEqual(launchedCalls[0]!.args.slice(0, 2), [
+                "--ozone-platform-hint=auto",
+                "--class=org.plurnk.Plurnk",
+            ]);
+        }
+
+        const badAppIdOut = await captureProcessOutput(() =>
+            main(["node", "plurnk", "web", "--app", "--app-id", "bad space"]),
+        );
+        assert.equal(badAppIdOut.exitCode, 64);
 
         const fallbackCalls: string[] = [];
         const webAppFallback = await captureProcessOutput(() =>

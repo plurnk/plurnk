@@ -23,10 +23,17 @@ const detectDistPlatform = () => {
 const buildSyntheticPackageTarball = (workDir) => {
     const pkgDir = join(workDir, "synthetic-plurnk-pkg");
     mkdirSync(join(pkgDir, "bin"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "man"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "completions"), { recursive: true });
     mkdirSync(join(pkgDir, "dist", "posix", "applications"), { recursive: true });
     mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "scalable", "apps"), { recursive: true });
+    mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "symbolic", "apps"), { recursive: true });
     mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "192x192", "apps"), { recursive: true });
     mkdirSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "512x512", "apps"), { recursive: true });
+    writeFileSync(join(pkgDir, "dist", "posix", "man", "plurnk.1"), '.TH PLURNK 1 "2026-12-06"\n', "utf8");
+    writeFileSync(join(pkgDir, "dist", "posix", "completions", "plurnk.bash"), "# bash\n", "utf8");
+    writeFileSync(join(pkgDir, "dist", "posix", "completions", "_plurnk"), "#compdef plurnk\n", "utf8");
+    writeFileSync(join(pkgDir, "dist", "posix", "completions", "plurnk.fish"), "# fish\n", "utf8");
     writeFileSync(
         join(pkgDir, "dist", "posix", "applications", "plurnk.desktop"),
         `[Desktop Entry]
@@ -40,6 +47,7 @@ Icon=plurnk
 Terminal=false
 Categories=Utility;
 StartupNotify=true
+StartupWMClass=plurnk
 Actions=open-browser;
 
 [Desktop Action open-browser]
@@ -51,6 +59,11 @@ Exec=plurnk web
     writeFileSync(
         join(pkgDir, "dist", "posix", "icons", "hicolor", "scalable", "apps", "plurnk.svg"),
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>\n',
+        "utf8",
+    );
+    writeFileSync(
+        join(pkgDir, "dist", "posix", "icons", "hicolor", "symbolic", "apps", "plurnk-symbolic.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"></svg>\n',
         "utf8",
     );
     const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -397,6 +410,35 @@ exec /usr/bin/uname "$@"
         assert.equal(darwinRes.status, 0, `stdout: ${darwinRes.stdout}\nstderr: ${darwinRes.stderr}`);
         assert.match(darwinRes.stdout, /~\/\.zprofile/u);
         assert.equal(existsSync(join(darwinXdg, "applications", "plurnk.desktop")), false, "Darwin skips Freedesktop .desktop file");
+
+        // Offline DESTDIR + PREFIX=/usr Linux distro staging (#315)
+        writeUnameStub("Linux");
+        const stageRoot = join(tmp, "pkgdir-stage");
+        const stageRes = spawnSync("sh", [INSTALL_SH], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                HOME: tmp,
+                PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+                DESTDIR: stageRoot,
+                PREFIX: "/usr",
+                PLURNK_NPM_PACKAGE: tarball,
+                PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+            },
+        });
+        assert.equal(stageRes.status, 0, `stdout: ${stageRes.stdout}\nstderr: ${stageRes.stderr}`);
+        const stagedWrapper = readFileSync(join(stageRoot, "usr", "bin", "plurnk"), "utf8");
+        assert.equal(stagedWrapper.includes(stageRoot), false, "staged /usr/bin/plurnk must never embed DESTDIR");
+        assert.match(stagedWrapper, /'\/usr\/lib\/plurnk\/app\/node_modules\/@plurnk\/plurnk\/bin\/plurnk\.js'/u);
+        const stagedDesktop = readFileSync(join(stageRoot, "usr", "share", "applications", "plurnk.desktop"), "utf8");
+        assert.equal(stagedDesktop.includes(stageRoot), false, "staged plurnk.desktop must never embed DESTDIR");
+        assert.match(stagedDesktop, /^Exec=\/usr\/bin\/plurnk web --app$/mu);
+        assert.match(stagedDesktop, /^StartupWMClass=plurnk$/mu);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "man", "man1", "plurnk.1")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "bash-completion", "completions", "plurnk")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "zsh", "site-functions", "_plurnk")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "fish", "vendor_completions.d", "plurnk.fish")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "icons", "hicolor", "symbolic", "apps", "plurnk-symbolic.svg")), true);
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

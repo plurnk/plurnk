@@ -2,8 +2,26 @@
 # POSIX installer for @plurnk/plurnk with isolated SHA-256-verified Node.js 26 fallback.
 set -eu
 
-INSTALL_HOME="${PLURNK_INSTALL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/plurnk}"
-BIN_DIR="${PLURNK_BIN_DIR:-$HOME/.local/bin}"
+DESTDIR_ROOT="${DESTDIR:-}"
+case "$DESTDIR_ROOT" in
+    ?*/) DESTDIR_ROOT="${DESTDIR_ROOT%/}" ;;
+esac
+PREFIX_DIR="${PREFIX:-}"
+case "$PREFIX_DIR" in
+    ?*/) PREFIX_DIR="${PREFIX_DIR%/}" ;;
+esac
+
+if [ -n "$PREFIX_DIR" ]; then
+    RUNTIME_HOME="${PLURNK_INSTALL_HOME:-$PREFIX_DIR/lib/plurnk}"
+    RUNTIME_BIN_DIR="${PLURNK_BIN_DIR:-$PREFIX_DIR/bin}"
+    INSTALL_HOME="${DESTDIR_ROOT}${RUNTIME_HOME}"
+    BIN_DIR="${DESTDIR_ROOT}${RUNTIME_BIN_DIR}"
+else
+    INSTALL_HOME="${PLURNK_INSTALL_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/plurnk}"
+    BIN_DIR="${PLURNK_BIN_DIR:-$HOME/.local/bin}"
+    RUNTIME_HOME="${INSTALL_HOME#"$DESTDIR_ROOT"}"
+    RUNTIME_BIN_DIR="${BIN_DIR#"$DESTDIR_ROOT"}"
+fi
 NODE_DIST_URL="${PLURNK_NODE_DIST_URL:-https://nodejs.org/dist/latest-v26.x}"
 NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-@plurnk/plurnk}"
 FORCE_ISOLATED="${PLURNK_ISOLATED_NODE:-0}"
@@ -147,11 +165,13 @@ if [ ! -f "$ENTRY_JS" ]; then
     exit 1
 fi
 
-QUOTED_ENTRY="$(shell_quote "$ENTRY_JS")"
+RUNTIME_ENTRY_JS="$RUNTIME_HOME/app/node_modules/@plurnk/plurnk/bin/plurnk.js"
+QUOTED_ENTRY="$(shell_quote "$RUNTIME_ENTRY_JS")"
 WRAPPER="$BIN_DIR/plurnk"
+RUNTIME_WRAPPER="$RUNTIME_BIN_DIR/plurnk"
 if [ "$ISOLATED" -eq 1 ]; then
-    QUOTED_NODE_BIN_DIR="$(shell_quote "$INSTALL_HOME/node/bin")"
-    QUOTED_NODE_BIN="$(shell_quote "$INSTALL_HOME/node/bin/node")"
+    QUOTED_NODE_BIN_DIR="$(shell_quote "$RUNTIME_HOME/node/bin")"
+    QUOTED_NODE_BIN="$(shell_quote "$RUNTIME_HOME/node/bin/node")"
     cat >"$WRAPPER" <<EOF
 #!/bin/sh
 PATH=${QUOTED_NODE_BIN_DIR}:"\$PATH"
@@ -166,14 +186,38 @@ EOF
 fi
 chmod 0755 "$WRAPPER"
 
+POSIX_DIR="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/dist/posix"
+if [ -n "$PREFIX_DIR" ] && [ -d "$POSIX_DIR" ]; then
+    SHARE_DIR="${DESTDIR_ROOT}${PREFIX_DIR}/share"
+    if [ -f "$POSIX_DIR/man/plurnk.1" ]; then
+        mkdir -p "$SHARE_DIR/man/man1"
+        cp "$POSIX_DIR/man/plurnk.1" "$SHARE_DIR/man/man1/plurnk.1"
+    fi
+    if [ -f "$POSIX_DIR/completions/plurnk.bash" ]; then
+        mkdir -p "$SHARE_DIR/bash-completion/completions"
+        cp "$POSIX_DIR/completions/plurnk.bash" "$SHARE_DIR/bash-completion/completions/plurnk"
+    fi
+    if [ -f "$POSIX_DIR/completions/_plurnk" ]; then
+        mkdir -p "$SHARE_DIR/zsh/site-functions"
+        cp "$POSIX_DIR/completions/_plurnk" "$SHARE_DIR/zsh/site-functions/_plurnk"
+    fi
+    if [ -f "$POSIX_DIR/completions/plurnk.fish" ]; then
+        mkdir -p "$SHARE_DIR/fish/vendor_completions.d"
+        cp "$POSIX_DIR/completions/plurnk.fish" "$SHARE_DIR/fish/vendor_completions.d/plurnk.fish"
+    fi
+fi
+
 if [ "$INSTALL_DESKTOP" != "0" ] && [ "$OS" = "linux" ]; then
-    POSIX_DIR="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/dist/posix"
     if [ -f "$POSIX_DIR/applications/plurnk.desktop" ]; then
-        DESKTOP_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+        if [ -n "$PREFIX_DIR" ]; then
+            DESKTOP_DATA_HOME="${DESTDIR_ROOT}${PREFIX_DIR}/share"
+        else
+            DESKTOP_DATA_HOME="${DESTDIR_ROOT}${XDG_DATA_HOME:-$HOME/.local/share}"
+        fi
         APPS_DIR="$DESKTOP_DATA_HOME/applications"
         ICONS_DIR="$DESKTOP_DATA_HOME/icons/hicolor"
-        mkdir -p "$APPS_DIR" "$ICONS_DIR/scalable/apps" "$ICONS_DIR/192x192/apps" "$ICONS_DIR/512x512/apps"
-        DESKTOP_EXEC="$(desktop_exec_arg "$WRAPPER")"
+        mkdir -p "$APPS_DIR" "$ICONS_DIR/scalable/apps" "$ICONS_DIR/symbolic/apps" "$ICONS_DIR/192x192/apps" "$ICONS_DIR/512x512/apps"
+        DESKTOP_EXEC="$(desktop_exec_arg "$RUNTIME_WRAPPER")"
         DESKTOP_TARGET="$APPS_DIR/plurnk.desktop"
         : >"$DESKTOP_TARGET"
         while IFS= read -r line || [ -n "$line" ]; do
@@ -192,17 +236,22 @@ if [ "$INSTALL_DESKTOP" != "0" ] && [ "$OS" = "linux" ]; then
         if [ -f "$POSIX_DIR/icons/hicolor/scalable/apps/plurnk.svg" ]; then
             cp "$POSIX_DIR/icons/hicolor/scalable/apps/plurnk.svg" "$ICONS_DIR/scalable/apps/plurnk.svg"
         fi
+        if [ -f "$POSIX_DIR/icons/hicolor/symbolic/apps/plurnk-symbolic.svg" ]; then
+            cp "$POSIX_DIR/icons/hicolor/symbolic/apps/plurnk-symbolic.svg" "$ICONS_DIR/symbolic/apps/plurnk-symbolic.svg"
+        fi
         if [ -f "$POSIX_DIR/icons/hicolor/192x192/apps/plurnk.png" ]; then
             cp "$POSIX_DIR/icons/hicolor/192x192/apps/plurnk.png" "$ICONS_DIR/192x192/apps/plurnk.png"
         fi
         if [ -f "$POSIX_DIR/icons/hicolor/512x512/apps/plurnk.png" ]; then
             cp "$POSIX_DIR/icons/hicolor/512x512/apps/plurnk.png" "$ICONS_DIR/512x512/apps/plurnk.png"
         fi
-        if command -v update-desktop-database >/dev/null 2>&1; then
-            update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
-        fi
-        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-            gtk-update-icon-cache -f -t "$ICONS_DIR" >/dev/null 2>&1 || true
+        if [ -z "$DESTDIR_ROOT" ]; then
+            if command -v update-desktop-database >/dev/null 2>&1; then
+                update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+            fi
+            if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+                gtk-update-icon-cache -f -t "$ICONS_DIR" >/dev/null 2>&1 || true
+            fi
         fi
         printf 'Installed desktop launcher -> %s\n' "$DESKTOP_TARGET"
     fi

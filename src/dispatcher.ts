@@ -34,6 +34,7 @@ import {
     runCliShare,
     runCliStorage,
     runCliUpdate,
+    runCliUsage,
     runCliWeb,
     runCliWorkspace,
     runInteractiveSession,
@@ -226,6 +227,37 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             );
         } else if (first === "storage") {
             exitCode = await runCliStorage(positionals[1], common);
+        } else if (first === "usage") {
+            if (positionals.length > 1) {
+                throw usageError(
+                    "Unexpected argument",
+                    `plurnk usage accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
+                );
+            }
+            let daysNum: number | undefined;
+            if (typeof parsed.values.days === "string") {
+                const trimmed = parsed.values.days.trim();
+                const parsedDays = /^\d+$/u.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+                if (!Number.isSafeInteger(parsedDays) || parsedDays < 1 || parsedDays > 366) {
+                    throw usageError("Invalid --days", "plurnk usage: --days must be an integer between 1 and 366.");
+                }
+                daysNum = parsedDays;
+            }
+            const tzValue = typeof parsed.values.tz === "string" ? parsed.values.tz.trim() : undefined;
+            if (tzValue !== undefined && tzValue.length === 0) {
+                throw usageError("Invalid --tz", "plurnk usage: --tz must be a non-empty IANA time zone or UTC.");
+            }
+            const explicitWorkspace = typeof parsed.values.workspace === "string" && parsed.values.workspace.trim().length > 0
+                ? parsed.values.workspace.trim()
+                : common.env.PLURNK_CLIENT_WORKSPACE?.trim() || undefined;
+            exitCode = await runCliUsage(
+                {
+                    ...(explicitWorkspace !== undefined ? { explicitWorkspace } : {}),
+                    ...(daysNum !== undefined ? { days: daysNum } : {}),
+                    ...(tzValue !== undefined ? { timeZone: tzValue } : {}),
+                },
+                common,
+            );
         } else if (first === "models") {
             const limitNum = typeof parsed.values.limit === "string"
                 ? Number.parseInt(parsed.values.limit, 10)

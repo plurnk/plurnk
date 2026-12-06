@@ -54,6 +54,7 @@ import TermSurface, {
     colorEnabled,
     colorFgBgScheme,
     concluded,
+    desktopNotification,
     formatComposerHint,
     learnScheme,
     ModelText,
@@ -574,14 +575,40 @@ test("{§cli-repl-mode} {§cli-inline-review} {§cli-interactive-command-discove
         process.env.PLURNK_CLIENT_COLOR = "always";
         delete process.env.NO_COLOR;
         try {
-            return paint("ok", "success");
+            const darkOut = [
+                paint("ok", "success"),
+                paint("imp", "important"),
+                paint("warn", "warning"),
+                paint("muted", "dim"),
+                paint("note", "note"),
+            ];
+            learnScheme("light");
+            const lightOut = [
+                paint("imp", "important"),
+                paint("warn", "warning"),
+                paint("muted", "dim"),
+                paint("note", "note"),
+            ];
+            return { darkOut, lightOut };
         } finally {
+            learnScheme("dark");
             if (prevNoColor !== undefined) process.env.NO_COLOR = prevNoColor;
             if (prevColor !== undefined) process.env.PLURNK_CLIENT_COLOR = prevColor;
             else delete process.env.PLURNK_CLIENT_COLOR;
         }
     });
-    assert.match(painted, /\x1b\[32mok\x1b\[0m/u);
+    assert.match(painted.darkOut[0]!, /\x1b\[32mok\x1b\[0m/u);
+    assert.equal(painted.darkOut[1], "\x1b[95mimp\x1b[0m");
+    assert.equal(painted.darkOut[2], "\x1b[93mwarn\x1b[0m");
+    assert.equal(painted.darkOut[3], "\x1b[2mmuted\x1b[0m");
+    assert.equal(painted.darkOut[4], "\x1b[94mnote\x1b[0m");
+    assert.equal(painted.lightOut[0], "\x1b[35mimp\x1b[0m");
+    assert.equal(painted.lightOut[1], "\x1b[33mwarn\x1b[0m");
+    assert.equal(painted.lightOut[2], "\x1b[2mmuted\x1b[0m");
+    assert.equal(painted.lightOut[3], "\x1b[34mnote\x1b[0m");
+    for (const seq of [...painted.darkOut, ...painted.lightOut]) {
+        assert.doesNotMatch(seq, /38;5;/u, "16-color ANSI palette must never emit 256-color cube SGRs");
+    }
 
     // Header, title, resumeCommand, attention ({§cli-color-policy})
     assert.equal(windowTitle("ws", "session1"), "plurnk · ws · session1");
@@ -621,9 +648,57 @@ test("{§cli-repl-mode} {§cli-inline-review} {§cli-interactive-command-discove
     assert.equal(concluded(499, false), "stopped");
     assert.equal(concluded(500, false), "failed");
     let bellBeeps = 0;
-    const sink = attention([bell({ isTTY: true, write: () => (bellBeeps += 1) })]);
+    const spawnedNotifications: Array<{ command: string; args: readonly string[] }> = [];
+    const sink = attention([
+        bell({ isTTY: true, write: () => (bellBeeps += 1) }),
+        desktopNotification({
+            workspace: () => "-ws\"quote",
+            session: () => "session1",
+            platform: "linux",
+            spawnFn: (command, args) => {
+                spawnedNotifications.push({ command, args });
+            },
+        }),
+        desktopNotification({
+            workspace: () => "ws\"quote",
+            session: () => "session1",
+            platform: "darwin",
+            spawnFn: (command, args) => {
+                spawnedNotifications.push({ command, args });
+            },
+        }),
+    ]);
     sink("reply");
-    assert.equal(bellBeeps, 1);
+    sink("review");
+    assert.equal(bellBeeps, 2);
+    assert.deepEqual(spawnedNotifications, [
+        {
+            command: "notify-send",
+            args: ["--app-name=Plurnk", "--icon=plurnk", "--urgency=low", "--", "plurnk · -ws\"quote · session1", "Loop completed"],
+        },
+        {
+            command: "osascript",
+            args: [
+                "-e",
+                "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                "plurnk · ws\"quote · session1",
+                "Loop completed",
+            ],
+        },
+        {
+            command: "notify-send",
+            args: ["--app-name=Plurnk", "--icon=plurnk", "--urgency=normal", "--", "plurnk · -ws\"quote · session1", "Proposal awaiting review"],
+        },
+        {
+            command: "osascript",
+            args: [
+                "-e",
+                "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                "plurnk · ws\"quote · session1",
+                "Proposal awaiting review",
+            ],
+        },
+    ]);
 
     // Shortcuts
     assert.equal(altShortcut("\x1bh"), "/parent");
@@ -1089,6 +1164,7 @@ test("{§cli-invocation} {§cli-configuration-source} {§cli-color-policy} {§cl
         ["PLURNK_CLIENT_NO_GIT", "on"],
         ["PLURNK_CLIENT_JSON", "true"],
         ["PLURNK_CLIENT_BELL", "no"],
+        ["PLURNK_CLIENT_NOTIFY", "on"],
     ] as const) {
         const res = runBin(["hello"], { [envKey]: val });
         assert.equal(res.status, 64, `Expected 64 for ${envKey}=${val}`);
@@ -1101,6 +1177,7 @@ test("{§cli-invocation} {§cli-configuration-source} {§cli-color-policy} {§cl
         PLURNK_CLIENT_YOLO: "1",
         PLURNK_CLIENT_NO_GIT: "0",
         PLURNK_CLIENT_BELL: "0",
+        PLURNK_CLIENT_NOTIFY: "1",
     });
     assert.equal(validSwitch.status, 1);
 

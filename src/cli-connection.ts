@@ -42,6 +42,7 @@ export interface CliCommonOptions {
     readonly yolo: boolean;
     readonly auto: boolean;
     readonly bell: boolean;
+    readonly notify?: boolean;
     readonly json: boolean;
     readonly repl?: boolean;
     readonly interactive?: boolean;

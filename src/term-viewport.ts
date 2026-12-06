@@ -17,6 +17,7 @@ import TermSurface, {
     attention,
     bell,
     buildHeader,
+    desktopNotification,
     formatComposerHint,
     ModelText,
     paint,
@@ -170,16 +171,24 @@ export const runTermViewport = async (
         (outerStreams === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true);
     const surface = useSurface ? new TermSurface(outerStreams?.terminal) : null;
 
-    const attend = attention(
-        options.bell ? [bell(termOut as { readonly isTTY?: boolean; write(chunk: string): unknown })] : [],
-    );
-
     const presenter = new SessionPresenter({
         workspaceName: options.workspace ?? "default",
         sessionName: options.sessionId ?? options.termSession ?? "session1",
         model: options.model ?? "default",
         yolo: options.yolo,
     });
+
+    const attend = attention([
+        ...(options.bell ? [bell(termOut as { readonly isTTY?: boolean; write(chunk: string): unknown })] : []),
+        ...(options.notify
+            ? [
+                  desktopNotification({
+                      workspace: () => presenter.workspaceName,
+                      session: () => presenter.sessionName,
+                  }),
+              ]
+            : []),
+    ]);
 
     const review =
         surface !== null

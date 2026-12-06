@@ -44,6 +44,11 @@
       "evidence": ["src/cli-subcommands.test.ts — non-destructive storage reclamation"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation"]
     },
+    "service.usage.status": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/cli-subcommands.test.ts — daemon and workspace usage/spend summary"],
+      "dimensions": ["admission", "projection", "success", "failure", "presentation"]
+    },
     "service.config.list": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/acp-client.test.ts — daemon configuration plane"],

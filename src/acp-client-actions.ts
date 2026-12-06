@@ -25,11 +25,67 @@ import type {
     FunctionalityDiscoverResult,
     FunctionalityListQuery,
     FunctionalityListResult,
+    ProviderUsage,
     ScheduledStepReceipt,
     ScheduledToolCall,
     ScheduleRunResult,
 } from "@plurnk/plurnk-contracts";
 import type Credential from "./credential.ts";
+
+export interface ServiceUsageRollupWire {
+    readonly requests: number;
+    readonly prompts: number;
+    readonly sessions: number;
+    readonly activeDays: number;
+    readonly usage: ProviderUsage | null;
+    readonly knownUsage: ProviderUsage | null;
+    readonly costUsd: string | null;
+    readonly knownCostUsd: string | null;
+}
+
+export interface ServiceUsageStatusWire {
+    readonly workspace?: { readonly id: number; readonly name: string };
+    readonly windowDays: number;
+    readonly timeZone: string;
+    readonly from: string;
+    readonly through: string;
+    readonly measuredAt: string;
+    readonly lifetime: ServiceUsageRollupWire;
+    readonly window: ServiceUsageRollupWire;
+    readonly days: ReadonlyArray<{
+        readonly date: string;
+        readonly requests: number;
+        readonly prompts: number;
+        readonly sessions: number;
+        readonly usage: ProviderUsage | null;
+        readonly knownUsage: ProviderUsage | null;
+        readonly costUsd: string | null;
+        readonly knownCostUsd: string | null;
+    }>;
+    readonly models: ReadonlyArray<{
+        readonly provider: string;
+        readonly model: string;
+        readonly requests: number;
+        readonly prompts: number;
+        readonly todayTokens: number | null;
+        readonly usage: ProviderUsage | null;
+        readonly knownUsage: ProviderUsage | null;
+        readonly costUsd: string | null;
+        readonly knownCostUsd: string | null;
+    }>;
+}
+
+export type ClientPlurnkActionMap = Omit<PlurnkActionMap, "service.usage.status"> & {
+    readonly "service.usage.status": {
+        readonly params: {
+            readonly workspaceId?: number;
+            readonly workspace?: string;
+            readonly days?: number;
+            readonly timeZone?: string;
+        };
+        readonly result: ServiceUsageStatusWire;
+    };
+};
 
 export type {
     AcpActionTargetParams,
@@ -45,7 +101,7 @@ export type {
     SkillActionInput,
 };
 
-export type PlurnkActionKind = PlurnkActionName;
+export type PlurnkActionKind = PlurnkActionName | "service.usage.status";
 
 export type SessionUpdateHandler = (notification: UpdateSessionNotification) => void | Promise<void>;
 
@@ -109,6 +165,7 @@ export const ACP_ACTION_KINDS = [
     "service.quiescence",
     "service.storage.status",
     "service.storage.reclaim",
+    "service.usage.status",
     "service.config.list",
     "service.config.set",
     "service.config.unset",

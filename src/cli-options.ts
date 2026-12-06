@@ -32,6 +32,7 @@ export const CLIENT_OPTIONS = {
     yolo: { type: "boolean" },
     auto: { type: "boolean" },
     bell: { type: "boolean" },
+    notify: { type: "boolean" },
     repl: { type: "boolean" },
     "env-file": { type: "string", multiple: true },
     "env-file-if-exists": { type: "string", multiple: true },
@@ -59,6 +60,8 @@ export const CLIENT_OPTIONS = {
     app: { type: "boolean" },
     "print-url": { type: "boolean" },
     format: { type: "string" },
+    days: { type: "string" },
+    tz: { type: "string" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
@@ -68,6 +71,7 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
+       plurnk usage [--days <n>] [--workspace <name>] [--tz <iana>] [--json]
        plurnk models [search...] [--provider <name>] [--all] [--offset <n>] [--limit <n>] [--json]
        plurnk workspace list [--json]
        plurnk workspace sessions <name> [--json]
@@ -177,6 +181,9 @@ options:
       --bell              ring the terminal bell when you are needed: the bound
                           session's loop replies, stops or fails, or a review or
                           question waits for you. Overrides PLURNK_CLIENT_BELL.
+      --notify            send a desktop notification when a review or question
+                          waits for you or the bound session's loop settles.
+                          Overrides PLURNK_CLIENT_NOTIFY.
       --repl              run the interactive line-oriented REPL over the 5-stream
                           contract ([stdin, stdout, stderr, events, reasoning], fd 0..4)
                           without the Term viewport. Overrides PLURNK_CLIENT_REPL.
@@ -221,6 +228,8 @@ options:
       --app               (web) open in a standalone Chromium-family app window when available
       --print-url         (web) print the resolved web UI URL without opening a browser
       --format <fmt>      (share) export format: sqlite (whole DB) or digest-tar (digest folder/.tar.gz)
+      --days <n>          (usage) calendar window in days (1..366)
+      --tz <iana>         (usage) IANA time zone or UTC for daily bucketing
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
@@ -228,6 +237,7 @@ subcommands:
   share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
   update                  update the model catalog and show how to update Plurnk packages (service.update)
   storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space (service.storage.*)
+  usage                   summarize daemon or workspace token usage and spend across days and models (service.usage.status)
   models [search...]      list the bounded daemon model catalog (models.list)
   workspace list            list workspaces on the daemon (workspace.list)
   workspace sessions <name> list sessions in the named workspace (workspace.sessions)
@@ -531,6 +541,10 @@ export const assembleCliCommonOptions = (
         typeof parsedValues.bell === "boolean"
             ? parsedValues.bell
             : parseSwitchValue("PLURNK_CLIENT_BELL", env.PLURNK_CLIENT_BELL);
+    const notify =
+        typeof parsedValues.notify === "boolean"
+            ? parsedValues.notify
+            : parseSwitchValue("PLURNK_CLIENT_NOTIFY", env.PLURNK_CLIENT_NOTIFY);
     const repl =
         typeof parsedValues.repl === "boolean"
             ? parsedValues.repl
@@ -624,6 +638,7 @@ export const assembleCliCommonOptions = (
         yolo,
         auto,
         bell,
+        notify,
         repl,
         json,
         debugNoMeta,

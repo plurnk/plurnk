@@ -643,6 +643,18 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
             res.end();
             return;
         }
+        if (req.url?.startsWith("/share") && (mode as string) === "share_fail") {
+            res.writeHead(409, { "content-type": "application/problem+json" });
+            res.end(
+                JSON.stringify({
+                    type: "https://problems.plurnk.xyz/workspace/share-exists",
+                    title: "Share exists",
+                    status: 409,
+                    detail: "Target folder already exists.",
+                }),
+            );
+            return;
+        }
         acpHandler(req, res);
     });
     await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));

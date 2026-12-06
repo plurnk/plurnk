@@ -3,7 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
     ForkSessionResponse,
@@ -19,10 +19,13 @@ import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import {
+    downloadShareToPath,
     formatConfigOption,
     formatStorageReclaimResult,
     formatStorageStatus,
     parseModelsArgs,
+    resolveSessionShareScope,
+    SHARE_UNREDACTED_NOTICE,
 } from "./cli-subcommands.ts";
 import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
 import {
@@ -504,15 +507,17 @@ export const dispatchSlashCommand = async (
                 });
                 return "continue";
             }
-            const resolvedShare = folder.startsWith("~/")
-                ? join(options.env.HOME || homedir(), folder.slice(2))
-                : resolve(options.cwd, folder);
-            const result = await client.action(
-                "workspace.share",
-                { folder: resolvedShare },
-                bindingContext(),
-            );
-            streams.stdout.write(`${JSON.stringify(result)}\n`);
+            const active = ctx.getSession();
+            const scope = resolveSessionShareScope({
+                sessionId: active.sessionId,
+                sessionMeta: active.meta,
+                workspace: ctx.getWorkspace(),
+            });
+            const saved = await downloadShareToPath(client, options, {
+                dest: folder,
+                ...scope,
+            });
+            streams.stdout.write(`${saved.path}\n${SHARE_UNREDACTED_NOTICE}\n`);
             return "continue";
         }
 

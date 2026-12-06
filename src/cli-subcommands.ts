@@ -9,7 +9,13 @@ import {
     SessionConfigOption,
     ToolCallContent,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { SCHEDULE_USAGE, validateWorkspaceName } from "@plurnk/plurnk-contracts";
+import {
+    formatBytes,
+    formatStorageReclaimReport,
+    formatStorageStatusReport,
+    SCHEDULE_USAGE,
+    validateWorkspaceName,
+} from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText } from "./acp-session.ts";
 import {
@@ -25,6 +31,14 @@ import {
     runCliUpdate,
 } from "./cli-daemon-auth.ts";
 import {
+    downloadShareToPath,
+    expandSharePath,
+    resolveSessionShareScope,
+    runCliShare,
+    SHARE_UNREDACTED_NOTICE,
+    type ShareDownloadResult,
+} from "./cli-share.ts";
+import {
     executeFamilyCommand,
     formatExecResultLine,
     formatLogEntries,
@@ -35,13 +49,19 @@ import {
 import { findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
+    downloadShareToPath,
+    expandSharePath,
     findChromiumAppBrowser,
+    resolveSessionShareScope,
     resolveWebUrl,
     runCliDaemon,
     runCliLogin,
     runCliLogout,
+    runCliShare,
     runCliUpdate,
     runCliWeb,
+    SHARE_UNREDACTED_NOTICE,
+    type ShareDownloadResult,
     type WebLauncher,
 };
 
@@ -445,80 +465,11 @@ export const runCliModels = async (
     }
 };
 
-const formatBytes = (bytes: number): string => {
-    if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
-    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-    return `${bytes} B`;
-};
+export const formatStorageStatus = (raw: Readonly<Record<string, unknown>>): string =>
+    `${formatStorageStatusReport(raw, { indent: "  ", reclaimCommand: "plurnk storage reclaim" })}\n`;
 
-export const formatStorageStatus = (raw: Readonly<Record<string, unknown>>): string => {
-    const state = typeof raw.state === "string" ? raw.state : "unknown";
-    const usedBytes = typeof raw.usedBytes === "number" ? raw.usedBytes : 0;
-    const quotaBytes = typeof raw.quotaBytes === "number" ? raw.quotaBytes : null;
-    const percent = typeof raw.percent === "number" ? raw.percent : null;
-    const reclaimableBytes = typeof raw.reclaimableBytes === "number" ? raw.reclaimableBytes : 0;
-    const quotaLabel = quotaBytes === null
-        ? `${formatBytes(usedBytes)} (unlimited)`
-        : `${formatBytes(usedBytes)} / ${formatBytes(quotaBytes)}${percent === null ? "" : ` (${percent}%)`}`;
-    const lines: string[] = [`Storage: ${quotaLabel} [${state}]`];
-    const breakdown = typeof raw.breakdown === "object" && raw.breakdown !== null
-        ? (raw.breakdown as Record<string, unknown>)
-        : null;
-    if (breakdown !== null) {
-        const filesB = typeof breakdown.filesBytes === "number" ? breakdown.filesBytes : 0;
-        const extendedB = typeof breakdown.extendedBytes === "number" ? breakdown.extendedBytes : 0;
-        const sessionsB = typeof breakdown.sessionsBytes === "number" ? breakdown.sessionsBytes : 0;
-        const otherB = typeof breakdown.otherBytes === "number" ? breakdown.otherBytes : 0;
-        lines.push(
-            `  Files ${formatBytes(filesB)} · Extended ${formatBytes(extendedB)} · Sessions ${formatBytes(sessionsB)} · Other ${formatBytes(otherB)}`,
-        );
-    }
-    if (reclaimableBytes > 0) {
-        lines.push(`  Reclaimable: ${formatBytes(reclaimableBytes)} (run: plurnk storage reclaim)`);
-    }
-    const workspace = typeof raw.workspace === "object" && raw.workspace !== null
-        ? (raw.workspace as Record<string, unknown>)
-        : null;
-    if (workspace !== null && typeof workspace.name === "string") {
-        const wsTotal = typeof workspace.totalBytes === "number" ? workspace.totalBytes : 0;
-        const wsQuota = typeof workspace.quotaBytes === "number" ? workspace.quotaBytes : null;
-        const wsPct = typeof workspace.percent === "number" ? workspace.percent : null;
-        const wsLabel = wsQuota === null
-            ? formatBytes(wsTotal)
-            : `${formatBytes(wsTotal)} / ${formatBytes(wsQuota)}${wsPct === null ? "" : ` (${wsPct}%)`}`;
-        lines.push(`  Workspace ${workspace.name}: ${wsLabel}`);
-    }
-    const largest = Array.isArray(raw.largest) ? raw.largest : [];
-    if (largest.length > 0) {
-        lines.push("  Largest:");
-        for (const item of largest) {
-            if (typeof item !== "object" || item === null) continue;
-            const rec = item as Record<string, unknown>;
-            const bytes = typeof rec.bytes === "number" ? formatBytes(rec.bytes) : "?";
-            const kind = typeof rec.kind === "string" ? rec.kind : "item";
-            const name = typeof rec.path === "string"
-                ? rec.path
-                : typeof rec.session === "string"
-                    ? `session:${rec.session}`
-                    : typeof rec.workspace === "string"
-                        ? rec.workspace
-                        : "";
-            lines.push(`    ${bytes.padStart(9, " ")}  [${kind}] ${name}`);
-        }
-    }
-    return `${lines.join("\n")}\n`;
-};
-
-export const formatStorageReclaimResult = (raw: Readonly<Record<string, unknown>>): string => {
-    const reclaimedBytes = typeof raw.reclaimedBytes === "number" ? raw.reclaimedBytes : 0;
-    const bytesAfter = typeof raw.bytesAfter === "number" ? raw.bytesAfter : 0;
-    const statusObj = typeof raw.status === "object" && raw.status !== null
-        ? (raw.status as Record<string, unknown>)
-        : null;
-    const state = typeof statusObj?.state === "string" ? statusObj.state : "unknown";
-    return `Reclaimed ${formatBytes(reclaimedBytes)} (${formatBytes(bytesAfter)} used, state: ${state}).\n`;
-};
+export const formatStorageReclaimResult = (raw: Readonly<Record<string, unknown>>): string =>
+    `${formatStorageReclaimReport(raw)}\n`;
 
 export const runCliStorage = async (
     sub: string | undefined,

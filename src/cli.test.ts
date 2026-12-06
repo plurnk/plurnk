@@ -16,6 +16,7 @@ import {
     RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
+import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
 import { assembleClientEnv } from "./envdefaults.ts";
 import { refuseBelowFloor } from "./runtime-floor.ts";
@@ -1109,9 +1110,17 @@ test("{§cli-invocation} {§cli-configuration-source} {§cli-color-policy} {§cl
     assert.equal(runBin(["--color=never", "hello"]).status, 1);
 });
 
-test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {§cli-output-channels} {§cli-problems-and-notices}: --no-git sends config.PLURNK_SERVICE_GIT_ALLOWED='0', unattended runCliPrompt omits elicitation capability, interactive TTY uses custom stderr, and --share propagates workspace.share errors", async () => {
+test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {§cli-output-channels} {§cli-problems-and-notices}: --no-git sends config.PLURNK_SERVICE_GIT_ALLOWED='0', unattended runCliPrompt omits elicitation capability, interactive TTY uses custom stderr, and --share streams GET /share and propagates share errors", async () => {
+    const mockHome = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-cli-mock-home-"));
+    const shareFixtureDir = path.join(mockHome, "fixture-digest");
+    const shareFixtureTar = path.join(mockHome, "fixture-digest.tar.gz");
+    fs.mkdirSync(shareFixtureDir, { recursive: true });
+    fs.writeFileSync(path.join(shareFixtureDir, "census.md"), "# Census\nunredacted\n", "utf8");
+    await packTarGzDirectory(shareFixtureDir, shareFixtureTar);
+
     const observedInitCapabilities: Array<Record<string, unknown>> = [];
     const observedNewSessionMetas: Array<Record<string, unknown>> = [];
+    const observedShareQueries: string[] = [];
     const observedShareActions: Array<Record<string, unknown>> = [];
     let failShare = false;
     let askElicitation = false;
@@ -1138,14 +1147,6 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
             async ({ params }) => {
                 if (params.kind === "workspace.share") {
                     observedShareActions.push(params.params ?? {});
-                    if (failShare) {
-                        throw new RequestError(-32000, "Share destination already exists", {
-                            type: "https://problems.plurnk.xyz/service/share-exists",
-                            title: "Share destination exists",
-                            status: 409,
-                            detail: "Target share directory is non-empty.",
-                        });
-                    }
                     return { folder: String(params.params?.folder ?? "") };
                 }
                 return {};
@@ -1189,7 +1190,28 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
         });
 
     const acpServer = new AcpServer({ agent: agentApp });
-    const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+    const acpHandler = createNodeHttpHandler(acpServer);
+    const httpServer = http.createServer((req, res) => {
+        if (req.url?.startsWith("/share")) {
+            observedShareQueries.push(req.url);
+            if (failShare) {
+                res.writeHead(409, { "content-type": "application/problem+json" });
+                res.end(
+                    JSON.stringify({
+                        type: "https://problems.plurnk.xyz/service/share-exists",
+                        title: "Share destination exists",
+                        status: 409,
+                        detail: "Target share directory is non-empty.",
+                    }),
+                );
+                return;
+            }
+            res.writeHead(200, { "content-type": "application/gzip" });
+            fs.createReadStream(shareFixtureTar).pipe(res);
+            return;
+        }
+        acpHandler(req, res);
+    });
     await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
     const addr = httpServer.address();
     assert.ok(addr && typeof addr === "object");
@@ -1199,9 +1221,9 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
         explicitAcpUrl: true,
         host: "127.0.0.1",
         port: addr.port,
-        credential: new Credential({ HOME: "/tmp/mock-home" }),
-        env: { HOME: "/tmp/mock-home" },
-        cwd: "/tmp",
+        credential: new Credential({ HOME: mockHome }),
+        env: { HOME: mockHome },
+        cwd: mockHome,
         termSession: "session1",
         autostart: false,
         daemonTimeoutMs: 2000,
@@ -1319,7 +1341,7 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
         );
         assert.deepEqual(cancelledRes, { action: "cancel" });
 
-        // 4. --share sends { folder } and propagates errors when workspace.share fails
+        // 4. --share streams GET /share?format=digest-tar&workspaceId=1 into ~/out-share and propagates errors
         const shareOkCode = await runCliPrompt("share ok", baseOptions({ shareFolder: "~/out-share" }), {
             stdin: new PassThrough(),
             stdout: new PassThrough(),
@@ -1328,12 +1350,26 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
             reasoning: new PassThrough(),
         });
         assert.equal(shareOkCode, 0);
-        assert.deepEqual(observedShareActions[0], { folder: "/tmp/mock-home/out-share" });
+        assert.equal(observedShareQueries[0], "/share?format=digest-tar&workspaceId=1");
+        assert.equal(
+            fs.readFileSync(path.join(mockHome, "out-share", "census.md"), "utf8"),
+            "# Census\nunredacted\n",
+        );
+
+        // Residual workspace.share action bridge remains callable for conformance
+        const directClient = new AcpClient({ url: `http://127.0.0.1:${String(addr.port)}/acp`, env: { HOME: mockHome } });
+        try {
+            const wsShareRes = await directClient.action("workspace.share", { folder: "/tmp/direct" });
+            assert.deepEqual(wsShareRes, { folder: "/tmp/direct" });
+            assert.deepEqual(observedShareActions[0], { folder: "/tmp/direct" });
+        } finally {
+            directClient.close();
+        }
 
         failShare = true;
         await assert.rejects(
             () =>
-                runCliPrompt("share fail", baseOptions({ shareFolder: "/tmp/existing-share" }), {
+                runCliPrompt("share fail", baseOptions({ shareFolder: "~/missing-but-server-409" }), {
                     stdin: new PassThrough(),
                     stdout: new PassThrough(),
                     stderr: new PassThrough(),
@@ -1353,6 +1389,7 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
         await acpServer.close();
         httpServer.closeAllConnections();
         await new Promise<void>((r) => httpServer.close(() => r()));
+        fs.rmSync(mockHome, { recursive: true, force: true });
     }
 });
 

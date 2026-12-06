@@ -15,11 +15,9 @@ const OWNED = /^PLURNK_CLIENT_[A-Z0-9_]+$/u;
 // Keys the client names and does not own. The daemon's address is shared with it, so the package
 // both depend on declares it and the client folds that panel beneath its own: a shared key has a
 // shared owner, and nobody holds anybody else's default.
-const SHARED = ["PLURNK_HOST", "PLURNK_PORT"];
+const SHARED = ["PLURNK_HOST", "PLURNK_PORT", "PLURNK_SOCKET", "PLURNK_ACP_URL"];
 const FOREIGN = new Map([
     ...SHARED.map((key) => [key, "@plurnk/plurnk-contracts — the daemon's address, folded into the client's floor"]),
-    // Joins SHARED when the contracts release that declares it on the shared panel is the one installed here.
-    ["PLURNK_ACP_URL", "@plurnk/plurnk-contracts — the daemon's ACP URL on the shared panel"],
     ["PLURNK_SERVICE_FILES_ITEMS", "@plurnk/plurnk-service — workspace config key sent by --files-items"],
     ["PLURNK_SERVICE_GIT_ALLOWED", "@plurnk/plurnk-service — workspace config key sent by --no-git"],
     ["PLURNK_SERVICE_MAX_COMMANDS", "@plurnk/plurnk-service — workspace config key sent by --max-commands and named in usage"],
@@ -50,6 +48,7 @@ const ARGUMENTS = new Map([
     ["keep-files", "an argument of `workspace delete`"],
     ["app", "an argument of `web`"],
     ["print-url", "an argument of `web`"],
+    ["format", "an argument of `share`"],
 ]);
 
 // Numeric constants whose names confess duration, size, count, or pacing, and why each is mechanism.

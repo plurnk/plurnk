@@ -2,7 +2,7 @@
 // and runtime floor ({§cli-invocation}, {§cli-subcommands}, {§cli-configuration-source}, {§cli-markdown-projection}).
 
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import {
     type SessionConfigOption,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
+import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import {
     assembleCliCommonOptions,
@@ -45,10 +46,12 @@ import {
     runCliReadCoord,
     runCliResumeSession,
     runCliScript,
+    runCliShare,
     runCliStorage,
     runCliUpdate,
     runCliWeb,
     runCliWorkspace,
+    SHARE_UNREDACTED_NOTICE,
 } from "./cli-subcommands.ts";
 import Credential from "./credential.ts";
 import * as publicIndex from "./index.ts";
@@ -928,6 +931,194 @@ process.exit(0);\n`,
         await acpServer.close();
         httpServer.closeAllConnections();
         await new Promise<void>((r) => httpServer.close(() => r()));
+        rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-subcommands} {§cli-invocation}: plurnk share streams sqlite snapshots and digest-tar folders/archives over TCP and AF_UNIX PLURNK_SOCKET while refusing overwrites (#312)", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-share-subcmd-"));
+    const digestSrc = join(tmpDir, "digest-src");
+    const digestTar = join(tmpDir, "fixture.tar.gz");
+    mkdirSync(join(digestSrc, "sessions"), { recursive: true });
+    writeFileSync(join(digestSrc, "census.md"), "# Share Census\n", "utf8");
+    writeFileSync(join(digestSrc, "sessions", "s1.md"), "transcript\n", "utf8");
+    await packTarGzDirectory(digestSrc, digestTar);
+
+    const observedUrls: string[] = [];
+    const agentApp = createAcpAgent({ name: "share-subcmd-agent" }).onRequest(methods.agent.initialize, async () => ({
+        protocolVersion: PROTOCOL_VERSION,
+        info: { name: "@plurnk/plurnk-service", version: "11.2.0" },
+        capabilities: {},
+    }));
+    const acpServer = new AcpServer({ agent: agentApp });
+    const acpHandler = createNodeHttpHandler(acpServer);
+
+    const routeRequest: http.RequestListener = (req, res) => {
+        if (req.url?.startsWith("/share")) {
+            observedUrls.push(req.url);
+            const parsed = new URL(req.url, "http://localhost");
+            const fmt = parsed.searchParams.get("format") ?? (parsed.searchParams.has("workspace") ? "digest-tar" : "sqlite");
+            if (fmt === "sqlite") {
+                const payload = Buffer.from("SQLite format 3\0snapshot-bytes", "utf8");
+                res.writeHead(200, {
+                    "content-type": "application/vnd.sqlite3",
+                    "content-length": String(payload.byteLength),
+                    "content-disposition": 'attachment; filename="plurnk-20261206T030000Z.db"',
+                });
+                res.end(payload);
+                return;
+            }
+            res.writeHead(200, {
+                "content-type": "application/gzip",
+                "content-disposition": 'attachment; filename="plurnk-ws1-20261206T030000Z-digest.tar.gz"',
+            });
+            createReadStream(digestTar).pipe(res);
+            return;
+        }
+        acpHandler(req, res);
+    };
+
+    const tcpServer = http.createServer(routeRequest);
+    await new Promise<void>((r) => tcpServer.listen(0, "127.0.0.1", r));
+    const tcpPort = (tcpServer.address() as AddressInfo).port;
+    const tcpUrl = `http://127.0.0.1:${String(tcpPort)}/acp`;
+
+    const sockPath = join(tmpDir, "daemon.sock");
+    const unixServer = http.createServer(routeRequest);
+    await new Promise<void>((r) => unixServer.listen(sockPath, r));
+
+    const captureOutput = async <T>(fn: () => Promise<T>) => {
+        let stdout = "";
+        let stderr = "";
+        const origOut = process.stdout.write.bind(process.stdout);
+        const origErr = process.stderr.write.bind(process.stderr);
+        process.stdout.write = ((c: unknown) => {
+            stdout += String(c);
+            return true;
+        }) as typeof process.stdout.write;
+        process.stderr.write = ((c: unknown) => {
+            stderr += String(c);
+            return true;
+        }) as typeof process.stderr.write;
+        const prevExit = process.exitCode;
+        process.exitCode = 0;
+        try {
+            const result = await fn();
+            return { result, stdout, stderr, exitCode: process.exitCode ?? 0 };
+        } finally {
+            process.stdout.write = origOut;
+            process.stderr.write = origErr;
+            process.exitCode = prevExit;
+        }
+    };
+
+    const baseOpts: CliCommonOptions = {
+        url: tcpUrl,
+        explicitAcpUrl: true,
+        host: "127.0.0.1",
+        port: tcpPort,
+        credential: new Credential({ HOME: tmpDir, XDG_STATE_HOME: tmpDir }),
+        env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir, PLURNK_ACP_URL: tcpUrl },
+        cwd: tmpDir,
+        termSession: "session1",
+        autostart: false,
+        daemonTimeoutMs: 2000,
+        oauthTimeoutMs: 2000,
+        cancelGraceMs: 500,
+        yolo: false,
+        auto: false,
+        bell: false,
+        json: false,
+        previewLines: 4,
+        historyEntries: 10,
+        mermaidTimeoutMs: 1000,
+        color: "never",
+    };
+
+    try {
+        // 1. Default whole-DB sqlite download using Content-Disposition filename
+        const defaultDbOut = await captureOutput(() => runCliShare({}, baseOpts));
+        assert.equal(defaultDbOut.result, 0);
+        const expectedAutoDb = join(tmpDir, "plurnk-20261206T030000Z.db");
+        assert.equal(defaultDbOut.stdout.trim(), expectedAutoDb);
+        assert.equal(defaultDbOut.stderr.trim(), SHARE_UNREDACTED_NOTICE);
+        assert.match(readFileSync(expectedAutoDb, "utf8"), /^SQLite format 3/u);
+        assert.equal(observedUrls[0], "/share?format=sqlite");
+
+        // Second attempt against same existing file refuses overwrite with 409
+        await assert.rejects(
+            () => runCliShare({ dest: expectedAutoDb }, baseOpts),
+            (err: { problem?: { status?: number; type?: string } }) =>
+                err.problem?.status === 409 &&
+                err.problem?.type === "https://problems.plurnk.xyz/workspace/share-exists",
+        );
+
+        // 2. Workspace digest-tar directory extraction (--json)
+        const extractedDir = join(tmpDir, "ws1-report");
+        const wsJsonOut = await captureOutput(() =>
+            runCliShare(
+                { dest: extractedDir, explicitWorkspace: "ws1" },
+                { ...baseOpts, json: true },
+            ),
+        );
+        assert.equal(wsJsonOut.result, 0);
+        assert.equal(wsJsonOut.stderr, "");
+        const wsParsed = JSON.parse(wsJsonOut.stdout) as Record<string, unknown>;
+        assert.equal(wsParsed.folder, extractedDir);
+        assert.equal(wsParsed.format, "digest-tar");
+        assert.equal(wsParsed.unredacted, true);
+        assert.equal(readFileSync(join(extractedDir, "census.md"), "utf8"), "# Share Census\n");
+        assert.equal(readFileSync(join(extractedDir, "sessions", "s1.md"), "utf8"), "transcript\n");
+
+        // Non-empty directory refuses overwrite with 409
+        await assert.rejects(
+            () => runCliShare({ dest: extractedDir, explicitWorkspace: "ws1" }, baseOpts),
+            (err: { problem?: { status?: number } }) => err.problem?.status === 409,
+        );
+
+        // 3. Raw .tar.gz archive download over AF_UNIX PLURNK_SOCKET
+        const rawArchive = join(tmpDir, "bundle.tar.gz");
+        const unixOpts: CliCommonOptions = {
+            ...baseOpts,
+            url: "http://127.0.0.1:1066/acp",
+            explicitAcpUrl: false,
+            env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir, PLURNK_SOCKET: sockPath },
+        };
+        const unixOut = await captureOutput(() =>
+            runCliShare({ dest: rawArchive, explicitWorkspace: "ws1" }, unixOpts),
+        );
+        assert.equal(unixOut.result, 0);
+        assert.equal(unixOut.stdout.trim(), rawArchive);
+        assert.equal(existsSync(rawArchive), true);
+        assert.equal(observedUrls.at(-1), "/share?format=digest-tar&workspace=ws1");
+
+        // 4. Usage validation errors (64)
+        await assert.rejects(
+            () => runCliShare({ format: "sqlite", explicitWorkspace: "ws1" }, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
+        await assert.rejects(
+            () => runCliShare({ format: "zip" }, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
+
+        const prevAcpUrl = process.env.PLURNK_ACP_URL;
+        process.env.PLURNK_ACP_URL = tcpUrl;
+        try {
+            const extraPositional = await captureOutput(() =>
+                main(["node", "plurnk", "share", "a", "b"]),
+            );
+            assert.equal(extraPositional.exitCode, 64);
+        } finally {
+            if (prevAcpUrl === undefined) delete process.env.PLURNK_ACP_URL;
+            else process.env.PLURNK_ACP_URL = prevAcpUrl;
+        }
+    } finally {
+        await acpServer.close();
+        tcpServer.closeAllConnections();
+        unixServer.closeAllConnections();
+        await new Promise<void>((r) => tcpServer.close(() => r()));
+        await new Promise<void>((r) => unixServer.close(() => r()));
         rmSync(tmpDir, { recursive: true, force: true });
     }
 });

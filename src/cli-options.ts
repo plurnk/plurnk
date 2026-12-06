@@ -58,12 +58,14 @@ export const CLIENT_OPTIONS = {
     "keep-files": { type: "boolean" },
     app: { type: "boolean" },
     "print-url": { type: "boolean" },
+    format: { type: "string" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
        plurnk daemon [start|stop|restart|reload|status|config|...]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
+       plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
        plurnk models [search...] [--provider <name>] [--all] [--offset <n>] [--limit <n>] [--json]
@@ -99,8 +101,8 @@ env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.en
                         --max-turns is PLURNK_CLIENT_MAX_TURNS, --no-git is
                         PLURNK_CLIENT_NO_GIT. The packaged .env.defaults declares and
                         documents them all; the option wins when both are given.
-  PLURNK_HOST, PLURNK_PORT
-                        the daemon's address, under the daemon's own key names.
+  PLURNK_HOST, PLURNK_PORT, PLURNK_SOCKET
+                        the daemon's TCP or AF_UNIX socket address, under the daemon's own key names.
   PLURNK_ACP_URL       the whole URL instead, when the daemon is reached through a
                         remote ACP portal.
   PLURNK_CLIENT_AUTOSTART
@@ -218,10 +220,12 @@ options:
       --keep-files        (workspace delete) keep workspace project files on disk
       --app               (web) open in a standalone Chromium-family app window when available
       --print-url         (web) print the resolved web UI URL without opening a browser
+      --format <fmt>      (share) export format: sqlite (whole DB) or digest-tar (digest folder/.tar.gz)
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
+  share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
   update                  update the model catalog and show how to update Plurnk packages (service.update)
   storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space (service.storage.*)
   models [search...]      list the bounded daemon model catalog (models.list)

@@ -3,7 +3,7 @@
 // {§cli-sessions-topology}, {§cli-configuration-source}, {§cli-output-channels}).
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import {
     type CreateElicitationResponse,
     type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
@@ -703,9 +704,22 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
         },
         );
 
+    const shareFixtureSrc = join(tmpDir, "share-fixture-src");
+    const shareFixtureTar = join(tmpDir, "share-fixture.tar.gz");
+    mkdirSync(shareFixtureSrc, { recursive: true });
+    writeFileSync(join(shareFixtureSrc, "census.md"), "# REPL Share\n", "utf8");
+    await packTarGzDirectory(shareFixtureSrc, shareFixtureTar);
+
     const acpServer = new AcpServer({ agent: agentApp });
     const handler = createNodeHttpHandler(acpServer);
-    const httpServer = http.createServer((req, res) => handler(req, res));
+    const httpServer = http.createServer((req, res) => {
+        if (req.url?.startsWith("/share")) {
+            res.writeHead(200, { "content-type": "application/gzip" });
+            createReadStream(shareFixtureTar).pipe(res);
+            return;
+        }
+        handler(req, res);
+    });
     await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
     const port = (httpServer.address() as AddressInfo).port;
     const url = `http://127.0.0.1:${String(port)}/acp`;
@@ -841,6 +855,8 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
         assert.match(outLog, /usage: \/loop \[n\]/u);
         assert.match(outLog, /no loop 99/u);
         assert.match(outLog, /cancelled \(final 499\)/u);
+        assert.match(outLog, /what the models saw and wrote, unredacted/u);
+        assert.equal(readFileSync(join(tmpDir, "shared-out", "census.md"), "utf8"), "# REPL Share\n");
         assert.match(evtLog, /"sessionUpdate":"loop_replay"/u);
         assert.match(evtLog, /"sessionUpdate":"composer_updated"/u);
         assert.match(reasonLog, /pondering\n/u);
@@ -929,9 +945,22 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
             },
         );
 
+    const shareFixtureSrc = join(tmpDir, "share-fixture-src");
+    const shareFixtureTar = join(tmpDir, "share-fixture.tar.gz");
+    mkdirSync(shareFixtureSrc, { recursive: true });
+    writeFileSync(join(shareFixtureSrc, "census.md"), "# REPL Share\n", "utf8");
+    await packTarGzDirectory(shareFixtureSrc, shareFixtureTar);
+
     const acpServer = new AcpServer({ agent: agentApp });
     const handler = createNodeHttpHandler(acpServer);
-    const httpServer = http.createServer((req, res) => handler(req, res));
+    const httpServer = http.createServer((req, res) => {
+        if (req.url?.startsWith("/share")) {
+            res.writeHead(200, { "content-type": "application/gzip" });
+            createReadStream(shareFixtureTar).pipe(res);
+            return;
+        }
+        handler(req, res);
+    });
     await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
     const port = (httpServer.address() as AddressInfo).port;
     const url = `http://127.0.0.1:${String(port)}/acp`;

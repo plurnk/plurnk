@@ -122,13 +122,14 @@ export const fetchWithCredentialRetry = async (
     resolveHeaders: () => Promise<Record<string, string>>,
     input: Parameters<typeof globalThis.fetch>[0],
     init?: Parameters<typeof globalThis.fetch>[1],
+    fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<Response> => {
     const currentHeaders = await resolveHeaders();
     const merged = new Headers(init?.headers);
     for (const [k, v] of Object.entries(currentHeaders)) {
         if (!merged.has(k)) merged.set(k, v);
     }
-    const res = await globalThis.fetch(input, { ...init, headers: merged });
+    const res = await fetchImpl(input, { ...init, headers: merged });
     if (res.status === 401 && credential !== null) {
         credential.invalidate();
         const refreshedHeaders = await resolveHeaders();
@@ -141,7 +142,7 @@ export const fetchWithCredentialRetry = async (
             for (const [k, v] of Object.entries(refreshedHeaders)) {
                 if (!retryMerged.has(k)) retryMerged.set(k, v);
             }
-            return await globalThis.fetch(input, { ...init, headers: retryMerged });
+            return await fetchImpl(input, { ...init, headers: retryMerged });
         }
     }
     return res;

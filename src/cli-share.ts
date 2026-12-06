@@ -1,0 +1,329 @@
+// Remote-safe `GET /share` snapshot and digest downloader for `plurnk share`,
+// `--share <folder>`, and `/share <dest>` ({§cli-invocation}, {§cli-subcommands}).
+
+import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { isRecord } from "@plurnk/plurnk-contracts";
+import { extractTarGzStream, type ShareExportFormat } from "@plurnk/plurnk-contracts/port";
+import { AcpClient } from "./acp-client.ts";
+import { ClientCliError, ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
+
+export const SHARE_UNREDACTED_NOTICE =
+    "share: this holds what the models saw and wrote, unredacted; review it before sending.";
+
+const isSqliteDestination = (rawPath: string): boolean => /\.(?:db|sqlite|sqlite3)$/iu.test(rawPath);
+
+const isTarArchiveDestination = (rawPath: string): boolean => /\.(?:tar\.gz|tgz)$/iu.test(rawPath);
+
+const formatShareTimestamp = (date = new Date()): string =>
+    date.toISOString().replace(/[-:]/gu, "").replace(/\.\d{3}Z$/u, "Z");
+
+export const expandSharePath = (rawPath: string, options: Pick<CliCommonOptions, "cwd" | "env">): string => {
+    if (rawPath === "~") {
+        return options.env.HOME || homedir();
+    }
+    if (rawPath.startsWith("~/")) {
+        return join(options.env.HOME || homedir(), rawPath.slice(2));
+    }
+    return resolve(options.cwd, rawPath);
+};
+
+export const resolveSessionShareScope = (args: {
+    readonly sessionId?: string;
+    readonly sessionMeta?: Readonly<Record<string, unknown>>;
+    readonly workspace?: string;
+}): { readonly workspaceId?: number; readonly workspace?: string } => {
+    const plurnkMeta = isRecord(args.sessionMeta?.plurnk) ? args.sessionMeta.plurnk : undefined;
+    const wsMeta = isRecord(plurnkMeta?.workspace) ? plurnkMeta.workspace : undefined;
+    if (typeof wsMeta?.id === "number" && Number.isSafeInteger(wsMeta.id) && wsMeta.id > 0) {
+        return { workspaceId: wsMeta.id };
+    }
+    if (typeof args.sessionId === "string") {
+        const match = /^([1-9]\d*)#/u.exec(args.sessionId);
+        if (match !== null) {
+            return { workspaceId: Number.parseInt(match[1]!, 10) };
+        }
+    }
+    if (typeof wsMeta?.name === "string" && wsMeta.name.length > 0) {
+        return { workspace: wsMeta.name };
+    }
+    if (typeof args.workspace === "string" && args.workspace.length > 0) {
+        return { workspace: args.workspace };
+    }
+    return {};
+};
+
+const parseContentDispositionFilename = (headerValue: string | null): string | null => {
+    if (!headerValue) return null;
+    const quoted = /filename="([^"]+)"/iu.exec(headerValue);
+    const raw = quoted !== null ? quoted[1]! : (/filename=([^;\s]+)/iu.exec(headerValue)?.[1] ?? "");
+    const clean = basename(raw.trim());
+    return clean.length > 0 && clean !== "." && clean !== ".." ? clean : null;
+};
+
+const shareExistsError = (detail: string): ClientCliError =>
+    new ClientCliError(
+        {
+            type: "https://problems.plurnk.xyz/workspace/share-exists",
+            title: "Share destination exists",
+            status: 409,
+            detail,
+        },
+        1,
+    );
+
+const assertTargetAvailable = (targetPath: string, mode: "file" | "directory"): void => {
+    if (!existsSync(targetPath)) {
+        return;
+    }
+    if (mode === "file") {
+        throw shareExistsError(`Share destination '${targetPath}' already exists.`);
+    }
+    const st = statSync(targetPath);
+    if (!st.isDirectory()) {
+        throw shareExistsError(`Share destination '${targetPath}' already exists and is not a directory.`);
+    }
+    if (readdirSync(targetPath).length > 0) {
+        throw shareExistsError(`Target share directory '${targetPath}' is non-empty.`);
+    }
+};
+
+const readShareProblem = async (res: Response): Promise<ClientCliError> => {
+    let parsed: unknown = null;
+    try {
+        const text = await res.text();
+        if (text.trim().length > 0) {
+            parsed = JSON.parse(text);
+        }
+    } catch {
+        parsed = null;
+    }
+    const rec = isRecord(parsed) ? parsed : undefined;
+    return new ClientCliError(
+        {
+            type:
+                typeof rec?.type === "string"
+                    ? rec.type
+                    : "https://problems.plurnk.xyz/client/share-failed",
+            title:
+                typeof rec?.title === "string"
+                    ? rec.title
+                    : "Share export failed",
+            status: typeof rec?.status === "number" ? rec.status : res.status || 500,
+            detail:
+                typeof rec?.detail === "string"
+                    ? rec.detail
+                    : `Share request failed with HTTP ${String(res.status)}${res.statusText ? ` ${res.statusText}` : ""}.`,
+        },
+        1,
+    );
+};
+
+export interface ShareDownloadResult {
+    readonly path: string;
+    readonly format: ShareExportFormat;
+    readonly mode: "file" | "directory";
+    readonly workspace?: string;
+    readonly workspaceId?: number;
+}
+
+export const downloadShareToPath = async (
+    client: AcpClient,
+    options: Pick<CliCommonOptions, "cwd" | "env">,
+    request: {
+        readonly dest?: string;
+        readonly format?: ShareExportFormat;
+        readonly forceMode?: "file" | "directory";
+        readonly workspaceId?: number;
+        readonly workspace?: string;
+    },
+): Promise<ShareDownloadResult> => {
+    const rawDest = request.dest?.trim();
+    const format: ShareExportFormat =
+        request.format ??
+        (rawDest !== undefined && rawDest.length > 0
+            ? (isSqliteDestination(rawDest) && request.forceMode !== "directory" ? "sqlite" : "digest-tar")
+            : request.workspaceId !== undefined || (request.workspace !== undefined && request.workspace.length > 0)
+              ? "digest-tar"
+              : "sqlite");
+
+    const mode: "file" | "directory" =
+        request.forceMode ??
+        (format === "sqlite"
+            ? "file"
+            : rawDest !== undefined && rawDest.length > 0 && isTarArchiveDestination(rawDest)
+              ? "file"
+              : "directory");
+
+    let preResolvedPath: string | undefined;
+    if (rawDest !== undefined && rawDest.length > 0) {
+        preResolvedPath = expandSharePath(rawDest, options);
+        assertTargetAvailable(preResolvedPath, mode);
+    }
+
+    const shareHref = client.shareUrl({
+        format,
+        ...(format === "sqlite"
+            ? {}
+            : request.workspaceId !== undefined
+              ? { workspaceId: request.workspaceId }
+              : request.workspace !== undefined && request.workspace.length > 0
+                ? { workspace: request.workspace }
+                : {}),
+    });
+
+    const res = await client.fetch(shareHref, { method: "GET" });
+    if (!res.ok) {
+        throw await readShareProblem(res);
+    }
+    if (res.body === null) {
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/share-failed",
+                title: "Empty share response",
+                status: 502,
+                detail: "The daemon returned an empty body on GET /share.",
+            },
+            1,
+        );
+    }
+
+    let finalPath = preResolvedPath;
+    if (finalPath === undefined) {
+        const headerFilename = parseContentDispositionFilename(res.headers.get("content-disposition"));
+        const stamp = formatShareTimestamp();
+        if (mode === "file") {
+            const fallbackName = format === "sqlite" ? `plurnk-${stamp}.db` : `plurnk-${stamp}-digest.tar.gz`;
+            finalPath = resolve(options.cwd, headerFilename ?? fallbackName);
+        } else {
+            const dirBase =
+                headerFilename !== null
+                    ? headerFilename.replace(/\.(?:tar\.gz|tgz)$/iu, "")
+                    : `plurnk-share-${stamp}`;
+            finalPath = resolve(options.cwd, dirBase);
+        }
+        try {
+            assertTargetAvailable(finalPath, mode);
+        } catch (err) {
+            await res.body.cancel().catch(() => undefined);
+            throw err;
+        }
+    }
+
+    if (mode === "file") {
+        mkdirSync(dirname(finalPath), { recursive: true });
+        try {
+            await pipeline(
+                Readable.fromWeb(res.body as unknown as WebReadableStream<Uint8Array>),
+                createWriteStream(finalPath, { flags: "wx", mode: 0o600 }),
+            );
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException | undefined)?.code === "EEXIST") {
+                throw shareExistsError(`Share destination '${finalPath}' already exists.`);
+            }
+            rmSync(finalPath, { force: true });
+            throw err;
+        }
+    } else {
+        await extractTarGzStream(res.body, finalPath);
+    }
+
+    return {
+        path: finalPath,
+        format,
+        mode,
+        ...(request.workspaceId !== undefined ? { workspaceId: request.workspaceId } : {}),
+        ...(request.workspace !== undefined && request.workspace.length > 0 ? { workspace: request.workspace } : {}),
+    };
+};
+
+export const parseShareFormatOption = (rawFormat: string | undefined): ShareExportFormat | undefined => {
+    if (rawFormat === undefined) return undefined;
+    const trimmed = rawFormat.trim();
+    if (trimmed === "sqlite" || trimmed === "digest-tar") {
+        return trimmed;
+    }
+    throw new ClientCliError(
+        {
+            type: "https://problems.plurnk.xyz/client/usage",
+            title: "Invalid --format value",
+            status: 400,
+            detail: `--format must be "sqlite" or "digest-tar" (got ${JSON.stringify(rawFormat)}).`,
+        },
+        64,
+    );
+};
+
+export const runCliShare = async (
+    shareOptions: {
+        readonly dest?: string;
+        readonly format?: string;
+        readonly explicitWorkspace?: string;
+    },
+    options: CliCommonOptions,
+): Promise<number> => {
+    const format = parseShareFormatOption(shareOptions.format);
+    const explicitWorkspace = shareOptions.explicitWorkspace?.trim();
+    const inferredSqlite =
+        format === "sqlite" ||
+        (format === undefined &&
+            shareOptions.dest !== undefined &&
+            isSqliteDestination(shareOptions.dest.trim()));
+
+    if (inferredSqlite && explicitWorkspace !== undefined && explicitWorkspace.length > 0) {
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/usage",
+                title: "Incompatible share options",
+                status: 400,
+                detail:
+                    "--format sqlite exports the whole database and cannot be combined with --workspace; use --format digest-tar for workspace exports.",
+            },
+            64,
+        );
+    }
+
+    const effectiveWorkspace = inferredSqlite
+        ? undefined
+        : (explicitWorkspace !== undefined && explicitWorkspace.length > 0 ? explicitWorkspace : options.workspace);
+
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        const saved = await downloadShareToPath(client, options, {
+            ...(shareOptions.dest !== undefined ? { dest: shareOptions.dest } : {}),
+            ...(format !== undefined ? { format } : {}),
+            ...(effectiveWorkspace !== undefined ? { workspace: effectiveWorkspace } : {}),
+        });
+        if (options.json) {
+            process.stdout.write(
+                `${JSON.stringify(
+                    {
+                        path: saved.path,
+                        ...(saved.mode === "directory" ? { folder: saved.path } : {}),
+                        format: saved.format,
+                        ...(saved.workspace !== undefined ? { workspace: saved.workspace } : {}),
+                        unredacted: true,
+                        notice: SHARE_UNREDACTED_NOTICE,
+                    },
+                    null,
+                    2,
+                )}\n`,
+            );
+        } else {
+            process.stdout.write(`${saved.path}\n`);
+            process.stderr.write(`${SHARE_UNREDACTED_NOTICE}\n`);
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};

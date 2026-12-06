@@ -8,6 +8,7 @@ import {
     ensureDaemonConnected,
     type CliCommonOptions,
 } from "./cli-connection.ts";
+import { downloadShareToPath, resolveSessionShareScope } from "./cli-share.ts";
 import {
     executeFamilyCommand,
     extractChronologicalHistory,
@@ -347,7 +348,7 @@ export const runReplSession = async (
         let session = await bindSession(options.workspace, state.currentSessionName, { initial: true });
         streams.stdout.write(`workspace: ${state.currentWorkspace}\n`);
 
-        return await runReplInputLoop({
+        const exitCode = await runReplInputLoop({
             state,
             client,
             hasCustomEventsStream: customStreams?.events !== undefined,
@@ -368,6 +369,20 @@ export const runReplSession = async (
             emitSessionBound: (targetSession) => emitSessionBound(targetSession),
             flushReasoningNewline,
         });
+        if (options.shareFolder !== undefined && options.shareFolder.length > 0) {
+            const scope = resolveSessionShareScope({
+                sessionId: session.sessionId,
+                sessionMeta: session.meta,
+                workspace: state.currentWorkspace,
+            });
+            await downloadShareToPath(client, options, {
+                dest: options.shareFolder,
+                format: "digest-tar",
+                forceMode: "directory",
+                ...scope,
+            });
+        }
+        return exitCode;
     } finally {
         state.activeSession?.dispose();
         if (streams.stdin === process.stdin) {

@@ -173,8 +173,10 @@ const notInstalledError = (): ClientCliError =>
     );
 
 export const ensureDaemonConnected = async (client: AcpClient, options: CliCommonOptions): Promise<void> => {
-    const canAutostart = options.autostart && !options.explicitAcpUrl && isLoopbackHost(options.host);
-    if (!options.explicitAcpUrl && options.port === 0 && canAutostart) {
+    const hasUnixSocket = Boolean(options.env.PLURNK_SOCKET?.trim());
+    const canAutostart =
+        options.autostart && !options.explicitAcpUrl && (hasUnixSocket || isLoopbackHost(options.host));
+    if (!options.explicitAcpUrl && !hasUnixSocket && options.port === 0 && canAutostart) {
         const cmd = resolveServiceCommand(options.serviceBin);
         if (!isServiceCommandAvailable(cmd, options.env)) {
             throw notInstalledError();

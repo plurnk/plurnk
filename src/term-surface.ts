@@ -25,6 +25,7 @@ import {
     colorEnabled,
     colorFgBgScheme,
     concluded,
+    desktopNotification,
     editorTheme,
     hyperlink,
     isColorMode,
@@ -38,6 +39,7 @@ import {
     type AttentionReason,
     type AttentionSink,
     type ColorOutput,
+    type DesktopNotificationContext,
     type Role,
 } from "./color.ts";
 import {
@@ -77,6 +79,7 @@ export {
     colorEnabled,
     colorFgBgScheme,
     concluded,
+    desktopNotification,
     displayWidth,
     editorTheme,
     formatCompactCount,
@@ -107,6 +110,7 @@ export {
     type AttentionSink,
     type ColorOutput,
     type ComposerHintState,
+    type DesktopNotificationContext,
     type Role,
 };
 

@@ -43,6 +43,7 @@ import {
     ACP_ACTION_KINDS,
     type AcpClientOptions,
     type AuthStatusUpdateHandler,
+    type ClientPlurnkActionMap,
     type ElicitationRequestHandler,
     type PermissionRequestHandler,
     type PlurnkActionContext,
@@ -679,12 +680,12 @@ export class AcpClient {
 
     action<K extends PlurnkActionKind>(
         kind: K,
-        params?: PlurnkActionMap[K]["params"],
+        params?: ClientPlurnkActionMap[K]["params"],
         context?: PlurnkActionContext,
-    ): Promise<PlurnkActionMap[K]["result"]>;
+    ): Promise<ClientPlurnkActionMap[K]["result"]>;
     action<T = Record<string, unknown>, K extends string = string>(
         kind: K,
-        params?: K extends PlurnkActionKind ? PlurnkActionMap[K]["params"] : Record<string, unknown>,
+        params?: K extends PlurnkActionKind ? ClientPlurnkActionMap[K]["params"] : Record<string, unknown>,
         context?: PlurnkActionContext,
     ): Promise<T>;
     async action<T = unknown>(

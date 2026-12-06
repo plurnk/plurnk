@@ -96,6 +96,7 @@ export {
     colorFgBgScheme,
     concluded,
     default as TermSurface,
+    desktopNotification,
     editorTheme,
     formatComposerHint,
     isColorMode,
@@ -110,5 +111,6 @@ export {
     type AttentionReason,
     type AttentionSink,
     type ComposerHintState,
+    type DesktopNotificationContext,
     type Role,
 } from "./term-surface.ts";

@@ -49,6 +49,8 @@ const ARGUMENTS = new Map([
     ["app", "an argument of `web`"],
     ["print-url", "an argument of `web`"],
     ["format", "an argument of `share`"],
+    ["days", "an argument of `usage`"],
+    ["tz", "an argument of `usage`"],
 ]);
 
 // Numeric constants whose names confess duration, size, count, or pacing, and why each is mechanism.

@@ -471,6 +471,110 @@ export const formatStorageStatus = (raw: Readonly<Record<string, unknown>>): str
 export const formatStorageReclaimResult = (raw: Readonly<Record<string, unknown>>): string =>
     `${formatStorageReclaimReport(raw)}\n`;
 
+const formatUsageTokens = (usage: unknown, knownUsage: unknown): string => {
+    const u = usage !== null && typeof usage === "object" ? (usage as Record<string, unknown>) : null;
+    const k = knownUsage !== null && typeof knownUsage === "object" ? (knownUsage as Record<string, unknown>) : null;
+    if (u !== null && typeof u.totalTokens === "number") {
+        const inTok = typeof u.inputTokens === "number" ? `↓${String(u.inputTokens)}` : null;
+        const outTok = typeof u.outputTokens === "number" ? `↑${String(u.outputTokens)}` : null;
+        const breakdown = [inTok, outTok].filter((x): x is string => x !== null).join(" ");
+        return breakdown.length > 0 ? `${String(u.totalTokens)} (${breakdown})` : String(u.totalTokens);
+    }
+    if (k !== null && typeof k.totalTokens === "number") {
+        return `${String(k.totalTokens)}+ ?`;
+    }
+    return "?";
+};
+
+const formatUsageCost = (costUsd: unknown, knownCostUsd: unknown): string => {
+    if (typeof costUsd === "string") return `$${costUsd}`;
+    if (typeof knownCostUsd === "string") return `$${knownCostUsd}+ ?`;
+    return "$?";
+};
+
+export const formatUsageStatus = (raw: Readonly<Record<string, unknown>>): string => {
+    const ws = raw.workspace !== null && typeof raw.workspace === "object"
+        ? (raw.workspace as Record<string, unknown>)
+        : null;
+    const scope = ws !== null && typeof ws.name === "string" ? `workspace ${ws.name}` : "daemon";
+    const from = typeof raw.from === "string" ? raw.from : "";
+    const through = typeof raw.through === "string" ? raw.through : "";
+    const windowDays = typeof raw.windowDays === "number" ? raw.windowDays : 0;
+    const tz = typeof raw.timeZone === "string" ? raw.timeZone : "UTC";
+    const w = raw.window !== null && typeof raw.window === "object" ? (raw.window as Record<string, unknown>) : {};
+    const l = raw.lifetime !== null && typeof raw.lifetime === "object" ? (raw.lifetime as Record<string, unknown>) : {};
+
+    const lines = [
+        `Usage: ${scope} (${from}..${through}, ${String(windowDays)}d, ${tz})`,
+        `  Window:   ${String(w.requests ?? 0)} requests · ${String(w.prompts ?? 0)} prompts · ${String(w.sessions ?? 0)} sessions · ${String(w.activeDays ?? 0)} active days · ${formatUsageTokens(w.usage, w.knownUsage)} tokens · ${formatUsageCost(w.costUsd, w.knownCostUsd)}`,
+        `  Lifetime: ${String(l.requests ?? 0)} requests · ${String(l.prompts ?? 0)} prompts · ${String(l.sessions ?? 0)} sessions · ${String(l.activeDays ?? 0)} active days · ${formatUsageTokens(l.usage, l.knownUsage)} tokens · ${formatUsageCost(l.costUsd, l.knownCostUsd)}`,
+    ];
+
+    const models = Array.isArray(raw.models) ? raw.models : [];
+    if (models.length === 0) {
+        lines.push("  Models: none");
+    } else {
+        lines.push("  Models:");
+        for (const item of models) {
+            const m = item as Record<string, unknown>;
+            const route = `${String(m.provider ?? "")}/${String(m.model ?? "")}`;
+            const today = typeof m.todayTokens === "number" ? String(m.todayTokens) : "?";
+            lines.push(
+                `    ${route}  ${String(m.requests ?? 0)} requests · ${String(m.prompts ?? 0)} prompts · today ${today} · ${formatUsageTokens(m.usage, m.knownUsage)} tokens · ${formatUsageCost(m.costUsd, m.knownCostUsd)}`,
+            );
+        }
+    }
+
+    const days = Array.isArray(raw.days) ? raw.days : [];
+    const activeDays = days.filter((item) => {
+        const d = item as Record<string, unknown>;
+        return Number(d.requests ?? 0) > 0 || Number(d.prompts ?? 0) > 0;
+    });
+    if (activeDays.length === 0) {
+        lines.push("  Daily: none");
+    } else {
+        lines.push("  Daily:");
+        for (const item of activeDays) {
+            const d = item as Record<string, unknown>;
+            lines.push(
+                `    ${String(d.date ?? "")}  ${String(d.requests ?? 0)} requests · ${String(d.prompts ?? 0)} prompts · ${String(d.sessions ?? 0)} sessions · ${formatUsageTokens(d.usage, d.knownUsage)} tokens · ${formatUsageCost(d.costUsd, d.knownCostUsd)}`,
+            );
+        }
+    }
+    return `${lines.join("\n")}\n`;
+};
+
+export const runCliUsage = async (
+    query: {
+        readonly explicitWorkspace?: string;
+        readonly days?: number;
+        readonly timeZone?: string;
+    },
+    options: CliCommonOptions,
+): Promise<number> => {
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        const result = await client.action<Record<string, unknown>>("service.usage.status", {
+            ...(query.explicitWorkspace !== undefined ? { workspace: query.explicitWorkspace } : {}),
+            ...(query.days !== undefined ? { days: query.days } : {}),
+            ...(query.timeZone !== undefined ? { timeZone: query.timeZone } : {}),
+        });
+        if (options.json) {
+            process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+            process.stdout.write(formatUsageStatus(result));
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};
+
 export const runCliStorage = async (
     sub: string | undefined,
     options: CliCommonOptions,

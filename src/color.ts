@@ -2,6 +2,7 @@
 // ({§cli-color-policy}, {§cli-problems-and-notices}).
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn } from "node:child_process";
 import type { RgbColor, TerminalColorScheme } from "@earendil-works/pi-tui";
 
 // Model-authored text is data, never terminal control ({§cli-problems-and-notices}).
@@ -71,13 +72,18 @@ export const backgroundScheme = ({ r, g, b }: RgbColor): TerminalColorScheme => 
 const DARK = Object.freeze({
     blue: "94",
     green: "32",
-    purple: "38;5;141",
-    orange: "38;5;172",
+    purple: "95",
+    orange: "93",
     red: "31",
     cyan: "36",
-    muted: "38;5;145",
+    muted: "2",
 });
-const LIGHT = Object.freeze({ ...DARK, purple: "38;5;97", orange: "38;5;130", muted: "38;5;60" });
+const LIGHT = Object.freeze({
+    ...DARK,
+    blue: "34",
+    purple: "35",
+    orange: "33",
+});
 
 const byRole = (accent: Readonly<Record<keyof typeof DARK, string>>) =>
     Object.freeze({
@@ -142,6 +148,60 @@ export const attention = (sinks: readonly AttentionSink[]): AttentionSink => (re
 
 export const bell = (stream: { readonly isTTY?: boolean; write(chunk: string): unknown }): AttentionSink => () => {
     if (stream.isTTY === true) stream.write("\x07");
+};
+
+export interface DesktopNotificationContext {
+    readonly workspace: () => string;
+    readonly session: () => string | null | undefined;
+    readonly platform?: NodeJS.Platform;
+    readonly spawnFn?: (command: string, args: readonly string[]) => void;
+}
+
+const defaultSpawnDetached = (command: string, args: readonly string[]): void => {
+    try {
+        const child = spawn(command, [...args], {
+            stdio: "ignore",
+            detached: true,
+        });
+        child.once("error", () => {});
+        child.unref();
+    } catch {
+        // Degrade silently when no desktop notification helper is available.
+    }
+};
+
+const attentionMessage = (reason: AttentionReason): string => {
+    switch (reason) {
+        case "review":
+            return "Proposal awaiting review";
+        case "question":
+            return "Question awaiting answer";
+        case "reply":
+            return "Loop completed";
+        case "stopped":
+            return "Loop stopped";
+        case "failed":
+            return "Loop failed";
+    }
+};
+
+// {§cli-color-policy} — opt-in desktop notification sink (--notify / PLURNK_CLIENT_NOTIFY=1).
+export const desktopNotification = (ctx: DesktopNotificationContext): AttentionSink => (reason) => {
+    const platform = ctx.platform ?? process.platform;
+    const invoke = ctx.spawnFn ?? defaultSpawnDetached;
+    const summary = ModelText.plain(windowTitle(ctx.workspace(), ctx.session()));
+    const body = attentionMessage(reason);
+    if (platform === "linux") {
+        const urgency = reason === "failed" || reason === "review" || reason === "question" ? "normal" : "low";
+        invoke("notify-send", ["--app-name=Plurnk", "--icon=plurnk", `--urgency=${urgency}`, "--", summary, body]);
+    } else if (platform === "darwin") {
+        invoke("osascript", [
+            "-e",
+            "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+            summary,
+            body,
+        ]);
+    }
 };
 
 // {§cli-color-policy}

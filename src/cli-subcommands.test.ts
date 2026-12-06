@@ -49,6 +49,7 @@ import {
     runCliShare,
     runCliStorage,
     runCliUpdate,
+    runCliUsage,
     runCliWeb,
     runCliWorkspace,
     SHARE_UNREDACTED_NOTICE,
@@ -438,6 +439,62 @@ test("{§cli-subcommands} {§cli-configuration-source} {§cli-interactive-comman
                         reclaimedBytes: 600_000,
                         status: { state: "normal" },
                     };
+                case "service.usage.status":
+                    return {
+                        ...(typeof req.params?.workspace === "string"
+                            ? { workspace: { id: 1, name: req.params.workspace } }
+                            : {}),
+                        windowDays: typeof req.params?.days === "number" ? req.params.days : 7,
+                        timeZone: typeof req.params?.timeZone === "string" ? req.params.timeZone : "UTC",
+                        from: "2026-12-01",
+                        through: "2026-12-06",
+                        measuredAt: "2026-12-06T18:00:00.000Z",
+                        lifetime: {
+                            requests: 4,
+                            prompts: 2,
+                            sessions: 1,
+                            activeDays: 1,
+                            usage: null,
+                            knownUsage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                            costUsd: null,
+                            knownCostUsd: "0.025",
+                        },
+                        window: {
+                            requests: 4,
+                            prompts: 2,
+                            sessions: 1,
+                            activeDays: 1,
+                            usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                            knownUsage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                            costUsd: "0.025",
+                            knownCostUsd: "0.025",
+                        },
+                        days: [
+                            {
+                                date: "2026-12-06",
+                                requests: 4,
+                                prompts: 2,
+                                sessions: 1,
+                                usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                                knownUsage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                                costUsd: "0.025",
+                                knownCostUsd: "0.025",
+                            },
+                        ],
+                        models: [
+                            {
+                                provider: "deepseek",
+                                model: "deepseek-reasoner",
+                                requests: 4,
+                                prompts: 2,
+                                todayTokens: 1000,
+                                usage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                                knownUsage: { inputTokens: 800, outputTokens: 200, totalTokens: 1000 },
+                                costUsd: "0.025",
+                                knownCostUsd: "0.025",
+                            },
+                        ],
+                    };
                 case "models.list":
                     return {
                         total: 1,
@@ -634,6 +691,26 @@ process.exit(0);\n`,
         // Update, Models, Workspace, Log, ReadCoord, Script, Completion, Family
         const updOut = await captureProcessOutput(() => runCliUpdate(baseOpts));
         assert.match(updOut.stdout, /catalog: updated/u);
+
+        const usageOut = await captureProcessOutput(() =>
+            runCliUsage({ explicitWorkspace: "ws1", days: 6, timeZone: "UTC" }, baseOpts),
+        );
+        assert.equal(usageOut.result, 0);
+        assert.match(usageOut.stdout, /Usage: workspace ws1 \(2026-12-01\.\.2026-12-06, 6d, UTC\)/u);
+        assert.match(usageOut.stdout, /Window:\s+4 requests · 2 prompts · 1 sessions · 1 active days · 1000 \(↓800 ↑200\) tokens · \$0\.025/u);
+        assert.match(usageOut.stdout, /Lifetime:\s+4 requests · 2 prompts · 1 sessions · 1 active days · 1000\+ \? tokens · \$0\.025\+ \?/u);
+        assert.match(usageOut.stdout, /deepseek\/deepseek-reasoner\s+4 requests · 2 prompts · today 1000/u);
+
+        const usageJson = await captureProcessOutput(() =>
+            runCliUsage({ days: 7, timeZone: "UTC" }, { ...baseOpts, json: true }),
+        );
+        assert.equal(usageJson.result, 0);
+        assert.equal(JSON.parse(usageJson.stdout).windowDays, 7);
+
+        const usageInvalidDays = await captureProcessOutput(() =>
+            main(["node", "plurnk", "usage", "--days", "0"]),
+        );
+        assert.equal(usageInvalidDays.exitCode, 64);
         const modelsOut = await captureProcessOutput(() =>
             runCliModels(["gpt"], { provider: "openai", all: true, offset: 0, limit: 10 }, baseOpts),
         );

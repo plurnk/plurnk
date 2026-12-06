@@ -1,5 +1,14 @@
 # @plurnk/plurnk
 
+## 11.1.0
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Minor Changes
+
+- Add `plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]` and stream `--share <folder>` and `/share <dest>` exports over authenticated `GET /share` across TCP/TLS and confined `AF_UNIX` `PLURNK_SOCKET` connections, preserving `409 workspace/share-exists` overwrite protection and the unredacted-data notice (`#312`).
+- Deduplicate storage quota and reclaim formatting helpers onto `@plurnk/plurnk-contracts` `^12.2.0`, and align `@plurnk/plurnk-acp` (`^5.3.0`) and optional `@plurnk/plurnk-service` (`^11.2.0`) floors (`#312`, `#313`).
+
 ## 11.0.1
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

@@ -12,21 +12,6 @@
   model explore and edit the project by regex, XPath, JSONPath, full text, and
   tree-sitter symbols.
 
-Plurnk is an agentic virtual machine: each turn the model emits parallel calls
-through one universal `mcp` tool, the machine executes them against one address
-space and journals the results, and the model reads the journal and emits the
-next. Files, tools,
-delegated sessions, and the model's own past all carry addresses; one selection
-algebra reaches every one of them; the edges speak ACPv2, MCP, and Agent Skills.
-Read the full argument in
-[MANIFESTO.md](https://github.com/plurnk/plurnk-service/blob/main/MANIFESTO.md).
-
-This repository provides the `plurnk` CLI and **Plurnk Term** for **Plurnk Service**
-([`@plurnk/plurnk-service`](https://github.com/plurnk/plurnk-service)), alongside its
-built-in **Plurnk Web** browser and PWA client ([`@plurnk/plurnk-web`](https://github.com/plurnk/plurnk-web)).
-Workspaces, sessions, and history live in the daemon independently of any
-attached local or cloud client.
-
 ![A Plurnk session across the Unix CLI, Plurnk Term, and Plurnk Web](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
 
 ## Get started
@@ -70,6 +55,23 @@ in a new session of its own (reported in `--json` output and on `fd 3` events).
 Proposals require review by default (`PLURNK_CLIENT_YOLO=0`); press `Shift+Tab`,
 run `/yolo`, or pass `--yolo` to accept them automatically (`? <prompt>` forces
 review for one prompt, and `! <command>` runs a shell command directly).
+
+## How it works
+
+Plurnk is an agentic virtual machine: each turn the model emits parallel calls
+through one universal `mcp` tool, the machine executes them against one address
+space and journals the results, and the model reads the journal and emits the
+next. Files, tools,
+delegated sessions, and the model's own past all carry addresses; one selection
+algebra reaches every one of them; the edges speak ACPv2, MCP, and Agent Skills.
+Read the full argument in
+[MANIFESTO.md](https://github.com/plurnk/plurnk-service/blob/main/MANIFESTO.md).
+
+This repository provides the `plurnk` CLI and **Plurnk Term** for **Plurnk Service**
+([`@plurnk/plurnk-service`](https://github.com/plurnk/plurnk-service)), alongside its
+built-in **Plurnk Web** browser and PWA client ([`@plurnk/plurnk-web`](https://github.com/plurnk/plurnk-web)).
+Workspaces, sessions, and history live in the daemon independently of any
+attached local or cloud client.
 
 ## Models
 

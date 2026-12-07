@@ -12,6 +12,9 @@ import * as Contracts from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
 import { receiveAuthorization } from "./oauth.ts";
+import { formatActionErrorDetail } from "./presenter-formatters.ts";
+
+export { formatActionErrorDetail };
 
 export interface ClientStreams {
     readonly stdin: NodeJS.ReadableStream;
@@ -332,49 +335,6 @@ export const formatWorkspacesRows = (result: Record<string, unknown>): string =>
         ];
     });
     return `${renderTable(["name", "project_root", "created"], rows)}\n`;
-};
-
-export const formatActionErrorDetail = (err: unknown): string => {
-    const rec =
-        err !== null && typeof err === "object"
-            ? (err as {
-                  readonly message?: unknown;
-                  readonly problem?: unknown;
-                  readonly data?: unknown;
-              })
-            : undefined;
-    const dataRec =
-        rec?.data !== null && typeof rec?.data === "object"
-            ? (rec.data as Record<string, unknown>)
-            : undefined;
-    const nestedProblem =
-        rec?.problem !== null && typeof rec?.problem === "object"
-            ? (rec.problem as Record<string, unknown>)
-            : dataRec?.problem !== null && typeof dataRec?.problem === "object"
-              ? (dataRec.problem as Record<string, unknown>)
-              : dataRec;
-    const baseDetail =
-        typeof rec?.message === "string" && rec.message.length > 0
-            ? rec.message
-            : typeof nestedProblem?.detail === "string" && nestedProblem.detail.length > 0
-              ? nestedProblem.detail
-              : String(err);
-    const diagnostic =
-        typeof nestedProblem?.diagnostic === "string" && nestedProblem.diagnostic.trim().length > 0
-            ? nestedProblem.diagnostic.trim()
-            : undefined;
-    const recovery =
-        typeof nestedProblem?.recovery === "string" && nestedProblem.recovery.trim().length > 0
-            ? nestedProblem.recovery.trim()
-            : undefined;
-    let out = baseDetail;
-    if (diagnostic !== undefined && !out.includes(diagnostic)) {
-        out = `${out} — ${diagnostic}`;
-    }
-    if (recovery !== undefined && !out.includes(recovery)) {
-        out = `${out} (${recovery})`;
-    }
-    return out;
 };
 
 export const createOAuthTimeoutSignal = (

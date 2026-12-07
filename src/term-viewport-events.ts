@@ -8,6 +8,7 @@ import type {
     ToolCallLocation,
     ToolCallStatus,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { formatActionErrorDetail } from "./presenter-formatters.ts";
 import { extractMessageActor } from "./session-presenter.ts";
 import { isElicitationGateEvent, isPermissionGateEvent } from "./term-review.ts";
 import {
@@ -260,6 +261,8 @@ export const attachViewportOutputListeners = (
         termOut.write(chunk);
     });
 
+    const suppressedStderrProblems: string[] = [];
+
     streams.replStderr.setEncoding("utf8");
     let stderrBuf = "";
     streams.replStderr.on("data", (chunk: string) => {
@@ -269,12 +272,28 @@ export const attachViewportOutputListeners = (
         for (const line of lines) {
             if (line.trim().length === 0) continue;
             try {
-                const parsed = JSON.parse(line) as Record<string, unknown>;
-                if (
-                    typeof parsed.type === "string" &&
-                    parsed.type.startsWith("https://problems.plurnk.xyz/client/")
-                ) {
-                    if (parsed.type === "https://problems.plurnk.xyz/client/prompt-failed") {
+                const parsed = JSON.parse(line) as unknown;
+                if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                    if (surface !== null) {
+                        surface.append(paint(ModelText.plain(line), "failure"));
+                    } else {
+                        termErr.write(`${line}\n`);
+                    }
+                    continue;
+                }
+                const rec = parsed as Record<string, unknown>;
+                // Stream SessionUpdates (such as error-severity `notice`) and loop-termination
+                // `termMeta.problem` records are already projected from `replEvents` ({§cli-repl-mode}).
+                if (typeof rec.sessionUpdate === "string") {
+                    continue;
+                }
+                const suppIdx = suppressedStderrProblems.indexOf(line);
+                if (suppIdx >= 0) {
+                    suppressedStderrProblems.splice(suppIdx, 1);
+                    continue;
+                }
+                if (typeof rec.type === "string") {
+                    if (rec.type === "https://problems.plurnk.xyz/client/prompt-failed") {
                         state.cancelArmed = false;
                         state.retireLiveReasoning();
                         presenter.lifecycle = "failed";
@@ -285,12 +304,7 @@ export const attachViewportOutputListeners = (
                             state.updateSurfaceStatus();
                         }
                     }
-                    const detail =
-                        typeof parsed.detail === "string"
-                            ? parsed.detail
-                            : typeof parsed.title === "string"
-                              ? parsed.title
-                              : line;
+                    const detail = formatActionErrorDetail(rec);
                     if (surface !== null) {
                         surface.append(paint(ModelText.plain(detail), "failure"));
                     } else {
@@ -325,6 +339,16 @@ export const attachViewportOutputListeners = (
                 event = JSON.parse(line) as Record<string, unknown>;
             } catch {
                 continue;
+            }
+            if (event.sessionUpdate === "state_update" && event.state === "idle") {
+                const termProblem = (
+                    event._meta as
+                        | { plurnk?: { terminal?: { problem?: unknown } } }
+                        | undefined
+                )?.plurnk?.terminal?.problem;
+                if (termProblem !== undefined) {
+                    suppressedStderrProblems.push(JSON.stringify(termProblem));
+                }
             }
             handleViewportEvent(state, event);
         }

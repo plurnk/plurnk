@@ -333,3 +333,80 @@ export const extractCoordinateSeqs = (
         ...(Number.isFinite(turnSeq) && turnSeq > 0 ? { turnSeq } : {}),
     };
 };
+
+export const formatActionErrorDetail = (err: unknown): string => {
+    const rec =
+        err !== null && typeof err === "object"
+            ? (err as {
+                  readonly type?: unknown;
+                  readonly title?: unknown;
+                  readonly detail?: unknown;
+                  readonly diagnostic?: unknown;
+                  readonly recovery?: unknown;
+                  readonly message?: unknown;
+                  readonly problem?: unknown;
+                  readonly data?: unknown;
+              })
+            : undefined;
+    const dataRec =
+        rec?.data !== null && typeof rec?.data === "object"
+            ? (rec.data as Record<string, unknown>)
+            : undefined;
+    const nestedProblem =
+        rec?.problem !== null && typeof rec?.problem === "object"
+            ? (rec.problem as Record<string, unknown>)
+            : dataRec?.problem !== null && typeof dataRec?.problem === "object"
+              ? (dataRec.problem as Record<string, unknown>)
+              : dataRec !== undefined
+                ? dataRec
+                : rec !== undefined &&
+                    (typeof rec.type === "string" ||
+                        typeof rec.detail === "string" ||
+                        typeof rec.title === "string")
+                  ? (rec as Record<string, unknown>)
+                  : undefined;
+    const cleanDetail =
+        typeof nestedProblem?.detail === "string" ? nestedProblem.detail.trim() : "";
+    const cleanMessage =
+        typeof rec?.message === "string" ? rec.message.trim() : "";
+    const cleanTitle =
+        typeof nestedProblem?.title === "string" ? nestedProblem.title.trim() : "";
+    const baseDetail =
+        cleanDetail.length > 0
+            ? cleanDetail
+            : cleanMessage.length > 0
+              ? cleanMessage
+              : cleanTitle.length > 0
+                ? cleanTitle
+                : String(err);
+    const diagnostic =
+        typeof nestedProblem?.diagnostic === "string" && nestedProblem.diagnostic.trim().length > 0
+            ? nestedProblem.diagnostic.trim()
+            : undefined;
+    const rawRecovery =
+        typeof nestedProblem?.recovery === "string" && nestedProblem.recovery.trim().length > 0
+            ? nestedProblem.recovery.trim()
+            : undefined;
+    const recovery =
+        rawRecovery !== undefined &&
+        rawRecovery.startsWith("(") &&
+        rawRecovery.endsWith(")") &&
+        rawRecovery.length > 2
+            ? rawRecovery.slice(1, -1).trim()
+            : rawRecovery;
+    let out = baseDetail;
+    if (diagnostic !== undefined && !out.toLowerCase().includes(diagnostic.toLowerCase())) {
+        out = `${out} — ${diagnostic}`;
+    }
+    if (
+        recovery !== undefined &&
+        recovery.length > 0 &&
+        !out.toLowerCase().includes(recovery.toLowerCase())
+    ) {
+        out =
+            recovery.endsWith(".") || out.endsWith(")")
+                ? `${out} — ${recovery}`
+                : `${out} (${recovery})`;
+    }
+    return out;
+};

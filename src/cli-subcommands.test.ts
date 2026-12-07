@@ -344,8 +344,16 @@ test("{§cli-subcommands} {§cli-configuration-source} {§cli-interactive-comman
                 update: {
                     sessionUpdate: "notice",
                     severity: "info",
-                    title: "note",
+                    title: "engine:turn",
                     description: "resumed",
+                },
+            });
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "notice",
+                    severity: "warning",
+                    title: "Quota high",
                 },
             });
             await client.notify(methods.client.session.update, {
@@ -628,7 +636,9 @@ process.exit(0);\n`,
         assert.match(resumeOut.stdout, /\[diff\]/u);
         assert.match(resumeOut.stdout, /\[session\] 1#worker/u);
         assert.match(resumeOut.stdout, /\[terminal\] echo ok/u);
-        assert.match(resumeOut.stdout, /\[info\] note: resumed/u);
+        assert.match(resumeOut.stdout, /\[info\] resumed/u);
+        assert.doesNotMatch(resumeOut.stdout, /\[info\] engine:turn:/u);
+        assert.match(resumeOut.stdout, /\[warning\] Quota high/u);
         assert.match(resumeOut.stdout, /Done!/u);
         const resumeJson = await captureProcessOutput(() =>
             runCliResumeSession("1#session1", { ...baseOpts, json: true }),
@@ -761,6 +771,27 @@ process.exit(0);\n`,
         const famList = await captureProcessOutput(() => runCliFamily("env", ["list"], baseOpts));
         assert.equal(famList.result, 0);
         assert.match(famList.stdout, /API_URL/u);
+
+        const famErrText = await captureProcessOutput(() =>
+            runCliFamily("schedule", ["inspect", "missing"], baseOpts),
+        );
+        assert.equal(famErrText.result, 1);
+        assert.equal(famErrText.stderr, "plurnk: Schedule 'missing' not found.\n");
+
+        const famUsageText = await captureProcessOutput(() =>
+            runCliFamily("mcp", ["oauth"], baseOpts),
+        );
+        assert.equal(famUsageText.result, 64);
+        assert.equal(famUsageText.stderr, "plurnk: usage: /mcp oauth <alias> [callback-url]\n");
+
+        const famErrJson = await captureProcessOutput(() =>
+            runCliFamily("schedule", ["inspect", "missing"], { ...baseOpts, json: true }),
+        );
+        assert.equal(famErrJson.result, 1);
+        assert.equal(
+            JSON.parse(famErrJson.stderr).type,
+            "https://problems.plurnk.xyz/schedule/not-found",
+        );
 
         // Login, Logout, Daemon restart/status
         const fakeCred = {

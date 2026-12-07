@@ -198,10 +198,10 @@ export const runReplSession = async (
                     state.currentLifecycle = "queued";
                 }
             }
+            writeEventJsonl(streams.events, update);
             if (update.severity === "error") {
                 writeErrorJsonl(streams.stderr, update);
             }
-            writeEventJsonl(streams.events, update);
             return;
         }
 
@@ -216,6 +216,7 @@ export const runReplSession = async (
             ) {
                 flushReasoningNewline();
             }
+            let terminalProblem: Record<string, unknown> | undefined;
             if (rawNotice?.kind === "loop_status") {
                 if (rawNotice.status === 202) {
                     state.currentLifecycle = "parked";
@@ -255,11 +256,12 @@ export const runReplSession = async (
                             ? 499
                             : 200;
                 state.currentLifecycle = status >= 400 ? (status === 499 ? "cancelled" : "failed") : "idle";
-                if (termMeta?.problem !== undefined) {
-                    writeErrorJsonl(streams.stderr, termMeta.problem);
-                }
+                terminalProblem = termMeta?.problem;
             }
             writeEventJsonl(streams.events, update);
+            if (terminalProblem !== undefined) {
+                writeErrorJsonl(streams.stderr, terminalProblem);
+            }
             return;
         }
 

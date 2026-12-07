@@ -1044,7 +1044,7 @@ test("{§cli-configuration-source} {§cli-problems-and-notices} /mcp oauth timeo
 
     assert.equal(
         formatActionErrorDetail(
-            Object.assign(new Error("OAuth authorization for MCP server 'cloudflare' could not be completed."), {
+            Object.assign(new Error("OAuth authorization for MCP server 'cloudflare' could not be completed. (oauth-callback-invalid)"), {
                 data: {
                     type: "https://problems.plurnk.xyz/mcp/management/oauth-callback-invalid",
                     title: "OAuth callback invalid",
@@ -1055,7 +1055,17 @@ test("{§cli-configuration-source} {§cli-problems-and-notices} /mcp oauth timeo
                 },
             }),
         ),
-        "OAuth authorization for MCP server 'cloudflare' could not be completed. — Issuer mismatch in authorization response (RFC 9207) (Re-run /mcp oauth cloudflare.)",
+        "OAuth authorization for MCP server 'cloudflare' could not be completed. — Issuer mismatch in authorization response (RFC 9207) — Re-run /mcp oauth cloudflare.",
+    );
+    assert.equal(
+        formatActionErrorDetail({
+            type: "https://problems.plurnk.xyz/schedule/already-done",
+            title: "Schedule already done",
+            status: 409,
+            detail: "Schedule 'smoke' is already done.",
+            recovery: "/schedule reopen smoke",
+        }),
+        "Schedule 'smoke' is already done. (/schedule reopen smoke)",
     );
     assert.equal(formatActionErrorDetail(new Error("plain error")), "plain error");
 

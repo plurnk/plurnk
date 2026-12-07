@@ -26,6 +26,7 @@ NODE_DIST_URL="${PLURNK_NODE_DIST_URL:-https://nodejs.org/dist/latest-v26.x}"
 NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-@plurnk/plurnk}"
 FORCE_ISOLATED="${PLURNK_ISOLATED_NODE:-0}"
 INSTALL_DESKTOP="${PLURNK_INSTALL_DESKTOP:-1}"
+INSTALL_SYSTEMD="${PLURNK_INSTALL_SYSTEMD:-1}"
 
 STAGE_DIR=""
 cleanup() {
@@ -74,6 +75,41 @@ desktop_exec_arg() {
             printf '%s' "$_escaped"
             ;;
     esac
+}
+
+systemd_exec_arg() {
+    # shellcheck disable=SC2016
+    _s_escaped="$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
+    case "$1" in
+        *[[:space:]\"\'\\\$%]*)
+            printf '"%s"' "$_s_escaped"
+            ;;
+        *)
+            printf '%s' "$_s_escaped"
+            ;;
+    esac
+}
+
+write_node_wrapper() {
+    _wrapper_path="$1"
+    _runtime_entry="$2"
+    _quoted_entry="$(shell_quote "$_runtime_entry")"
+    if [ "$ISOLATED" -eq 1 ]; then
+        _quoted_node_bin_dir="$(shell_quote "$RUNTIME_HOME/node/bin")"
+        _quoted_node_bin="$(shell_quote "$RUNTIME_HOME/node/bin/node")"
+        cat >"$_wrapper_path" <<EOF
+#!/bin/sh
+PATH=${_quoted_node_bin_dir}:"\$PATH"
+export PATH
+exec ${_quoted_node_bin} ${_quoted_entry} "\$@"
+EOF
+    else
+        cat >"$_wrapper_path" <<EOF
+#!/bin/sh
+exec node ${_quoted_entry} "\$@"
+EOF
+    fi
+    chmod 0755 "$_wrapper_path"
 }
 
 UNAME_S="$(uname -s)"
@@ -166,44 +202,89 @@ if [ ! -f "$ENTRY_JS" ]; then
 fi
 
 RUNTIME_ENTRY_JS="$RUNTIME_HOME/app/node_modules/@plurnk/plurnk/bin/plurnk.js"
-QUOTED_ENTRY="$(shell_quote "$RUNTIME_ENTRY_JS")"
 WRAPPER="$BIN_DIR/plurnk"
 RUNTIME_WRAPPER="$RUNTIME_BIN_DIR/plurnk"
-if [ "$ISOLATED" -eq 1 ]; then
-    QUOTED_NODE_BIN_DIR="$(shell_quote "$RUNTIME_HOME/node/bin")"
-    QUOTED_NODE_BIN="$(shell_quote "$RUNTIME_HOME/node/bin/node")"
-    cat >"$WRAPPER" <<EOF
-#!/bin/sh
-PATH=${QUOTED_NODE_BIN_DIR}:"\$PATH"
-export PATH
-exec ${QUOTED_NODE_BIN} ${QUOTED_ENTRY} "\$@"
-EOF
-else
-    cat >"$WRAPPER" <<EOF
-#!/bin/sh
-exec node ${QUOTED_ENTRY} "\$@"
-EOF
+write_node_wrapper "$WRAPPER" "$RUNTIME_ENTRY_JS"
+
+SERVICE_REL=""
+if [ -f "$INSTALL_HOME/app/node_modules/@plurnk/plurnk-service/dist/service.js" ]; then
+    SERVICE_REL="app/node_modules/@plurnk/plurnk-service"
+elif [ -f "$INSTALL_HOME/app/node_modules/@plurnk/plurnk/node_modules/@plurnk/plurnk-service/dist/service.js" ]; then
+    SERVICE_REL="app/node_modules/@plurnk/plurnk/node_modules/@plurnk/plurnk-service"
 fi
-chmod 0755 "$WRAPPER"
+SERVICE_WRAPPER=""
+RUNTIME_SERVICE_WRAPPER=""
+if [ -n "$SERVICE_REL" ]; then
+    SERVICE_WRAPPER="$BIN_DIR/plurnk-service"
+    RUNTIME_SERVICE_WRAPPER="$RUNTIME_BIN_DIR/plurnk-service"
+    write_node_wrapper "$SERVICE_WRAPPER" "$RUNTIME_HOME/$SERVICE_REL/dist/service.js"
+fi
 
 POSIX_DIR="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/dist/posix"
-if [ -n "$PREFIX_DIR" ] && [ -d "$POSIX_DIR" ]; then
+if [ -n "$PREFIX_DIR" ]; then
     SHARE_DIR="${DESTDIR_ROOT}${PREFIX_DIR}/share"
-    if [ -f "$POSIX_DIR/man/plurnk.1" ]; then
-        mkdir -p "$SHARE_DIR/man/man1"
-        cp "$POSIX_DIR/man/plurnk.1" "$SHARE_DIR/man/man1/plurnk.1"
+    if [ -d "$POSIX_DIR" ]; then
+        if [ -f "$POSIX_DIR/man/plurnk.1" ]; then
+            mkdir -p "$SHARE_DIR/man/man1"
+            cp "$POSIX_DIR/man/plurnk.1" "$SHARE_DIR/man/man1/plurnk.1"
+        fi
+        if [ -f "$POSIX_DIR/completions/plurnk.bash" ]; then
+            mkdir -p "$SHARE_DIR/bash-completion/completions"
+            cp "$POSIX_DIR/completions/plurnk.bash" "$SHARE_DIR/bash-completion/completions/plurnk"
+        fi
+        if [ -f "$POSIX_DIR/completions/_plurnk" ]; then
+            mkdir -p "$SHARE_DIR/zsh/site-functions"
+            cp "$POSIX_DIR/completions/_plurnk" "$SHARE_DIR/zsh/site-functions/_plurnk"
+        fi
+        if [ -f "$POSIX_DIR/completions/plurnk.fish" ]; then
+            mkdir -p "$SHARE_DIR/fish/vendor_completions.d"
+            cp "$POSIX_DIR/completions/plurnk.fish" "$SHARE_DIR/fish/vendor_completions.d/plurnk.fish"
+        fi
     fi
-    if [ -f "$POSIX_DIR/completions/plurnk.bash" ]; then
-        mkdir -p "$SHARE_DIR/bash-completion/completions"
-        cp "$POSIX_DIR/completions/plurnk.bash" "$SHARE_DIR/bash-completion/completions/plurnk"
-    fi
-    if [ -f "$POSIX_DIR/completions/_plurnk" ]; then
-        mkdir -p "$SHARE_DIR/zsh/site-functions"
-        cp "$POSIX_DIR/completions/_plurnk" "$SHARE_DIR/zsh/site-functions/_plurnk"
-    fi
-    if [ -f "$POSIX_DIR/completions/plurnk.fish" ]; then
-        mkdir -p "$SHARE_DIR/fish/vendor_completions.d"
-        cp "$POSIX_DIR/completions/plurnk.fish" "$SHARE_DIR/fish/vendor_completions.d/plurnk.fish"
+    if [ -n "$SERVICE_REL" ]; then
+        SERVICE_DIR="$INSTALL_HOME/$SERVICE_REL"
+        if [ -f "$SERVICE_DIR/dist/man/plurnk-service.1" ]; then
+            mkdir -p "$SHARE_DIR/man/man1"
+            cp "$SERVICE_DIR/dist/man/plurnk-service.1" "$SHARE_DIR/man/man1/plurnk-service.1"
+        fi
+        if [ -f "$SERVICE_DIR/dist/completions/plurnk-service.bash" ]; then
+            mkdir -p "$SHARE_DIR/bash-completion/completions"
+            cp "$SERVICE_DIR/dist/completions/plurnk-service.bash" "$SHARE_DIR/bash-completion/completions/plurnk-service"
+        fi
+        if [ -f "$SERVICE_DIR/dist/completions/_plurnk-service" ]; then
+            mkdir -p "$SHARE_DIR/zsh/site-functions"
+            cp "$SERVICE_DIR/dist/completions/_plurnk-service" "$SHARE_DIR/zsh/site-functions/_plurnk-service"
+        fi
+        if [ -f "$SERVICE_DIR/dist/completions/plurnk-service.fish" ]; then
+            mkdir -p "$SHARE_DIR/fish/vendor_completions.d"
+            cp "$SERVICE_DIR/dist/completions/plurnk-service.fish" "$SHARE_DIR/fish/vendor_completions.d/plurnk-service.fish"
+        fi
+        if [ "$INSTALL_SYSTEMD" != "0" ] && [ "$OS" = "linux" ]; then
+            SYSTEMD_USER_DIR="${DESTDIR_ROOT}${PREFIX_DIR}/lib/systemd/user"
+            if [ -f "$SERVICE_DIR/plurnk.service" ]; then
+                mkdir -p "$SYSTEMD_USER_DIR"
+                SYSTEMD_EXEC="$(systemd_exec_arg "$RUNTIME_SERVICE_WRAPPER")"
+                UNIT_TARGET="$SYSTEMD_USER_DIR/plurnk.service"
+                : >"$UNIT_TARGET"
+                while IFS= read -r line || [ -n "$line" ]; do
+                    case "$line" in
+                        "ExecStart=/usr/bin/env plurnk-service "*)
+                            printf 'ExecStart=%s %s\n' "$SYSTEMD_EXEC" "${line#ExecStart=/usr/bin/env plurnk-service }" >>"$UNIT_TARGET"
+                            ;;
+                        "ExecReload=/usr/bin/env plurnk-service "*)
+                            printf 'ExecReload=%s %s\n' "$SYSTEMD_EXEC" "${line#ExecReload=/usr/bin/env plurnk-service }" >>"$UNIT_TARGET"
+                            ;;
+                        *)
+                            printf '%s\n' "$line" >>"$UNIT_TARGET"
+                            ;;
+                    esac
+                done <"$SERVICE_DIR/plurnk.service"
+            fi
+            if [ -f "$SERVICE_DIR/plurnk.socket" ]; then
+                mkdir -p "$SYSTEMD_USER_DIR"
+                cp "$SERVICE_DIR/plurnk.socket" "$SYSTEMD_USER_DIR/plurnk.socket"
+            fi
+        fi
     fi
 fi
 
@@ -258,6 +339,9 @@ if [ "$INSTALL_DESKTOP" != "0" ] && [ "$OS" = "linux" ]; then
 fi
 
 printf 'Installed plurnk -> %s\n' "$WRAPPER"
+if [ -n "$SERVICE_WRAPPER" ]; then
+    printf 'Installed plurnk-service -> %s\n' "$SERVICE_WRAPPER"
+fi
 case ":${PATH:-}:" in
     *":$BIN_DIR:"*)
         printf 'Run plurnk to start.\n'

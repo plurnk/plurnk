@@ -1,0 +1,19 @@
+{
+    "id": "plurnk",
+    "version": "1.0.0",
+    "name": "Plurnk (CLI, Term, Web & Service)",
+    "documentationURL": "https://github.com/plurnk/plurnk#readme",
+    "licenseURL": "https://github.com/plurnk/plurnk/blob/main/LICENSE",
+    "description": "Installs the plurnk CLI/Term client and plurnk-service ACPv2 daemon with Node.js 26+.",
+    "options": {
+        "version": {
+            "type": "string",
+            "default": "latest",
+            "description": "Published @plurnk/plurnk version or dist-tag to install."
+        }
+    },
+    "installsAfter": [
+        "ghcr.io/devcontainers/features/common-utils",
+        "ghcr.io/devcontainers/features/node"
+    ]
+}

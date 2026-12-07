@@ -5,6 +5,8 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkPosix } from "./check-posix.mjs";
+import { resolveManualDate } from "./generate-posix.mjs";
+import { resolveBuildInfoRecord } from "./write-build-info.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const bash = resolve(root, "dist/posix/completions/plurnk.bash");
@@ -86,4 +88,51 @@ test("[{§cli-interactive-command-discovery}] bash completion preserves spaces a
     assert.deepEqual(complete(["plurnk", "script", "absent"]), []);
     assert.deepEqual(complete(["plurnk", "--work"]), ["--workspace"]);
     assert.deepEqual(complete(["plurnk", "mod"]), ["models"]);
+});
+
+test("[{§cli-interactive-command-discovery}] SOURCE_DATE_EPOCH and gitless source archives produce deterministic build metadata (#320)", async (t) => {
+    const gitless = await mkdtemp(join(tmpdir(), "plurnk-gitless-"));
+    t.after(() => rm(gitless, { recursive: true, force: true }));
+
+    assert.equal(resolveManualDate({ cwd: root, env: { SOURCE_DATE_EPOCH: "1796601600" } }), "2026-12-07");
+    assert.equal(resolveManualDate({ cwd: gitless, env: {} }), "1970-01-01");
+    assert.throws(() => resolveManualDate({ cwd: gitless, env: { SOURCE_DATE_EPOCH: "not-an-epoch" } }), /SOURCE_DATE_EPOCH/u);
+
+    assert.deepEqual(
+        resolveBuildInfoRecord({
+            root: gitless,
+            pkg: { name: "@plurnk/plurnk", version: "12.0.0", gitHead: "2eba494000000000000000000000000000000000" },
+            env: {},
+        }),
+        {
+            package: "@plurnk/plurnk",
+            version: "12.0.0",
+            revision: "2eba494000000000000000000000000000000000",
+            dirty: false,
+        },
+    );
+    assert.deepEqual(
+        resolveBuildInfoRecord({
+            root: gitless,
+            pkg: { name: "@plurnk/plurnk", version: "12.0.0" },
+            env: { SOURCE_REVISION: "abcdef123456" },
+        }),
+        {
+            package: "@plurnk/plurnk",
+            version: "12.0.0",
+            revision: "abcdef123456",
+            dirty: false,
+        },
+    );
+    assert.deepEqual(
+        resolveBuildInfoRecord({
+            root: gitless,
+            pkg: { name: "@plurnk/plurnk", version: "12.0.0" },
+            env: {},
+        }),
+        {
+            package: "@plurnk/plurnk",
+            version: "12.0.0",
+        },
+    );
 });

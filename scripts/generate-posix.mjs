@@ -4,12 +4,33 @@
 // truth — the exported USAGE text and assets/icons. Deterministic; run via npm run build:posix.
 import { copyFile, mkdir, writeFile, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { USAGE } from "../src/dispatcher.ts";
 import { renderCommandReference } from "../src/commands.ts";
 
+export const resolveManualDate = ({ cwd, env = process.env } = {}) => {
+    const rawEpoch = env.SOURCE_DATE_EPOCH?.trim();
+    if (rawEpoch !== undefined && rawEpoch !== "") {
+        if (!/^\d+$/u.test(rawEpoch)) {
+            throw new Error(`SOURCE_DATE_EPOCH must be non-negative integer seconds, got ${JSON.stringify(rawEpoch)}`);
+        }
+        return new Date(Number(rawEpoch) * 1000).toISOString().slice(0, 10);
+    }
+    try {
+        const gitDate = execFileSync("git", ["log", "-1", "--format=%cs"], {
+            cwd,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/u.test(gitDate)) return gitDate;
+    } catch {
+        // Gitless source archive fallback: deterministic Unix epoch date.
+    }
+    return "1970-01-01";
+};
+
 const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-const date = execFileSync("git", ["log", "-1", "--format=%cs"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim();
-if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error("The source commit must supply the manual date.");
+const date = resolveManualDate({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
 
 // ── Section split on USAGE's own markers ──
 const envAt = USAGE.indexOf("\nenv (");
@@ -155,22 +176,24 @@ Name=Open in Default Browser
 Exec=plurnk web
 `;
 
-await mkdir(new URL("../dist/posix/man", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/completions", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/applications", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/icons/hicolor/scalable/apps", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/icons/hicolor/symbolic/apps", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/icons/hicolor/192x192/apps", import.meta.url), { recursive: true });
-await mkdir(new URL("../dist/posix/icons/hicolor/512x512/apps", import.meta.url), { recursive: true });
-await writeFile(new URL("../dist/posix/man/plurnk.1", import.meta.url), man);
-await writeFile(new URL("../dist/posix/completions/plurnk.bash", import.meta.url), bash);
-await writeFile(new URL("../dist/posix/completions/_plurnk", import.meta.url), zsh);
-await writeFile(new URL("../dist/posix/completions/plurnk.fish", import.meta.url), fish);
-await writeFile(new URL("../dist/posix/applications/plurnk.desktop", import.meta.url), desktopEntry);
-await copyFile(new URL("../assets/icons/plurnk.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/scalable/apps/plurnk.svg", import.meta.url));
-await copyFile(new URL("../assets/icons/plurnk-symbolic.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/symbolic/apps/plurnk-symbolic.svg", import.meta.url));
-await copyFile(new URL("../assets/icons/plurnk-192.png", import.meta.url), new URL("../dist/posix/icons/hicolor/192x192/apps/plurnk.png", import.meta.url));
-await copyFile(new URL("../assets/icons/plurnk-512.png", import.meta.url), new URL("../dist/posix/icons/hicolor/512x512/apps/plurnk.png", import.meta.url));
-await copyFile(new URL("../assets/icons/NOTO-NOTICE.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/NOTO-NOTICE.txt", import.meta.url));
-await copyFile(new URL("../assets/icons/APACHE-2.0.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/APACHE-2.0.txt", import.meta.url));
-console.log(`dist/posix/man/plurnk.1 + completions + desktop assets generated (${flags.length} flags, ${subcommands.length} subcommands)`);
+if (import.meta.main) {
+    await mkdir(new URL("../dist/posix/man", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/completions", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/applications", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/icons/hicolor/scalable/apps", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/icons/hicolor/symbolic/apps", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/icons/hicolor/192x192/apps", import.meta.url), { recursive: true });
+    await mkdir(new URL("../dist/posix/icons/hicolor/512x512/apps", import.meta.url), { recursive: true });
+    await writeFile(new URL("../dist/posix/man/plurnk.1", import.meta.url), man);
+    await writeFile(new URL("../dist/posix/completions/plurnk.bash", import.meta.url), bash);
+    await writeFile(new URL("../dist/posix/completions/_plurnk", import.meta.url), zsh);
+    await writeFile(new URL("../dist/posix/completions/plurnk.fish", import.meta.url), fish);
+    await writeFile(new URL("../dist/posix/applications/plurnk.desktop", import.meta.url), desktopEntry);
+    await copyFile(new URL("../assets/icons/plurnk.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/scalable/apps/plurnk.svg", import.meta.url));
+    await copyFile(new URL("../assets/icons/plurnk-symbolic.svg", import.meta.url), new URL("../dist/posix/icons/hicolor/symbolic/apps/plurnk-symbolic.svg", import.meta.url));
+    await copyFile(new URL("../assets/icons/plurnk-192.png", import.meta.url), new URL("../dist/posix/icons/hicolor/192x192/apps/plurnk.png", import.meta.url));
+    await copyFile(new URL("../assets/icons/plurnk-512.png", import.meta.url), new URL("../dist/posix/icons/hicolor/512x512/apps/plurnk.png", import.meta.url));
+    await copyFile(new URL("../assets/icons/NOTO-NOTICE.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/NOTO-NOTICE.txt", import.meta.url));
+    await copyFile(new URL("../assets/icons/APACHE-2.0.txt", import.meta.url), new URL("../dist/posix/icons/hicolor/APACHE-2.0.txt", import.meta.url));
+    console.log(`dist/posix/man/plurnk.1 + completions + desktop assets generated (${flags.length} flags, ${subcommands.length} subcommands)`);
+}

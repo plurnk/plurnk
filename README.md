@@ -111,7 +111,7 @@ daemon (`plurnk login` signs in via OIDC), and set `PLURNK_CLIENT_AUTOSTART=0`
 to disable local autostart.
 
 To start it at login (or on demand with scale-to-zero idle hibernation via
-`plurnk.socket` and `PLURNK_SERVICE_IDLE_SHUTDOWN_MS` on Linux), install the
+`plurnk.socket` and `PLURNK_SERVICE_IDLE_EXIT_SEC` on Linux), install the
 service package's example
 [systemd user units](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
 (`plurnk.service` and optional `plurnk.socket` on Linux/WSL2) or

@@ -1,5 +1,18 @@
 # @plurnk/plurnk
 
+## 12.0.0
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Upgrade
+
+Upgrade this client, `@plurnk/plurnk-service` (`12.0.0`), and `@plurnk/plurnk-web` (`6.3.0`) together.
+
+- **16-Color ANSI Palette, `--notify`, & Usage Telemetry:** Adopt terminal-native 16-color ANSI ground/theme rendering, add `--notify` desktop/webhook completion sinks, and expose `plurnk usage` / `/usage` daily and per-model spend telemetry (`#314`).
+- **Wayland Desktop Identity & Packaging:** Add Wayland `--app-id` / `StartupWMClass` matching, monochrome symbolic desktop icon assets, and `DESTDIR` staging support (`#315`).
+- **Problem Presentation & Command Diagnostics:** Render `detail || title` without `title` stuttering, broken `'.: '` joins, inline model `recovery` essays, or duplicate failed body previews on waterfall rows, render all interactive command `ProblemDetails` in Term, and format CLI family subcommand errors as human text on `stderr` (`#317`).
+- **Dependencies:** Align `@plurnk/plurnk-acp` (`^5.4.0`), `@plurnk/plurnk-contracts` (`^12.3.0`), and optional `@plurnk/plurnk-service` (`^12.0.0`) floors (`#316`).
+
 ## 11.1.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

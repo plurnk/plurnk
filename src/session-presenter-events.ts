@@ -450,10 +450,20 @@ export const projectNoticeUpdate = (
               : update.severity === "warning"
                 ? "⚠️ "
                 : "📌";
+    const problemDetail =
+        plurnkMeta?.problem !== null &&
+        typeof plurnkMeta?.problem === "object" &&
+        typeof plurnkMeta.problem.detail === "string" &&
+        plurnkMeta.problem.detail.trim().length > 0
+            ? plurnkMeta.problem.detail.trim()
+            : null;
+    const rawDescription =
+        typeof update.description === "string" ? update.description.trim() : "";
+    const cleanedDescription = rawDescription.startsWith("problem:")
+        ? rawDescription.slice("problem:".length).trim()
+        : rawDescription;
     const noticeText =
-        typeof update.description === "string" && update.description.trim().length > 0
-            ? update.description.trim()
-            : update.title;
+        problemDetail ?? (cleanedDescription.length > 0 ? cleanedDescription : update.title);
     frames.push({
         kind: "notice",
         severity: update.severity,
@@ -539,7 +549,7 @@ export const projectStateUpdate = (
                           terminal?: {
                               status?: number;
                               turnCount?: number;
-                              problem?: { detail?: string };
+                              problem?: { detail?: string; title?: string };
                               usage?: {
                                   curationWeight?: number;
                                   curationBudget?: number;
@@ -668,7 +678,9 @@ export const projectStateUpdate = (
         const terminalDetail =
             typeof termMeta?.problem?.detail === "string" && termMeta.problem.detail.length > 0
                 ? termMeta.problem.detail
-                : undefined;
+                : typeof termMeta?.problem?.title === "string" && termMeta.problem.title.length > 0
+                  ? termMeta.problem.title
+                  : undefined;
         const effectiveLoopIn = loopIn ?? Math.max(0, state.inputTokens - priorBaseInputTokens);
         const effectiveLoopOut = loopOut ?? Math.max(0, state.outputTokens - priorBaseOutputTokens);
         const effectiveLoopCost =

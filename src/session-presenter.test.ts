@@ -79,10 +79,22 @@ test("{§cli-rendering} {§cli-session-status} {§cli-model-selection}: SessionP
     });
     assert.equal(problemFrames[0]?.kind, "notice");
     if (problemFrames[0]?.kind === "notice") {
-        assert.equal(problemFrames[0].formatted, "❌ problem:Service stopping — The PLURNK service is shutting down.");
+        assert.equal(problemFrames[0].formatted, "❌ The PLURNK service is shutting down.");
     }
     assert.equal(presenter.disconnected, true);
     assert.match(presenter.lastStatusLine, /^⚡ /u);
+
+    // Stripping "problem:" prefix when _meta.plurnk.problem is absent (--debug-no-meta) ({§cli-problems-and-notices})
+    const strippedProblemFrames = presenter.apply({
+        sessionUpdate: "notice",
+        severity: "error",
+        title: "Service stopping",
+        description: "problem:The PLURNK service is shutting down.",
+    });
+    assert.equal(strippedProblemFrames[0]?.kind, "notice");
+    if (strippedProblemFrames[0]?.kind === "notice") {
+        assert.equal(strippedProblemFrames[0].formatted, "⛔ The PLURNK service is shutting down.");
+    }
 
     // Next turn start clears disconnected state
     presenter.markTurnStart(2000);
@@ -1328,7 +1340,8 @@ test("SessionPresenter preserves stream aside and openedAt across live tool_call
     assert.equal(coldPresenter.activeLiveEntries.length, 0);
     assert.equal(coldPresenter.activeChildren, 0);
 
-    // Failed tool_call preserves problem.title, problem.detail, problem.diagnostic, and problem.recovery ({§cli-rendering})
+    // Failed tool_call preserves problem.detail (or problem.title when detail is absent) and distinct problem.diagnostic,
+    // without duplicating title, joining sentences with ": ", or inlining model problem.recovery ({§cli-rendering})
     const failedFrames = coldPresenter.apply({
         sessionUpdate: "tool_call_update",
         toolCallId: "1/2/3",
@@ -1346,10 +1359,63 @@ test("SessionPresenter preserves stream aside and openedAt across live tool_call
     });
     assert.equal(failedFrames[0]?.kind, "tool_call");
     if (failedFrames[0]?.kind === "tool_call") {
+        assert.equal(failedFrames[0].outcome, "No entry exists at workspace:///missing.txt.");
+    }
+
+    const failedDiagnosticFrames = coldPresenter.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "1/2/4",
+        name: "edit",
+        title: "edit (workspace:///app.ts)",
+        status: "failed",
+        content: [
+            {
+                type: "content",
+                content: { type: "text", text: "Target span could not be applied." },
+            },
+        ],
+        rawOutput: {
+            problem: {
+                title: "Edit conflict",
+                detail: "Target span could not be applied.",
+                diagnostic: "L12 col4: anchor mismatch",
+                recovery: "Read workspace:///app.ts before retrying edit.",
+            },
+        },
+        _meta: { plurnk: { op: "edit", status: 409 } },
+    });
+    assert.equal(failedDiagnosticFrames[0]?.kind, "tool_call");
+    if (failedDiagnosticFrames[0]?.kind === "tool_call") {
         assert.equal(
-            failedFrames[0].outcome,
-            "Entry not found: No entry exists at workspace:///missing.txt.: Use find to inspect available paths.",
+            failedDiagnosticFrames[0].outcome,
+            "Target span could not be applied. — L12 col4: anchor mismatch",
         );
+        assert.deepEqual(
+            failedDiagnosticFrames[0].contentLines,
+            [],
+            "failed edit without authored body must not render problem.detail a second time as previewBody",
+        );
+    }
+
+    const failedTitleOnlyFrames = coldPresenter.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "1/2/5",
+        name: "work",
+        title: "work (session:///helper)",
+        status: "failed",
+        content: [{ type: "content", content: { type: "text", text: "Worker budget exhausted" } }],
+        rawOutput: {
+            problem: {
+                title: "Worker budget exhausted",
+                diagnostic: "worker budget exhausted",
+            },
+        },
+        _meta: { plurnk: { op: "work", status: 429 } },
+    });
+    assert.equal(failedTitleOnlyFrames[0]?.kind, "tool_call");
+    if (failedTitleOnlyFrames[0]?.kind === "tool_call") {
+        assert.equal(failedTitleOnlyFrames[0].outcome, "Worker budget exhausted");
+        assert.deepEqual(failedTitleOnlyFrames[0].contentLines, []);
     }
 
     // Elapsed clock seeds from daemon claimedAt / terminatedAt on cold attach ({§cli-session-status})

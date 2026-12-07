@@ -16,6 +16,7 @@ import {
     agent as createAcpAgent,
     methods,
     PROTOCOL_VERSION,
+    RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { Terminal } from "@earendil-works/pi-tui";
 import type { CliCommonOptions } from "./cli-connection.ts";
@@ -328,9 +329,54 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewpo
     );
     assert.equal(presenter.lifecycle, "failed");
 
+    // Non-/client/ interactive command ProblemDetails (e.g. /schedule) render detail + recovery cleanly,
+    // while stream SessionUpdate notices and mirrored loop-termination termMeta.problem records are not duplicated.
+    replStderr.write(
+        `${JSON.stringify({
+            type: "https://problems.plurnk.xyz/schedule/not-found",
+            title: "Schedule not found",
+            status: 404,
+            detail: "Schedule 'missing' not found.",
+        })}\n${JSON.stringify({
+            type: "https://problems.plurnk.xyz/schedule/already-done",
+            title: "Schedule already done",
+            status: 409,
+            detail: "Schedule 'done-job' is already done.",
+            recovery: "/schedule reopen done-job",
+        })}\n${JSON.stringify({
+            sessionUpdate: "notice",
+            severity: "error",
+            title: "engine:turn",
+            description: "Stream notice only on events",
+        })}\n`,
+    );
+
     const emitEvent = (payload: Record<string, unknown>) => {
         replEvents.write(`${JSON.stringify(payload)}\n`);
     };
+    const termProb = {
+        type: "https://problems.plurnk.xyz/provider/unavailable",
+        title: "Provider unavailable",
+        status: 502,
+        detail: "Upstream provider disconnected.",
+    };
+    emitEvent({
+        sessionUpdate: "state_update",
+        state: "idle",
+        stopReason: "error",
+        _meta: { plurnk: { terminal: { status: 502, turnCount: 1, problem: termProb } } },
+    });
+    replStderr.write(`${JSON.stringify(termProb)}\n`);
+    surface.renderNow();
+    const surfaceTranscript = term.writes.join("");
+    assert.match(surfaceTranscript, /Schedule 'missing' not found\./u);
+    assert.match(surfaceTranscript, /Schedule 'done-job' is already done\. \(\/schedule reopen done-job\)/u);
+    assert.doesNotMatch(surfaceTranscript, /Stream notice only on events/u);
+    assert.equal(
+        surfaceTranscript.match(/Upstream provider disconnected\./gu)?.length ?? 0,
+        1,
+        "loop-termination termMeta.problem is rendered once via replEvents and never duplicated from replStderr",
+    );
     emitEvent({ sessionUpdate: "composer_updated", text: "staged from event" });
     assert.equal(surface.editor.getText(), "staged from event");
 
@@ -693,5 +739,211 @@ test("{§cli-session-status} {§cli-repl-mode}: routeAndSendLine preserves activ
             detach?.();
             surface.stop();
         }
+    }
+});
+
+test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices}: runTermViewport surfaces daemon-owned interactive command ProblemDetails with recovery, omits RequestError slug suffixes, and never duplicates stream notices or terminal problems (#317)", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-vp-problems-"));
+    const agentApp = createAcpAgent({ name: "mock-vp-problems" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "mock", version: "1.0.0" },
+            capabilities: {},
+        }))
+        .onRequest(methods.agent.session.new, async () => ({
+            sessionId: "ws1#session1",
+            configOptions: [
+                {
+                    configId: "model",
+                    name: "Model",
+                    type: "select",
+                    currentValue: "fast",
+                    options: [{ value: "fast", name: "Fast", description: null }],
+                },
+            ],
+            _meta: { plurnk: { workspace: { name: "ws1", projectRoot: tmpDir }, sessionName: "session1" } },
+        }))
+        .onRequest(methods.agent.session.resume, async ({ client, params }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: { sessionUpdate: "replay_complete" },
+            });
+            return {
+                configOptions: [
+                    {
+                        configId: "model",
+                        name: "Model",
+                        type: "select",
+                        currentValue: "fast",
+                        options: [{ value: "fast", name: "Fast", description: null }],
+                    },
+                ],
+            };
+        })
+        .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
+            throw new RequestError(
+                -32602,
+                `Provider alias '${String(params.value)}' is not declared. (provider-not-declared)`,
+                {
+                    type: "https://problems.plurnk.xyz/models/alias-not-declared",
+                    title: "Provider alias not declared",
+                    status: 400,
+                    detail: `Provider alias '${String(params.value)}' is not declared.`,
+                },
+            );
+        })
+        .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "notice",
+                    severity: "error",
+                    title: "Service stopping",
+                    description: "problem:Service stopping — The PLURNK service is shutting down.",
+                    _meta: {
+                        plurnk: {
+                            problem: {
+                                type: "https://problems.plurnk.xyz/acp/service-stopping",
+                                title: "Service stopping",
+                                status: 503,
+                                detail: "The PLURNK service is shutting down.",
+                            },
+                        },
+                    },
+                },
+            });
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "state_update",
+                    state: "idle",
+                    stopReason: "error",
+                    _meta: {
+                        plurnk: {
+                            terminal: {
+                                status: 502,
+                                turnCount: 1,
+                                problem: {
+                                    type: "https://problems.plurnk.xyz/provider/unavailable",
+                                    title: "Provider unavailable",
+                                    status: 502,
+                                    detail: "Model endpoint rejected inference.",
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+            return { stopReason: "error", messageId: "m-err" };
+        })
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as { kind: string; params?: Record<string, unknown> },
+            async ({ params: req }) => {
+                if (req.kind === "workspace.schedule.list") {
+                    return { definitions: [] };
+                }
+                if (req.kind === "workspace.schedule.run") {
+                    const alias = String(req.params?.alias ?? "");
+                    throw new RequestError(-32000, `Schedule '${alias}' is already done.`, {
+                        type: "https://problems.plurnk.xyz/schedule/already-done",
+                        title: "Schedule already done",
+                        status: 409,
+                        detail: `Schedule '${alias}' is already done.`,
+                    });
+                }
+                return {};
+            },
+        );
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const handler = createNodeHttpHandler(acpServer);
+    const httpServer = http.createServer((req, res) => handler(req, res));
+    await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
+    const port = (httpServer.address() as AddressInfo).port;
+    const url = `http://127.0.0.1:${String(port)}/acp`;
+
+    const term = new StubTerminal();
+    term.columns = 140;
+    const vpPromise = runTermViewport(
+        {
+            url,
+            explicitAcpUrl: true,
+            host: "127.0.0.1",
+            port,
+            credential: new Credential({ HOME: tmpDir, XDG_STATE_HOME: tmpDir }),
+            env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir },
+            cwd: tmpDir,
+            workspace: "ws1",
+            sessionId: "session1",
+            termSession: "session1",
+            autostart: false,
+            daemonTimeoutMs: 2000,
+            oauthTimeoutMs: 2000,
+            cancelGraceMs: 200,
+            yolo: false,
+            auto: false,
+            bell: false,
+            json: false,
+            previewLines: 3,
+            historyEntries: 5,
+            mermaidTimeoutMs: 1000,
+            color: "never",
+        },
+        {
+            stdin: new PassThrough(),
+            stdout: new PassThrough(),
+            stderr: new PassThrough(),
+            terminal: term,
+        },
+    );
+
+    try {
+        const deadline = Date.now() + 3000;
+        while (!term.onInput && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 15));
+        }
+        assert.ok(term.onInput);
+
+        for (const cmd of [
+            "/schedule inspect missing",
+            "/schedule run done-job",
+            "/model granite",
+            "trigger failure",
+        ]) {
+            term.onInput(cmd);
+            term.onInput("\r");
+        }
+
+        const settleDeadline = Date.now() + 3000;
+        while (!term.writes.join("").includes("Model endpoint rejected inference.") && Date.now() < settleDeadline) {
+            await new Promise((r) => setTimeout(r, 20));
+        }
+
+        term.onInput("\x04");
+        assert.equal(await vpPromise, 0);
+
+        const transcript = term.writes.join("");
+        assert.match(transcript, /Schedule 'missing' not found\./u);
+        assert.match(transcript, /Schedule 'done-job' is already done\. \(\/schedule reopen done-job\)/u);
+        assert.match(transcript, /Provider alias 'granite' is not declared\./u);
+        assert.doesNotMatch(transcript, /\(provider-not-declared\)/u);
+        assert.match(transcript, /❌ The PLURNK service is shutting down\./u);
+        assert.doesNotMatch(transcript, /problem:/u);
+        assert.equal(
+            transcript.match(/The PLURNK service is shutting down\./gu)?.length ?? 0,
+            1,
+            "stream problem notice renders once",
+        );
+        assert.equal(
+            transcript.match(/Model endpoint rejected inference\./gu)?.length ?? 0,
+            1,
+            "loop-termination problem renders once",
+        );
+    } finally {
+        await acpServer.close().catch(() => {});
+        httpServer.closeAllConnections();
+        await new Promise<void>((r) => httpServer.close(() => r()));
+        rmSync(tmpDir, { recursive: true, force: true });
     }
 });

@@ -40,6 +40,7 @@ import {
 } from "./cli-share.ts";
 import {
     executeFamilyCommand,
+    formatActionErrorDetail,
     formatExecResultLine,
     formatLogEntries,
     formatModelsRows,
@@ -272,11 +273,19 @@ export const runCliResumeSession = async (
                         );
                     }
                     break;
-                case "notice":
-                    process.stdout.write(
-                        `[${item.severity}] ${item.title}${item.description ? `: ${item.description}` : ""}\n`,
-                    );
+                case "notice": {
+                    const problemDetail = (
+                        item.meta as { plurnk?: { problem?: { detail?: unknown } } } | undefined
+                    )?.plurnk?.problem?.detail;
+                    const rawDesc =
+                        typeof problemDetail === "string" && problemDetail.trim().length > 0
+                            ? problemDetail.trim()
+                            : typeof item.description === "string" && item.description.trim().length > 0
+                              ? item.description.trim().replace(/^problem:\s*/u, "")
+                              : "";
+                    process.stdout.write(`[${item.severity}] ${rawDesc || item.title}\n`);
                     break;
+                }
                 default:
                     break;
             }
@@ -891,7 +900,11 @@ export const runCliFamily = async (
                 oauthTimeoutMs: options.oauthTimeoutMs,
                 onError: (problem) => {
                     errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                    writeErrorJsonl(process.stderr, problem);
+                    if (options.json) {
+                        writeErrorJsonl(process.stderr, problem);
+                    } else {
+                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
+                    }
                 },
             },
         );

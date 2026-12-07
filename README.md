@@ -12,6 +12,52 @@
   model explore and edit the project by regex, XPath, JSONPath, full text, and
   tree-sitter symbols.
 
+![A Plurnk session across the Unix CLI, Plurnk Term, and Plurnk Web](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
+
+## Get started
+
+Install on macOS or Linux via [Homebrew](https://github.com/plurnk/homebrew-tap) (`brew services start plurnk` optionally supervises the background daemon):
+
+```sh
+brew install plurnk/tap/plurnk
+plurnk        # interactive terminal
+plurnk web    # open browser UI (or `plurnk web --app` for a standalone window)
+```
+
+Or install on Linux, macOS, or Windows via WSL2 with the POSIX installer (`git`
+plus `curl` or `wget`; installs both `plurnk` and `plurnk-service`, reusing
+Node.js 26+ on `PATH` when available or installing an isolated SHA-256-verified
+Node.js 26 runtime under `~/.local/share/plurnk/node`; registers a `Plurnk`
+desktop launcher on Linux and WSLg unless `PLURNK_INSTALL_DESKTOP=0`, and stages
+system packages via `PREFIX=/usr DESTDIR="$pkgdir"`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
+```
+
+If you already have Node.js 26+ and npm installed, install directly from npm (or run without installing via `npx @plurnk/plurnk`):
+
+```sh
+npm install -g --ignore-scripts @plurnk/plurnk
+```
+
+For self-hosted servers and homelabs, run [`docker compose up -d`](https://github.com/plurnk/plurnk-service/blob/main/docker-compose.yml) from [`plurnk-service`](https://github.com/plurnk/plurnk-service); for Dev Containers and GitHub Codespaces, reference [`devcontainer/plurnk`](devcontainer/plurnk/devcontainer-feature.json).
+
+Give it a task in ordinary language. The model drives workspace operations
+through a single universal `mcp` tool; you do not need to learn its schemas to
+use Plurnk. Choose a model [below](#models) if none is selected yet.
+The first launch starts the included service, which keeps running for later
+sessions ([Service](#service)). Each project folder maps to its own persistent
+workspace (`--workspace` and `--session` override). Plurnk Term returns to session
+`session1` and its history; unless `--session` is given, each one-shot prompt runs
+in a new session of its own (reported in `--json` output and on `fd 3` events).
+
+Proposals require review by default (`PLURNK_CLIENT_YOLO=0`); press `Shift+Tab`,
+run `/yolo`, or pass `--yolo` to accept them automatically (`? <prompt>` forces
+review for one prompt, and `! <command>` runs a shell command directly).
+
+## How it works
+
 Plurnk is an agentic virtual machine: each turn the model emits parallel calls
 through one universal `mcp` tool, the machine executes them against one address
 space and journals the results, and the model reads the journal and emits the
@@ -26,45 +72,6 @@ This repository provides the `plurnk` CLI and **Plurnk Term** for **Plurnk Servi
 built-in **Plurnk Web** browser and PWA client ([`@plurnk/plurnk-web`](https://github.com/plurnk/plurnk-web)).
 Workspaces, sessions, and history live in the daemon independently of any
 attached local or cloud client.
-
-![A Plurnk session across the Unix CLI, Plurnk Term, and Plurnk Web](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
-
-## Get started
-
-Install on Linux, macOS, or Windows via WSL2 with the POSIX installer (`git`
-plus `curl` or `wget`; reuses Node.js 26+ on `PATH` when available, or installs
-an isolated SHA-256-verified Node.js 26 runtime under `~/.local/share/plurnk/node`
-without modifying your system Node; on Linux and WSLg it also registers a
-`Plurnk` desktop launcher unless `PLURNK_INSTALL_DESKTOP=0`):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
-plurnk        # interactive terminal
-plurnk web    # open browser UI (or `plurnk web --app` for a standalone window)
-```
-
-If you already have Node.js 26+ and npm installed, you can also install via npm:
-
-```sh
-npm install -g --ignore-scripts @plurnk/plurnk
-plurnk
-```
-
-Run from your project directory. Or try it without a global install:
-`npx @plurnk/plurnk`.
-
-Give it a task in ordinary language. The model drives workspace operations
-through a single universal `mcp` tool; you do not need to learn its schemas to
-use Plurnk. Choose a model [below](#models) if none is selected yet.
-The first launch starts the included service, which keeps running for later
-sessions ([Service](#service)). Each project folder maps to its own persistent
-workspace (`--workspace` and `--session` override). Plurnk Term returns to session
-`session1` and its history; unless `--session` is given, each one-shot prompt runs
-in a new session of its own (reported in `--json` output and on `fd 3` events).
-
-Proposals require review by default (`PLURNK_CLIENT_YOLO=0`); press `Shift+Tab`,
-run `/yolo`, or pass `--yolo` to accept them automatically (`? <prompt>` forces
-review for one prompt, and `! <command>` runs a shell command directly).
 
 ## Models
 
@@ -104,7 +111,7 @@ daemon (`plurnk login` signs in via OIDC), and set `PLURNK_CLIENT_AUTOSTART=0`
 to disable local autostart.
 
 To start it at login (or on demand with scale-to-zero idle hibernation via
-`plurnk.socket` and `PLURNK_SERVICE_IDLE_SHUTDOWN_MS` on Linux), install the
+`plurnk.socket` and `PLURNK_SERVICE_IDLE_EXIT_SEC` on Linux), install the
 service package's example
 [systemd user units](https://github.com/plurnk/plurnk-service/blob/main/plurnk-core/plurnk.service)
 (`plurnk.service` and optional `plurnk.socket` on Linux/WSL2) or
@@ -149,7 +156,7 @@ routes, and `plurnk daemon` manages the local daemon.
 ## Extend and configure
 
 Plurnk uses **ACPv2** for clients, **MCP** for external tools, and **Agent Skills**
-for reusable instructions. Tools and skills can be discovered, added, and enabled
+for reusable instructions. Any ACPv2 editor or client (such as Zed, [`plurnk.nvim`](https://github.com/plurnk/plurnk.nvim), or `@agentclientprotocol/sdk` consumers) can attach directly to `http://127.0.0.1:1066/acp` (`ws://127.0.0.1:1066/acp`). Tools and skills can be discovered, added, and enabled
 per workspace without restarting the daemon: `/mcp discover <query>` searches the
 MCP Registry, and `/mcp add <alias> <command|url> [args...]` declares a workspace
 server. Standard MCP files and Agent Skills folders contribute through the same

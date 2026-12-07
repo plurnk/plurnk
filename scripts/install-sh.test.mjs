@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INSTALL_SH = resolve(ROOT, "install.sh");
+const DEVCONTAINER_DIR = resolve(ROOT, "devcontainer", "plurnk");
+const DEVCONTAINER_INSTALL_SH = resolve(DEVCONTAINER_DIR, "install.sh");
+const DEVCONTAINER_FEATURE_JSON = resolve(DEVCONTAINER_DIR, "devcontainer-feature.json");
 
 const detectDistPlatform = () => {
     const os = process.platform === "linux" ? "linux" : process.platform === "darwin" ? "darwin" : null;
@@ -69,6 +72,64 @@ Exec=plurnk web
     const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     writeFileSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "192x192", "apps", "plurnk.png"), fakePng);
     writeFileSync(join(pkgDir, "dist", "posix", "icons", "hicolor", "512x512", "apps", "plurnk.png"), fakePng);
+
+    // Bundle a synthetic @plurnk/plurnk-service inside node_modules so offline npm install populates it with zero network calls (#320).
+    const svcDir = join(pkgDir, "node_modules", "@plurnk", "plurnk-service");
+    mkdirSync(join(svcDir, "dist", "man"), { recursive: true });
+    mkdirSync(join(svcDir, "dist", "completions"), { recursive: true });
+    writeFileSync(
+        join(svcDir, "package.json"),
+        JSON.stringify(
+            {
+                name: "@plurnk/plurnk-service",
+                version: "12.0.0-test",
+                type: "module",
+                bin: { "plurnk-service": "dist/service.js" },
+            },
+            null,
+            2,
+        ),
+        "utf8",
+    );
+    writeFileSync(
+        join(svcDir, "dist", "service.js"),
+        `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({ serviceNode: process.versions.node, argv: process.argv.slice(2) }) + "\\n");
+`,
+        "utf8",
+    );
+    chmodSync(join(svcDir, "dist", "service.js"), 0o755);
+    writeFileSync(join(svcDir, "dist", "man", "plurnk-service.1"), '.TH PLURNK-SERVICE 1 "2026-12-07"\n', "utf8");
+    writeFileSync(join(svcDir, "dist", "completions", "plurnk-service.bash"), "# service bash\n", "utf8");
+    writeFileSync(join(svcDir, "dist", "completions", "_plurnk-service"), "#compdef plurnk-service\n", "utf8");
+    writeFileSync(join(svcDir, "dist", "completions", "plurnk-service.fish"), "# service fish\n", "utf8");
+    writeFileSync(
+        join(svcDir, "plurnk.service"),
+        `[Unit]
+Description=PLURNK agentic-development daemon
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env plurnk-service start
+ExecReload=/usr/bin/env plurnk-service reload
+
+[Install]
+WantedBy=default.target
+`,
+        "utf8",
+    );
+    writeFileSync(
+        join(svcDir, "plurnk.socket"),
+        `[Unit]
+Description=PLURNK agentic-development daemon socket
+
+[Socket]
+ListenStream=127.0.0.1:1066
+Service=plurnk.service
+`,
+        "utf8",
+    );
+
     writeFileSync(
         join(pkgDir, "package.json"),
         JSON.stringify(
@@ -77,6 +138,8 @@ Exec=plurnk web
                 version: "6.0.0-test",
                 type: "module",
                 bin: { plurnk: "bin/plurnk.js" },
+                dependencies: { "@plurnk/plurnk-service": "12.0.0-test" },
+                bundleDependencies: ["@plurnk/plurnk-service"],
             },
             null,
             2,
@@ -150,14 +213,20 @@ exec "${realNode}" "${realNpm}" "$@"
     return { archiveName, archivePath, sha256 };
 };
 
-test("{§cli-invocation} {§cli-conformance}: install.sh passes POSIX sh -n and shellcheck -s sh (#255)", () => {
-    const shRes = spawnSync("sh", ["-n", INSTALL_SH], { encoding: "utf8" });
-    assert.equal(shRes.status, 0, shRes.stderr);
+test("{§cli-invocation} {§cli-conformance}: install.sh and devcontainer feature pass POSIX sh -n and shellcheck -s sh (#255, #320)", () => {
+    for (const scriptPath of [INSTALL_SH, DEVCONTAINER_INSTALL_SH]) {
+        const shRes = spawnSync("sh", ["-n", scriptPath], { encoding: "utf8" });
+        assert.equal(shRes.status, 0, `${scriptPath}: ${shRes.stderr}`);
 
-    const scRes = spawnSync("shellcheck", ["-s", "sh", INSTALL_SH], { encoding: "utf8" });
-    if (scRes.error?.code !== "ENOENT") {
-        assert.equal(scRes.status, 0, `${scRes.stdout}\n${scRes.stderr}`);
+        const scRes = spawnSync("shellcheck", ["-s", "sh", scriptPath], { encoding: "utf8" });
+        if (scRes.error?.code !== "ENOENT") {
+            assert.equal(scRes.status, 0, `${scriptPath}:\n${scRes.stdout}\n${scRes.stderr}`);
+        }
     }
+
+    const featureMeta = JSON.parse(readFileSync(DEVCONTAINER_FEATURE_JSON, "utf8"));
+    assert.equal(featureMeta.id, "plurnk");
+    assert.equal(featureMeta.options.version.default, "latest");
 });
 
 test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 26 without downloading an isolated runtime and registers Freedesktop launcher unless PLURNK_INSTALL_DESKTOP=0 (#255, #298)", () => {
@@ -190,6 +259,12 @@ test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 2
         const parsed = JSON.parse(runOut.trim());
         assert.equal(parsed.execNode, process.versions.node);
         assert.deepEqual(parsed.argv, ["--check-arg"]);
+
+        const serviceWrapper = join(binDir, "plurnk-service");
+        assert.equal(existsSync(serviceWrapper), true, "emits plurnk-service wrapper alongside plurnk");
+        const svcOut = JSON.parse(execFileSync(serviceWrapper, ["config", "check"], { encoding: "utf8" }).trim());
+        assert.equal(svcOut.serviceNode, process.versions.node);
+        assert.deepEqual(svcOut.argv, ["config", "check"]);
 
         if (process.platform === "linux") {
             const desktopFile = join(xdgDataHome, "applications", "plurnk.desktop");
@@ -439,6 +514,39 @@ exec /usr/bin/uname "$@"
         assert.equal(existsSync(join(stageRoot, "usr", "share", "zsh", "site-functions", "_plurnk")), true);
         assert.equal(existsSync(join(stageRoot, "usr", "share", "fish", "vendor_completions.d", "plurnk.fish")), true);
         assert.equal(existsSync(join(stageRoot, "usr", "share", "icons", "hicolor", "symbolic", "apps", "plurnk-symbolic.svg")), true);
+
+        // plurnk-service binary, manpage, completions, and systemd user units (#320)
+        const stagedServiceWrapper = readFileSync(join(stageRoot, "usr", "bin", "plurnk-service"), "utf8");
+        assert.equal(stagedServiceWrapper.includes(stageRoot), false, "staged /usr/bin/plurnk-service must never embed DESTDIR");
+        assert.match(stagedServiceWrapper, /@plurnk\/plurnk-service\/dist\/service\.js'/u);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "man", "man1", "plurnk-service.1")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "bash-completion", "completions", "plurnk-service")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "zsh", "site-functions", "_plurnk-service")), true);
+        assert.equal(existsSync(join(stageRoot, "usr", "share", "fish", "vendor_completions.d", "plurnk-service.fish")), true);
+        const stagedUnit = readFileSync(join(stageRoot, "usr", "lib", "systemd", "user", "plurnk.service"), "utf8");
+        assert.equal(stagedUnit.includes(stageRoot), false, "staged plurnk.service must never embed DESTDIR");
+        assert.match(stagedUnit, /^ExecStart=\/usr\/bin\/plurnk-service start$/mu);
+        assert.match(stagedUnit, /^ExecReload=\/usr\/bin\/plurnk-service reload$/mu);
+        assert.equal(existsSync(join(stageRoot, "usr", "lib", "systemd", "user", "plurnk.socket")), true);
+
+        // Devcontainer feature stages under /usr/local with desktop and systemd units disabled (#320)
+        const devcontainerStage = join(tmp, "devcontainer-stage");
+        const devcontainerRes = spawnSync("sh", [DEVCONTAINER_INSTALL_SH], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                HOME: tmp,
+                PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+                DESTDIR: devcontainerStage,
+                PLURNK_NPM_PACKAGE: tarball,
+                PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+            },
+        });
+        assert.equal(devcontainerRes.status, 0, `stdout: ${devcontainerRes.stdout}\nstderr: ${devcontainerRes.stderr}`);
+        assert.equal(existsSync(join(devcontainerStage, "usr", "local", "bin", "plurnk")), true);
+        assert.equal(existsSync(join(devcontainerStage, "usr", "local", "bin", "plurnk-service")), true);
+        assert.equal(existsSync(join(devcontainerStage, "usr", "local", "share", "applications")), false);
+        assert.equal(existsSync(join(devcontainerStage, "usr", "local", "lib", "systemd")), false);
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

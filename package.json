@@ -81,7 +81,7 @@
         "string-width": "^9.0.0"
     },
     "optionalDependencies": {
-        "@plurnk/plurnk-service": "^12.2.0"
+        "@plurnk/plurnk-service": "^12.3.0"
     },
     "man": "./dist/posix/man/plurnk.1"
 }

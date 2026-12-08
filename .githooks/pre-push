@@ -1,8 +1,26 @@
 #!/usr/bin/env sh
-# Local gate (workspace convention): a red suite blocks the push before the
-# remote ever sees it. Wired via `prepare` → git config core.hooksPath .githooks.
+# Local gate (workspace convention): a red suite blocks branch pushes before the
+# remote ever sees them. Wired via `prepare` → git config core.hooksPath .githooks.
+# Tag-only and deletion-only pushes pass (matching plurnk-service/.githooks/pre-push);
+# the release commit is already gated on main.
 # The PTY tier runs the built bundle (bin/plurnk.js reads dist), so build first: a
 # stale dist would test yesterday's client (https://github.com/plurnk/plurnk-service/issues/646).
+zero=0000000000000000000000000000000000000000
+if [ -n "${1-}" ]; then
+    saw_ref=0
+    needs_gate=0
+    while read -r _local_ref local_sha remote_ref _remote_sha; do
+        [ -n "$remote_ref" ] || continue
+        saw_ref=1
+        [ "$local_sha" = "$zero" ] && continue
+        case "$remote_ref" in
+            refs/tags/*) : ;;
+            *) needs_gate=1 ;;
+        esac
+    done
+    [ "$saw_ref" = 1 ] && [ "$needs_gate" = 0 ] && exit 0
+fi
+
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 npm run build --silent || exit 1
 npm test || exit 1

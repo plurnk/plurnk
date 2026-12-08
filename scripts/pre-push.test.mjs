@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,17 @@ import { promisify } from "node:util";
 import { CONVENTIONAL_TYPES, validateBranchName, validateCommitMessage } from "./conventional.mjs";
 
 const HOOK_PATH = fileURLToPath(new URL("../.githooks/pre-push", import.meta.url));
+
+const runHookWithStdin = (stdinText, env) => new Promise((resolve, reject) => {
+    const child = spawn("/bin/sh", [HOOK_PATH, "origin", "ssh://ssh.possumtech.com/plurnk/plurnk.git"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(stdinText);
+});
 
 test("{§cli-conformance} the push gate does not leak its Git repository into test-created repositories", async () => {
     const root = await mkdtemp(join(tmpdir(), "plurnk-push-gate-"));
@@ -24,6 +35,34 @@ console.log(JSON.stringify({ args: process.argv.slice(2), inherited: ${JSON.stri
             { args: ["run", "build", "--silent"], inherited: [] },
             { args: ["test"], inherited: [] },
             { args: ["run", "deps:drift", "--silent"], inherited: [] },
+        ]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("{§cli-conformance} the push gate skips tag-only and deletion-only pushes while gating branch pushes (#324)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plurnk-push-gate-refs-"));
+    const zero = "0".repeat(40);
+    const sha = "a".repeat(40);
+    try {
+        await writeFile(join(root, "npm"), `#!${process.execPath}
+console.log(process.argv.slice(2).join(" "));
+`, { mode: 0o755 });
+        const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+
+        const tagOnly = await runHookWithStdin(`refs/tags/v12.1.1 ${sha} refs/tags/v12.1.1 ${zero}\n`, env);
+        assert.equal(tagOnly.code, 0, tagOnly.stderr);
+        assert.equal(tagOnly.stdout.trim(), "");
+
+        const deleteOnly = await runHookWithStdin(`(delete) ${zero} refs/heads/fix/old ${sha}\n`, env);
+        assert.equal(deleteOnly.code, 0, deleteOnly.stderr);
+        assert.equal(deleteOnly.stdout.trim(), "");
+
+        const branchPush = await runHookWithStdin(`refs/heads/main ${sha} refs/heads/main ${zero}\n`, env);
+        assert.equal(branchPush.code, 0, branchPush.stderr);
+        assert.deepEqual(branchPush.stdout.trim().split("\n"), [
+            "run build --silent",
+            "test",
+            "run deps:drift --silent",
         ]);
     } finally { await rm(root, { recursive: true, force: true }); }
 });

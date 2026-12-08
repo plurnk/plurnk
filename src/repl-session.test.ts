@@ -1028,6 +1028,10 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
 
         // 2. REPL queue remains healthy: direct callback completion surfaces Problem diagnostic + recovery.
         stdin.write("/mcp oauth cloudflare http://127.0.0.1:41234/callback?code=c&state=s\n");
+        stdin.write("/theme\n");
+        stdin.write("/theme light\n");
+        stdin.write("/theme bogus\n");
+        stdin.write("/help theme\n");
         stdin.write("/help\n");
         stdin.write("/quit\n");
 
@@ -1035,6 +1039,11 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
         assert.equal(exitCode, 0);
         assert.match(errBuf, /Issuer mismatch in authorization response \(RFC 9207\)/u);
         assert.match(errBuf, /Re-run \/mcp oauth cloudflare\./u);
+        assert.match(outBuf, /theme \(Theme\): auto \((?:dark|light)\) \[\*auto, dark, light\]/u);
+        assert.match(outBuf, /theme \(Theme\): light \[auto, dark, \*light\]/u);
+        assert.match(evtBuf, /"sessionUpdate":"theme_updated","theme":"light"/u);
+        assert.match(errBuf, /usage: \/theme \[auto\|dark\|light\]/u);
+        assert.match(outBuf, /\/theme \[auto\|dark\|light\]/u);
         assert.match(outBuf, /\/help/u);
     } finally {
         await acpServer.close();

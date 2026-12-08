@@ -14,20 +14,36 @@ const STORAGE_COMMAND_SPEC: InteractiveCommandSpec = {
     settingsSection: "service",
 };
 
-const buildTermCommands = (): readonly InteractiveCommandSpec[] => {
-    const filtered = CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
-    if (filtered.some((c) => c.name === "storage")) {
-        return filtered;
+const THEME_COMMAND_SPEC: InteractiveCommandSpec = {
+    name: "theme",
+    usage: "/theme [auto|dark|light]",
+    summary: "Inspect or select the terminal color theme.",
+    clientOnly: "term",
+};
+
+const insertAfter = (
+    commands: readonly InteractiveCommandSpec[],
+    spec: InteractiveCommandSpec,
+    anchorName: string,
+): readonly InteractiveCommandSpec[] => {
+    if (commands.some((c) => c.name === spec.name)) {
+        return commands;
     }
-    const updateIdx = filtered.findIndex((c) => c.name === "update");
-    if (updateIdx >= 0) {
+    const idx = commands.findIndex((c) => c.name === anchorName);
+    if (idx >= 0) {
         return [
-            ...filtered.slice(0, updateIdx + 1),
-            STORAGE_COMMAND_SPEC,
-            ...filtered.slice(updateIdx + 1),
+            ...commands.slice(0, idx + 1),
+            spec,
+            ...commands.slice(idx + 1),
         ];
     }
-    return [STORAGE_COMMAND_SPEC, ...filtered];
+    return [...commands, spec];
+};
+
+const buildTermCommands = (): readonly InteractiveCommandSpec[] => {
+    const filtered = CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
+    const withStorage = insertAfter(filtered, STORAGE_COMMAND_SPEC, "update");
+    return insertAfter(withStorage, THEME_COMMAND_SPEC, "yolo");
 };
 
 export const INTERACTIVE_COMMANDS: readonly { readonly usage: string; readonly summary: string }[] =

@@ -52,6 +52,7 @@ export interface CliCommonOptions {
     readonly historyEntries: number;
     readonly mermaidTimeoutMs: number;
     readonly color: string;
+    readonly theme?: "auto" | "dark" | "light";
     readonly appId?: string;
 }
 

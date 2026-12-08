@@ -5,6 +5,7 @@ import type {
     AuthStatusUpdateNotification,
     CreateElicitationRequest,
     CreateElicitationResponse,
+    QuotaStatusUpdateNotification,
     RequestPermissionRequest,
     RequestPermissionResponse,
     UpdateSessionNotification,
@@ -107,6 +108,8 @@ export type SessionUpdateHandler = (notification: UpdateSessionNotification) => 
 
 export type AuthStatusUpdateHandler = (notification: AuthStatusUpdateNotification) => void | Promise<void>;
 
+export type QuotaStatusUpdateHandler = (notification: QuotaStatusUpdateNotification) => void | Promise<void>;
+
 export type PermissionRequestHandler = (
     request: RequestPermissionRequest,
     signal: AbortSignal,
@@ -129,6 +132,7 @@ export interface AcpClientOptions {
     readonly debugNoMeta?: boolean;
     readonly onSessionUpdate?: SessionUpdateHandler;
     readonly onAuthStatusUpdate?: AuthStatusUpdateHandler;
+    readonly onQuotaStatusUpdate?: QuotaStatusUpdateHandler;
     readonly onPermissionRequest?: PermissionRequestHandler;
     readonly onElicitationRequest?: ElicitationRequestHandler;
     readonly onDisconnect?: () => void | Promise<void>;

@@ -27,13 +27,19 @@ import {
     concluded,
     desktopNotification,
     editorTheme,
+    formatThemeStatus,
+    getThemeMode,
+    getThemeOverride,
     hyperlink,
     isColorMode,
+    isThemeMode,
     learnScheme,
     ModelText,
     paint,
     renderSubmittedInput,
+    resolveScheme,
     resumeCommand,
+    setThemeMode,
     windowTitle,
     withColorOutput,
     type AttentionReason,
@@ -41,6 +47,7 @@ import {
     type ColorOutput,
     type DesktopNotificationContext,
     type Role,
+    type ThemeMode,
 } from "./color.ts";
 import {
     displayWidth,
@@ -86,8 +93,12 @@ export {
     formatComposerHint,
     formatDurationSummary,
     formatLoopMetrics,
+    formatThemeStatus,
+    getThemeMode,
+    getThemeOverride,
     hyperlink,
     isColorMode,
+    isThemeMode,
     learnScheme,
     markdownTheme,
     ModelText,
@@ -102,7 +113,9 @@ export {
     renderOperationBlock,
     renderReasoning,
     renderSubmittedInput,
+    resolveScheme,
     resumeCommand,
+    setThemeMode,
     TailText,
     windowTitle,
     withColorOutput,
@@ -112,6 +125,7 @@ export {
     type ComposerHintState,
     type DesktopNotificationContext,
     type Role,
+    type ThemeMode,
 };
 
 export default class TermSurface {
@@ -194,6 +208,11 @@ export default class TermSurface {
     }
 
     requestRender(): void {
+        this.#screen.requestRender();
+    }
+
+    invalidateTheme(): void {
+        this.#screen.invalidate();
         this.#screen.requestRender();
     }
 

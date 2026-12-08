@@ -491,6 +491,11 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
         return;
     }
 
+    if (event.sessionUpdate === "theme_updated") {
+        surface?.invalidateTheme();
+        return;
+    }
+
     if (event.sessionUpdate === "connection_lost") {
         state.retireLiveReasoning();
         presenter.markDisconnected();

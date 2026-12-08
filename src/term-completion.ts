@@ -153,6 +153,7 @@ export interface CompletionContext {
 }
 
 const CONTRACTS_HAS_STORAGE = CONTRACTS_COMMANDS.some((c) => c.name === "storage");
+const CONTRACTS_HAS_THEME = CONTRACTS_COMMANDS.some((c) => c.name === "theme");
 
 export const completeInput = async (
     line: string,
@@ -179,6 +180,39 @@ export const completeInput = async (
             ["status", "reclaim"],
             frag,
             (v) => (v === "reclaim" ? "reclaim disposable caches and vacuum space" : "inspect storage footprint and quota"),
+            options,
+        );
+    }
+
+    const themeSubMatch = /^\/theme\s+(\S*)$/u.exec(line);
+    if (!CONTRACTS_HAS_THEME && themeSubMatch !== null) {
+        const frag = themeSubMatch[1]!.toLowerCase();
+        return namespace(
+            ["auto", "dark", "light"],
+            frag,
+            (v) =>
+                v === "dark"
+                    ? "dark-ground accent palette"
+                    : v === "light"
+                      ? "light-ground accent palette"
+                      : "follow terminal light/dark ground",
+            options,
+        );
+    }
+
+    const helpVerbMatch = /^\/help\s+(\w*)$/u.exec(line);
+    if (!CONTRACTS_HAS_THEME && helpVerbMatch !== null) {
+        const frag = helpVerbMatch[1]!;
+        const visible = CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
+        const summaryByName = new Map(visible.map((c) => [c.name, c.summary]));
+        if (!CONTRACTS_HAS_STORAGE) {
+            summaryByName.set("storage", "Inspect storage usage or reclaim unused space.");
+        }
+        summaryByName.set("theme", "Inspect or select the terminal color theme.");
+        return namespace(
+            [...summaryByName.keys()],
+            frag,
+            (v) => summaryByName.get(v) ?? "command",
             options,
         );
     }
@@ -282,9 +316,15 @@ export const completeInput = async (
         name: adv.name.replace(/^\/+/u, ""),
         description: adv.description,
     }));
-    const advertisedCommands = CONTRACTS_HAS_STORAGE
-        ? rawAdv
-        : [{ name: "storage", description: "Inspect storage usage or reclaim unused space." }, ...rawAdv];
+    const advertisedCommands = [
+        ...(CONTRACTS_HAS_STORAGE
+            ? []
+            : [{ name: "storage", description: "Inspect storage usage or reclaim unused space." }]),
+        ...(CONTRACTS_HAS_THEME
+            ? []
+            : [{ name: "theme", description: "Inspect or select the terminal color theme." }]),
+        ...rawAdv,
+    ];
 
     const contractResult = completeInteractiveCommand(normalizedLine, {
         surface: "term",

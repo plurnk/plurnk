@@ -11,14 +11,20 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { createNodeHttpHandler } from "@agentclientprotocol/sdk/experimental/node";
 import { AcpServer } from "@agentclientprotocol/sdk/experimental/server";
+import { Readable, Writable } from "node:stream";
 import {
     agent as createAcpAgent,
+    client as createAcpClient,
+    ContentBlock,
     methods,
+    ndJsonStream,
     PROTOCOL_VERSION,
+    SessionUpdate,
     type SessionConfigOption,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
 import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
+import { AcpClient } from "./acp-client.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import {
     assembleCliCommonOptions,
@@ -32,6 +38,7 @@ import {
     findChromiumAppBrowser,
     formatConfigOption,
     resolveWebUrl,
+    runCliAcp,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -1246,6 +1253,280 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk share streams sqlite snapsh
         } finally {
             if (prevAcpUrl === undefined) delete process.env.PLURNK_ACP_URL;
             else process.env.PLURNK_ACP_URL = prevAcpUrl;
+        }
+    } finally {
+        await acpServer.close();
+        tcpServer.closeAllConnections();
+        unixServer.closeAllConnections();
+        await new Promise<void>((r) => tcpServer.close(() => r()));
+        await new Promise<void>((r) => unixServer.close(() => r()));
+        rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:1 with /acp (piped EOF drain, bidirectional permission requests, AF_UNIX, --debug-no-meta, and strict stderr errors)", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-acp-stdio-"));
+    const sockPath = join(tmpDir, "acp.sock");
+
+    const agentApp = createAcpAgent({ name: "acp-stdio-test-agent" })
+        .onRequest(methods.agent.initialize, async ({ params }) => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "12.1.0" },
+            capabilities: { session: { prompt: {} } },
+            _meta: {
+                plurnk: { echoedClient: params.info?.name ?? "unknown" },
+                "io.modelcontextprotocol/keep": true,
+            },
+        }))
+        .onRequest(methods.agent.session.new, async () => ({
+            sessionId: "1#session1",
+            configOptions: [],
+        }))
+        .onRequest(methods.agent.quota.status, async ({ client }) => {
+            await client.notify(methods.client.quota.statusUpdate, { pools: [] });
+            return { pools: [] };
+        })
+        .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    messageId: "msg-1",
+                    content: { type: "text", text: "bridged hello" },
+                    _meta: { plurnk: { coordinate: "1/1/1" } },
+                },
+            });
+            const perm = await client.request(methods.client.session.requestPermission, {
+                sessionId: params.sessionId,
+                title: "edit a.txt",
+                description: "Review edit.",
+                subject: {
+                    type: "command",
+                    command: "ls",
+                    cwd: "/tmp",
+                },
+                options: [
+                    { optionId: "allow", name: "Allow", kind: "allow_once" },
+                    { optionId: "deny", name: "Deny", kind: "reject_once" },
+                ],
+            });
+            const outcomeText =
+                perm.outcome.outcome === "selected" ? perm.outcome.optionId : "cancelled";
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    messageId: "msg-1",
+                    content: { type: "text", text: ` (${outcomeText})` },
+                },
+            });
+            return { messageId: "msg-1" };
+        });
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const acpHandler = createNodeHttpHandler(acpServer);
+
+    const tcpServer = http.createServer((req, res) => {
+        if ((req.url ?? "").startsWith("/acp")) {
+            acpHandler(req, res);
+            return;
+        }
+        res.statusCode = 404;
+        res.end();
+    });
+    const unixServer = http.createServer((req, res) => {
+        if ((req.url ?? "").startsWith("/acp")) {
+            acpHandler(req, res);
+            return;
+        }
+        res.statusCode = 404;
+        res.end();
+    });
+
+    await new Promise<void>((r) => tcpServer.listen(0, "127.0.0.1", () => r()));
+    await new Promise<void>((r) => unixServer.listen(sockPath, () => r()));
+    const tcpPort = (tcpServer.address() as AddressInfo).port;
+    const tcpUrl = `http://127.0.0.1:${String(tcpPort)}/acp`;
+
+    const baseOpts: CliCommonOptions = {
+        url: tcpUrl,
+        explicitAcpUrl: true,
+        host: "127.0.0.1",
+        port: tcpPort,
+        credential: new Credential({ HOME: tmpDir, XDG_STATE_HOME: tmpDir }),
+        env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir, PLURNK_ACP_URL: tcpUrl },
+        cwd: tmpDir,
+        termSession: "session1",
+        autostart: false,
+        daemonTimeoutMs: 2000,
+        oauthTimeoutMs: 2000,
+        cancelGraceMs: 500,
+        yolo: false,
+        auto: false,
+        bell: false,
+        json: false,
+        previewLines: 3,
+        historyEntries: 10,
+        mermaidTimeoutMs: 1000,
+        color: "never",
+        theme: "auto",
+    };
+
+    try {
+        // 1. Piped one-shot initialize (stdin hits EOF immediately after writing request):
+        // response must still drain to stdout before the HTTP connection is closed.
+        const oneShotIn = new PassThrough();
+        const oneShotOut = new PassThrough();
+        const oneShotErr = new PassThrough();
+        let oneShotStdout = "";
+        let oneShotStderr = "";
+        oneShotOut.on("data", (c) => {
+            oneShotStdout += String(c);
+        });
+        oneShotErr.on("data", (c) => {
+            oneShotStderr += String(c);
+        });
+        oneShotIn.end(
+            `${JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: { protocolVersion: PROTOCOL_VERSION, info: { name: "pipe-probe", version: "1.0.0" } },
+            })}\n`,
+        );
+        const oneShotRc = await runCliAcp(
+            { ...baseOpts, debugNoMeta: true },
+            { stdin: oneShotIn, stdout: oneShotOut, stderr: oneShotErr },
+        );
+        assert.equal(oneShotRc, 0);
+        assert.equal(oneShotStderr, "");
+        const oneShotFrame = JSON.parse(oneShotStdout.trim()) as {
+            id: number;
+            result: { protocolVersion: number; _meta?: Record<string, unknown> };
+        };
+        assert.equal(oneShotFrame.id, 1);
+        assert.equal(oneShotFrame.result.protocolVersion, PROTOCOL_VERSION);
+        assert.deepEqual(
+            oneShotFrame.result._meta,
+            { "io.modelcontextprotocol/keep": true },
+            "--debug-no-meta scrubs non-MCP _meta across plurnk acp",
+        );
+
+        // 2. Full bidirectional ACPv2 SDK Client <-> stdio NDJSON <-> runCliAcp <-> AF_UNIX daemon
+        const toBridge = new PassThrough();
+        const fromBridge = new PassThrough();
+        const bridgeErr = new PassThrough();
+        const unixOpts: CliCommonOptions = {
+            ...baseOpts,
+            url: "http://127.0.0.1:1066/acp",
+            explicitAcpUrl: false,
+            env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir, PLURNK_SOCKET: sockPath },
+        };
+        const bridgePromise = runCliAcp(unixOpts, {
+            stdin: toBridge,
+            stdout: fromBridge,
+            stderr: bridgeErr,
+        });
+
+        const observedChunks: string[] = [];
+        const ideApp = createAcpClient({ name: "zed-test" });
+        ideApp.onNotification(methods.client.session.update, async ({ params }) => {
+            if (
+                SessionUpdate.isAgentMessageChunk(params.update) &&
+                ContentBlock.isText(params.update.content)
+            ) {
+                observedChunks.push(params.update.content.text);
+            }
+        });
+        ideApp.onRequest(methods.client.session.requestPermission, async () => ({
+            outcome: { outcome: "selected", optionId: "allow" },
+        }));
+
+        const ideStream = ndJsonStream(
+            Writable.toWeb(toBridge as Writable) as unknown as WritableStream<Uint8Array>,
+            Readable.toWeb(fromBridge as Readable) as unknown as ReadableStream<Uint8Array>,
+        );
+        const ideConn = ideApp.connect(ideStream);
+        const initRes = await ideConn.agent.request(methods.agent.initialize, {
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "zed-test", version: "0.1.0" },
+        });
+        assert.equal(
+            (initRes._meta as { plurnk?: { echoedClient?: string } } | undefined)?.plurnk?.echoedClient,
+            "zed-test",
+        );
+        const newSess = await ideConn.agent.request(methods.agent.session.new, { cwd: tmpDir });
+        const promptRes = await ideConn.agent.request(methods.agent.session.prompt, {
+            sessionId: newSess.sessionId,
+            prompt: [{ type: "text", text: "hi via stdio" }],
+        });
+        assert.equal(promptRes.messageId, "msg-1");
+        assert.equal(observedChunks.join(""), "bridged hello (allow)");
+
+        // Closing the IDE's stdin cleanly terminates the bridge with exit code 0
+        toBridge.end();
+        assert.equal(await bridgePromise, 0);
+        ideConn.close();
+
+        // 2b. AcpClient.quotaStatus and onQuotaStatusUpdate round-trip on ACP SDK 2.13+
+        let quotaUpdates = 0;
+        const quotaClient = new AcpClient({
+            url: tcpUrl,
+            onQuotaStatusUpdate: () => {
+                quotaUpdates += 1;
+            },
+        });
+        try {
+            await quotaClient.connect();
+            const unsub = quotaClient.onQuotaStatusUpdate(() => {
+                quotaUpdates += 1;
+            });
+            const quotaRes = await quotaClient.quotaStatus();
+            assert.deepEqual(quotaRes, { pools: [] });
+            await new Promise((r) => setTimeout(r, 20));
+            assert.equal(quotaUpdates, 2);
+            unsub();
+        } finally {
+            quotaClient.close();
+        }
+
+        // 3. Flag validation & strict stderr-only failure (even when PLURNK_CLIENT_JSON=1 is set)
+        assert.equal(typeof publicIndex.runCliAcp, "function");
+        const prevEnvJson = process.env.PLURNK_CLIENT_JSON;
+        process.env.PLURNK_CLIENT_JSON = "1";
+        let capturedOut = "";
+        let capturedErr = "";
+        const origOutWrite = process.stdout.write;
+        const origErrWrite = process.stderr.write;
+        const prevExit = process.exitCode;
+        process.stdout.write = ((c: unknown) => {
+            capturedOut += String(c);
+            return true;
+        }) as typeof process.stdout.write;
+        process.stderr.write = ((c: unknown) => {
+            capturedErr += String(c);
+            return true;
+        }) as typeof process.stderr.write;
+        try {
+            process.exitCode = 0;
+            await main(["node", "plurnk", "acp", "--json"]);
+            assert.equal(process.exitCode, 64);
+            assert.equal(capturedOut, "", "stdout stays completely empty on plurnk acp errors");
+            assert.match(capturedErr, /--json cannot be used with `plurnk acp`/u);
+
+            capturedOut = "";
+            capturedErr = "";
+            process.exitCode = 0;
+            await main(["node", "plurnk", "acp", "extra"]);
+            assert.equal(process.exitCode, 64);
+            assert.equal(capturedOut, "");
+            assert.match(capturedErr, /accepts no positional arguments/u);
+        } finally {
+            process.stdout.write = origOutWrite;
+            process.stderr.write = origErrWrite;
+            process.exitCode = prevExit;
+            if (prevEnvJson === undefined) delete process.env.PLURNK_CLIENT_JSON;
+            else process.env.PLURNK_CLIENT_JSON = prevEnvJson;
         }
     } finally {
         await acpServer.close();

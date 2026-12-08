@@ -1,5 +1,15 @@
 # @plurnk/plurnk
 
+## 12.1.0
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Minor Changes
+
+- **`/theme` Selection & `plurnk acp` `stdio` Passthrough:** Surface `PLURNK_CLIENT_THEME=auto`, `--theme <auto|dark|light>`, and interactive `/theme [auto|dark|light]` over the 16-color terminal ground palette, and add `plurnk acp` to bridge `stdin`/`stdout` NDJSON ACPv2 traffic 1:1 into the running `plurnk-service` daemon's `/acp` endpoint (`#321`).
+- **POSIX Service Staging & Dev Container Feature:** Stage `plurnk-service` manual pages, completions, and Linux `systemd --user` units under `PREFIX`/`DESTDIR` in `install.sh`, add the `devcontainer/plurnk` Dev Container Feature, and refine first-fold `README.md` onboarding (`#318`, `#319`, `#320`).
+- **Dependencies:** Upgrade `@agentclientprotocol/sdk` to `^2.13.0` (`quota/status` and `quota/status_update`) and align `@plurnk/plurnk-acp` (`^5.4.1`), `@plurnk/plurnk-contracts` (`^12.3.1`), and optional `@plurnk/plurnk-service` (`^12.1.0`) floors (`#321`, `#322`).
+
 ## 12.0.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

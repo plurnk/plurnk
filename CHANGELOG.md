@@ -1,5 +1,13 @@
 # @plurnk/plurnk
 
+## 12.1.1
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Patch Changes
+
+- Upgrade `@agentclientprotocol/sdk` to `^2.13.2` (single-pass `session/update` parsing and unmodified error `data` / elicitation value preservation) (`#323`).
+
 ## 12.1.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ParseArgsConfig } from "node:util";
 import { ClientCliError, type CliCommonOptions } from "./cli-connection.ts";
+import { isThemeMode } from "./color.ts";
 import Credential from "./credential.ts";
 import { assembleClientEnv, type CascadeFileSpec } from "./envdefaults.ts";
 
@@ -43,6 +44,7 @@ export const CLIENT_OPTIONS = {
     "history-entries": { type: "string" },
     "mermaid-timeout-ms": { type: "string" },
     color: { type: "string" },
+    theme: { type: "string" },
     "max-commands": { type: "string" },
     share: { type: "string" },
     "no-git": { type: "boolean" },
@@ -68,6 +70,7 @@ export const CLIENT_OPTIONS = {
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
        plurnk daemon [start|stop|restart|reload|status|config|...]
+       plurnk acp [options]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
        plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
        plurnk update [--json]
@@ -205,6 +208,8 @@ options:
                           Overrides PLURNK_CLIENT_MERMAID_TIMEOUT_MS.
       --color <when>      style terminal output: always, auto, or never. Overrides
                           PLURNK_CLIENT_COLOR; always/never override color env preferences.
+      --theme <mode>      select accent palette: auto, dark, or light. Overrides
+                          PLURNK_CLIENT_THEME; auto follows the terminal ground.
       --max-commands <n>  ceiling on ops per emission for the workspace (min with the
                           daemon's PLURNK_SERVICE_MAX_COMMANDS — can only tighten). Create-time.
       --share <folder>    when the prompt or session ends, write the workspace's share for
@@ -236,6 +241,7 @@ options:
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
+  acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
   share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
   update                  update the model catalog and show how to update Plurnk packages (service.update)
@@ -612,6 +618,15 @@ export const assembleCliCommonOptions = (
             `--color / PLURNK_CLIENT_COLOR must be "always", "auto", or "never" (got ${JSON.stringify(color)}).`,
         );
     }
+    const theme = typeof parsedValues.theme === "string"
+        ? parsedValues.theme
+        : env.PLURNK_CLIENT_THEME;
+    if (theme === undefined || !isThemeMode(theme)) {
+        throw usageError(
+            "Invalid theme mode",
+            `--theme / PLURNK_CLIENT_THEME must be "auto", "dark", or "light" (got ${JSON.stringify(theme)}).`,
+        );
+    }
     const rawAppId = typeof parsedValues["app-id"] === "string"
         ? parsedValues["app-id"]
         : env.PLURNK_CLIENT_APP_ID;
@@ -660,6 +675,7 @@ export const assembleCliCommonOptions = (
         historyEntries,
         mermaidTimeoutMs,
         color,
+        theme,
         appId,
     };
 };

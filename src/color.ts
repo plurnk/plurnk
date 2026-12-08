@@ -33,6 +33,11 @@ export const withColorOutput = <T>(output: ColorOutput, render: () => T): T =>
 export const isColorMode = (value: string): value is "always" | "auto" | "never" =>
     value === "always" || value === "auto" || value === "never";
 
+export type ThemeMode = "auto" | "dark" | "light";
+
+export const isThemeMode = (value: string): value is ThemeMode =>
+    value === "auto" || value === "dark" || value === "light";
+
 // {§cli-color-policy} — read at rendering time, against the actual destination.
 export const colorEnabled = (
     output: ColorOutput = outputContext.getStore() ?? process.stdout,
@@ -47,16 +52,46 @@ export const colorEnabled = (
     return env.CLICOLOR !== "0" && env.TERM !== "dumb" && output.isTTY === true;
 };
 
-// {§cli-color-policy} — Term's answer from the terminal itself.
+// {§cli-color-policy} — Term's answer from the terminal itself, plus explicit theme selection.
 let learned: TerminalColorScheme | undefined;
+let themeOverride: ThemeMode | undefined;
 export const learnScheme = (scheme: TerminalColorScheme | undefined): void => {
     learned = scheme;
+};
+
+export const setThemeMode = (mode: ThemeMode | undefined): void => {
+    themeOverride = mode;
+};
+
+export const getThemeOverride = (): ThemeMode | undefined => themeOverride;
+
+export const getThemeMode = (env: NodeJS.ProcessEnv = process.env): ThemeMode => {
+    if (themeOverride !== undefined) return themeOverride;
+    const raw = env.PLURNK_CLIENT_THEME;
+    if (raw !== undefined && isThemeMode(raw)) return raw;
+    return "auto";
 };
 
 export const colorFgBgScheme = (env: NodeJS.ProcessEnv = process.env): TerminalColorScheme | undefined => {
     const background = env.COLORFGBG?.split(";").at(-1)?.trim() ?? "";
     if (!/^\d{1,2}$/u.test(background) || Number(background) > 15) return undefined;
     return Number(background) <= 6 || Number(background) === 8 ? "dark" : "light";
+};
+
+export const resolveScheme = (env: NodeJS.ProcessEnv = process.env): TerminalColorScheme => {
+    const mode = getThemeMode(env);
+    if (mode === "dark" || mode === "light") return mode;
+    return learned ?? colorFgBgScheme(env) ?? "dark";
+};
+
+export const formatThemeStatus = (env: NodeJS.ProcessEnv = process.env): string => {
+    const mode = getThemeMode(env);
+    const effective = resolveScheme(env);
+    const display = mode === "auto" ? `auto (${effective})` : mode;
+    const choices = (["auto", "dark", "light"] as const)
+        .map((choice) => (choice === mode ? `*${choice}` : choice))
+        .join(", ");
+    return `theme (Theme): ${display} [${choices}]`;
 };
 
 const linear = (channel: number): number => {
@@ -110,7 +145,7 @@ export type Role = keyof typeof SGR.dark;
 
 export const paint = (text: string, ...roles: Role[]): string => {
     if (!colorEnabled() || roles.length === 0) return text;
-    const sgr = SGR[learned ?? colorFgBgScheme() ?? "dark"];
+    const sgr = SGR[resolveScheme()];
     return `\x1b[${roles.map((role) => sgr[role]).join(";")}m${text}\x1b[0m`;
 };
 

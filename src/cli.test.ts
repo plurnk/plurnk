@@ -32,7 +32,14 @@ import {
     type CliCommonOptions,
 } from "./cli-runner.ts";
 import Credential from "./credential.ts";
-import { hyperlink } from "./color.ts";
+import {
+    formatThemeStatus,
+    getThemeOverride,
+    hyperlink,
+    isThemeMode,
+    resolveScheme,
+    setThemeMode,
+} from "./color.ts";
 import { renderMarkdownDocument, renderMermaid } from "./markdown.ts";
 import { main } from "./dispatcher.ts";
 import { lifecycleGlyphFor, operationGlyphFor, SessionPresenter } from "./session-presenter.ts";
@@ -1185,6 +1192,11 @@ test("{§cli-invocation} {§cli-configuration-source} {§cli-color-policy} {§cl
     assert.equal(runBin(["--color=rainbow", "hello"]).status, 64);
     assert.equal(runBin(["hello"], { PLURNK_CLIENT_COLOR: "1" }).status, 64);
     assert.equal(runBin(["--color=never", "hello"]).status, 1);
+
+    // --theme validation: accepts auto|dark|light, rejects anything else with exit 64
+    assert.equal(runBin(["--theme=solarized", "hello"]).status, 64);
+    assert.equal(runBin(["hello"], { PLURNK_CLIENT_THEME: "1" }).status, 64);
+    assert.equal(runBin(["--theme=light", "--autostart=0", "hello"]).status, 1);
 });
 
 test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {§cli-output-channels} {§cli-problems-and-notices}: --no-git sends config.PLURNK_SERVICE_GIT_ALLOWED='0', unattended runCliPrompt omits elicitation capability, interactive TTY uses custom stderr, and --share streams GET /share and propagates share errors", async () => {
@@ -1928,4 +1940,78 @@ test("{§cli-workspaces-and-sessions}: nextSequentialName and openCliSession all
     assert.equal(seenMeta[0]?.workspace, "my-repo");
     assert.equal(seenMeta[0]?.session, "session3", "skips active session1 and archived session2");
     namedWsUnnamedSess.dispose();
+});
+
+test("{§cli-color-policy} {§cli-interactive-command-discovery}: PLURNK_CLIENT_THEME, setThemeMode, paint accent pivots, and /theme completion", async () => {
+    const prevColor = process.env.PLURNK_CLIENT_COLOR;
+    const prevTheme = process.env.PLURNK_CLIENT_THEME;
+    const prevFgBg = process.env.COLORFGBG;
+    const prevOverride = getThemeOverride();
+    try {
+        assert.equal(isThemeMode("auto"), true);
+        assert.equal(isThemeMode("dark"), true);
+        assert.equal(isThemeMode("light"), true);
+        assert.equal(isThemeMode("sepia"), false);
+
+        process.env.PLURNK_CLIENT_COLOR = "always";
+        delete process.env.PLURNK_CLIENT_THEME;
+        delete process.env.COLORFGBG;
+        setThemeMode(undefined);
+        learnScheme(undefined);
+
+        // Default auto with no terminal ground falls back to dark (94/95/93)
+        assert.equal(resolveScheme(), "dark");
+        assert.equal(formatThemeStatus(), "theme (Theme): auto (dark) [*auto, dark, light]");
+        assert.equal(paint("note", "note"), "\x1b[94mnote\x1b[0m");
+        assert.equal(paint("imp", "important"), "\x1b[95mimp\x1b[0m");
+        assert.equal(paint("warn", "warning"), "\x1b[93mwarn\x1b[0m");
+
+        // Learned light terminal ground under auto uses light SGR roles (34/35/33)
+        learnScheme("light");
+        assert.equal(resolveScheme(), "light");
+        assert.equal(formatThemeStatus(), "theme (Theme): auto (light) [*auto, dark, light]");
+        assert.equal(paint("note", "note"), "\x1b[34mnote\x1b[0m");
+        assert.equal(paint("imp", "important"), "\x1b[35mimp\x1b[0m");
+        assert.equal(paint("warn", "warning"), "\x1b[33mwarn\x1b[0m");
+
+        // Explicit dark override pins dark accents even while learned ground remains light
+        setThemeMode("dark");
+        assert.equal(resolveScheme(), "dark");
+        assert.equal(formatThemeStatus(), "theme (Theme): dark [auto, *dark, light]");
+        assert.equal(paint("note", "note"), "\x1b[94mnote\x1b[0m");
+
+        // Returning to auto snaps immediately back to learned light ground
+        setThemeMode("auto");
+        assert.equal(resolveScheme(), "light");
+
+        // Explicit light via PLURNK_CLIENT_THEME pins light accents even on dark COLORFGBG
+        setThemeMode(undefined);
+        learnScheme(undefined);
+        process.env.COLORFGBG = "15;0";
+        process.env.PLURNK_CLIENT_THEME = "light";
+        assert.equal(resolveScheme(), "light");
+        assert.equal(formatThemeStatus(), "theme (Theme): light [auto, dark, *light]");
+        assert.equal(paint("note", "note"), "\x1b[34mnote\x1b[0m");
+
+        // Tab-completion for /th, /theme <arg>, and /help theme
+        const ctx = { cwd: "/tmp", getProjectRoot: () => "/tmp" };
+        const rootHit = await completeInput("/th", ctx);
+        assert.equal(rootHit.suggestions.some((s) => s.value === "/theme"), true);
+        const modeHits = await completeInput("/theme ", ctx);
+        assert.deepEqual(
+            modeHits.suggestions.map((s) => s.value),
+            ["auto", "dark", "light"],
+        );
+        const helpHits = await completeInput("/help th", ctx);
+        assert.equal(helpHits.suggestions.some((s) => s.value === "theme"), true);
+    } finally {
+        learnScheme(undefined);
+        setThemeMode(prevOverride);
+        if (prevColor === undefined) delete process.env.PLURNK_CLIENT_COLOR;
+        else process.env.PLURNK_CLIENT_COLOR = prevColor;
+        if (prevTheme === undefined) delete process.env.PLURNK_CLIENT_THEME;
+        else process.env.PLURNK_CLIENT_THEME = prevTheme;
+        if (prevFgBg === undefined) delete process.env.COLORFGBG;
+        else process.env.COLORFGBG = prevFgBg;
+    }
 });

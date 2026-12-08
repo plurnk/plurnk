@@ -9,6 +9,7 @@ import {
     type CliCommonOptions,
 } from "./cli-connection.ts";
 import { downloadShareToPath, resolveSessionShareScope } from "./cli-share.ts";
+import { getThemeOverride, isThemeMode, setThemeMode } from "./color.ts";
 import {
     executeFamilyCommand,
     extractChronologicalHistory,
@@ -62,6 +63,16 @@ export const runReplSession = async (
     options: CliCommonOptions,
     customStreams?: Partial<ClientStreams> & ReplSessionHooks,
 ): Promise<number> => {
+    const prevThemeOverride = getThemeOverride();
+    const initialTheme =
+        options.theme !== undefined && isThemeMode(options.theme)
+            ? options.theme
+            : options.env.PLURNK_CLIENT_THEME !== undefined && isThemeMode(options.env.PLURNK_CLIENT_THEME)
+              ? options.env.PLURNK_CLIENT_THEME
+              : undefined;
+    if (initialTheme !== undefined) {
+        setThemeMode(initialTheme);
+    }
     const streams = openProcessStreams(customStreams);
     const state: ReplRuntimeState = {
         options,
@@ -386,6 +397,7 @@ export const runReplSession = async (
         }
         return exitCode;
     } finally {
+        setThemeMode(prevThemeOverride);
         state.activeSession?.dispose();
         if (streams.stdin === process.stdin) {
             process.stdin.pause();

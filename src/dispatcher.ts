@@ -15,6 +15,7 @@ import {
     usageError,
 } from "./cli-options.ts";
 import {
+    runCliAcp,
     runCliCompletion,
     runCliConfig,
     runCliDaemon,
@@ -39,6 +40,7 @@ import {
     runCliWorkspace,
     runInteractiveSession,
 } from "./cli-runner.ts";
+import { getThemeOverride, setThemeMode } from "./color.ts";
 import { RENDER_HELP, runRender } from "./render-filter.ts";
 import { formatActionErrorDetail } from "./repl-commands.ts";
 
@@ -62,6 +64,7 @@ const readStdinAll = async (): Promise<string> => {
 export const main = async (argv: readonly string[] = process.argv): Promise<void> => {
     const rawArgs = argv.slice(2);
     let jsonOutput = detectInitialJsonMode(rawArgs, process.env.PLURNK_CLIENT_JSON);
+    const prevThemeOverride = getThemeOverride();
 
     try {
         // Split before family or daemon command if present ({§cli-invocation})
@@ -109,6 +112,10 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         const positionals = parsed.positionals;
         const first = daemonPassthrough ? "daemon" : (familyName ?? positionals[0]);
 
+        if (first === "acp") {
+            jsonOutput = false;
+        }
+
         if (parsed.values.help === true && familyName === undefined && !daemonPassthrough) {
             process.stdout.write(first === "render" ? RENDER_HELP : USAGE);
             return;
@@ -148,14 +155,29 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
 
         const common = assembleCliCommonOptions(parsed.values as Record<string, unknown>);
-        jsonOutput = common.json;
+        jsonOutput = first === "acp" ? false : common.json;
 
+        setThemeMode(common.theme);
         let exitCode = 0;
 
         if (daemonPassthrough) {
             exitCode = await runCliDaemon(daemonArgs, common);
         } else if (familyName !== undefined) {
             exitCode = await runCliFamily(familyName, familyArgs, common);
+        } else if (first === "acp") {
+            if (parsed.values.json === true) {
+                throw usageError(
+                    "Incompatible flags",
+                    "--json cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames.",
+                );
+            }
+            if (positionals.length > 1) {
+                throw usageError(
+                    "Unexpected argument",
+                    `plurnk acp accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
+                );
+            }
+            exitCode = await runCliAcp(common);
         } else if (first === "session") {
             const sub = positionals[1] ?? "list";
             const targetId = positionals[2] ?? common.sessionId;
@@ -385,5 +407,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             process.stderr.write(`plurnk: ${formatActionErrorDetail(error)}\n`);
         }
         process.exitCode = typeof cliErr?.exitCode === "number" ? cliErr.exitCode : 1;
+    } finally {
+        setThemeMode(prevThemeOverride);
     }
 };

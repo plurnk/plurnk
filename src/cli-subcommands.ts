@@ -47,6 +47,7 @@ import {
     formatWorkspacesRows,
     writeErrorJsonl,
 } from "./repl-commands.ts";
+import { runCliAcp, type CliAcpStreams } from "./cli-acp.ts";
 import { buildChromiumAppArgs, findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
@@ -56,6 +57,7 @@ export {
     findChromiumAppBrowser,
     resolveSessionShareScope,
     resolveWebUrl,
+    runCliAcp,
     runCliDaemon,
     runCliLogin,
     runCliLogout,
@@ -63,6 +65,7 @@ export {
     runCliUpdate,
     runCliWeb,
     SHARE_UNREDACTED_NOTICE,
+    type CliAcpStreams,
     type ShareDownloadResult,
     type WebLauncher,
 };

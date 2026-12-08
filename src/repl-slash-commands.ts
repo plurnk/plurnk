@@ -28,6 +28,7 @@ import {
     SHARE_UNREDACTED_NOTICE,
 } from "./cli-subcommands.ts";
 import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
+import { formatThemeStatus, isThemeMode, resolveScheme, setThemeMode } from "./color.ts";
 import {
     createOAuthTimeoutSignal,
     executeFamilyCommand,
@@ -231,6 +232,30 @@ export const dispatchSlashCommand = async (
                 status: 400,
                 detail: "usage: /storage [status|reclaim]",
             });
+            return "continue";
+        }
+
+        if (cmd === "theme") {
+            const rawMode = args[0]?.toLowerCase();
+            if (args.length > 1 || (rawMode !== undefined && !isThemeMode(rawMode))) {
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/usage",
+                    title: "Invalid theme mode",
+                    status: 400,
+                    detail: "usage: /theme [auto|dark|light]",
+                });
+                return "continue";
+            }
+            if (rawMode !== undefined) {
+                options.env.PLURNK_CLIENT_THEME = rawMode;
+                setThemeMode(rawMode);
+                writeEventJsonl(streams.events, {
+                    sessionUpdate: "theme_updated",
+                    theme: rawMode,
+                    effective: resolveScheme(options.env),
+                });
+            }
+            streams.stdout.write(`${formatThemeStatus(options.env)}\n`);
             return "continue";
         }
 

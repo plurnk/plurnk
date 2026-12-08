@@ -52,6 +52,7 @@ plurnk [options]                             # Term mode (no positionals, TTY st
 | `--history-entries <n>` | string | Non-negative recent entry count restored on Term/REPL attach; `0` disables history (`PLURNK_CLIENT_HISTORY_ENTRIES`). |
 | `--mermaid-timeout-ms <n>` | string | Positive Mermaid rendering deadline per diagram in milliseconds (`PLURNK_CLIENT_MERMAID_TIMEOUT_MS`). |
 | `--color <when>` | string | `always`, `auto`, or `never` (`PLURNK_CLIENT_COLOR`). |
+| `--theme <mode>` | string | `auto`, `dark`, or `light` (`PLURNK_CLIENT_THEME`, shipped `auto`; {§cli-color-policy}). |
 | `--timeout-ms <ms>` | string | Cancel prompt loop via `session/cancel` after `<ms>` milliseconds; CLI exits `3` with `"timedOut": true` (`PLURNK_CLIENT_TIMEOUT_MS`). |
 | `--share <folder>` | string | Download unredacted workspace digest over `GET /share` (`?format=digest-tar`) into `<folder>` (`~/` expanded, refuses overwrite) when prompt/session ends; `/share <dest>` mid-session (`PLURNK_CLIENT_SHARE`). |
 | `--format <fmt>` | string | Export format for `plurnk share`: `sqlite` (whole-database snapshot) or `digest-tar` (digest directory or `.tar.gz` archive). |
@@ -143,7 +144,7 @@ plurnk [options]                             # Term mode (no positionals, TTY st
 | Group | Verbs |
 | --- | --- |
 | Inspect | `/help /storage /models /workspaces /sessions /loops /loop` |
-| Policy | `/model /child /effort /persona /mode /yolo` |
+| Policy | `/model /child /effort /persona /mode /yolo /theme` |
 | Workspace | `/workspace /rename /share /rollback /session /fork /parent /enter /older /newer` |
 | Functionality | `/mcp /skills /personas /members /env /schedule` |
 | Compose | `/import /script /editor /learn` |
@@ -198,7 +199,7 @@ Subsystem listings (`mcp`, `skills`, `personas`, `schedule`, `members`, `env`) a
 ### §cli-color-policy 4.2 Palette, Colour Policy, Light/Dark Grounds, Titles, and Attention
 
 - **Palette & colour policy (`src/color.ts`)**: `--color` / `PLURNK_CLIENT_COLOR` (`always`, `auto`, `never`, else exit `64`). Precedence: client choice `always`/`never` $\to$ nonempty `NO_COLOR` (off) $\to$ nonempty `FORCE_COLOR`/`CLICOLOR_FORCE` (on) $\to$ `CLICOLOR=0` (off) $\to$ TTY and `TERM != dumb`. Raw one-shot answers, JSON, completions, help/version, and `plurnk render` never receive ANSI styling.
-- **Light & dark grounds**: Pivots standard 16-colour ANSI SGR roles (`Blue` 94/34, `Green` 32, `Important` 95/35, `Warning` 93/33, `Red` 31, `Reference` 36, plus `SGR 2` faint/dim for `Muted`, inheriting the terminal's native 16-colour palette and live `OSC 4` retinting without fixed `38;5;*` cube codes) from first known source: OSC 11 background luminance $\to$ DEC mode 2031 $\to$ `COLORFGBG` (0–6,8 dark; 7,9–15 light) $\to$ dark default.
+- **Light & dark grounds (`--theme`, `/theme`)**: `--theme` / `PLURNK_CLIENT_THEME` (`auto`, `dark`, `light`, shipped `auto`, else exit `64`) and interactive `/theme [auto|dark|light]` inspect or select the accent scheme (re-rendering the Term viewport immediately on change). Pivots standard 16-colour ANSI SGR roles (`Blue` 94/34, `Green` 32, `Important` 95/35, `Warning` 93/33, `Red` 31, `Reference` 36, plus `SGR 2` faint/dim for `Muted`, inheriting the terminal's native 16-colour palette and live `OSC 4` retinting without fixed `38;5;*` cube codes) from explicit `dark`/`light` selection, or under `auto` from first known ground source: OSC 11 background luminance $\to$ DEC mode 2031 $\to$ `COLORFGBG` (0–6,8 dark; 7,9–15 light) $\to$ dark default.
 - **Terminal conveniences & attention**: `http(s)://` URLs wrap in OSC 8 hyperlinks when colour is on (Plurnk schemes never do; model text is sanitized of escapes first). Term sets window title `plurnk · <workspace>[ · <session>]` with XTWINOPS 22/23 push/pop. With `--bell` / `PLURNK_CLIENT_BELL=1`, writes `BEL` on `reply` (200), `stopped` (external 499), `failed`, or first waiting `review` / `question`; with `--notify` / `PLURNK_CLIENT_NOTIFY=1`, dispatches a detached desktop notification (`notify-send` on Linux, `osascript` on macOS, degrading silently when absent) carrying `plurnk · <workspace>[ · <session>]` for those same attention events.
 
 ---
@@ -219,6 +220,7 @@ Subcommands inspect or configure daemon state without running a model loop (`--j
 | Subcommand | Contract |
 | --- | --- |
 | `plurnk daemon [subcommand...]` | Resolves the installed `@plurnk/plurnk-service` entrypoint (`PLURNK_CLIENT_SERVICE_BIN`, local `node_modules/.bin`, `@plurnk/plurnk-service`, or `PATH`; `127` `client/daemon/not-installed` if absent) and forwards arguments, `stdio`, and exit code (`status` maps to `config`; `restart` stops and autostarts the background daemon). |
+| `plurnk acp` | Ensures the daemon is running/reachable via `ensureDaemonConnected`, opens a raw ACPv2 transport stream (`Streamable HTTP`, `WebSocket`, or `AF_UNIX` `PLURNK_SOCKET`, carrying OAuth bearer credentials and optional `--debug-no-meta` scrubbing), and bridges newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`ndJsonStream`) 1:1 with `/acp` (draining in-flight client request responses on `stdin` EOF before closing the connection, routing pre-flight and transport errors strictly to `stderr`, and refusing `--json`). |
 | `plurnk web [--app] [--app-id <id>] [--print-url]` | Ensures the daemon is running/reachable via `ensureDaemonConnected`, derives the web UI URL (`/` or `/~/<workspace>[#<session>]` when `--workspace` is specified), prints it when `--print-url` is passed (no browser spawned), opens a standalone Chromium-family `--app=<url>` window when `--app` is passed (passing `--ozone-platform-hint=auto` and `--class=<id>` from `--app-id` / `PLURNK_CLIENT_APP_ID`, default `plurnk`, on Linux so Wayland/X11 compositors match `StartupWMClass=plurnk`, and falling back to the default browser via `open`), or opens the default browser otherwise. |
 | `plurnk share [<dest>] [--format sqlite\|digest-tar] [--workspace <name>]` | Streams a consistent WAL-safe whole-database SQLite snapshot (`format=sqlite`) or unredacted forensic digest (`format=digest-tar`, extracted into `<dest>` directory or saved as `.tar.gz`/`.tgz`) over authenticated `GET /share` (TCP/TLS or `AF_UNIX`), refusing to overwrite existing targets (`409 workspace/share-exists`) and emitting the unredacted-data notice. |
 | `/learn [--scope project\|plurnk] [instructions]` | Interactive prompt-expansion slash command that submits a prompt instructing the model to consult `mcp:///plurnk/skills.json`, distill reusable session workflow into `.agents/skills/<name>/SKILL.md` (`project`, default when the workspace has a project folder) or `$XDG_CONFIG_HOME/plurnk/skills/<name>/SKILL.md` (`plurnk`, default on folderless workspaces), and verify it via the `skills` tool. |

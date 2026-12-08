@@ -816,6 +816,10 @@
       "mcp/message": {
         "posture": "daemon-owned",
         "evidence": ["src/dispatcher.ts — workspace.mcp.* Functionality controls"]
+      },
+      "quota/status": {
+        "posture": "native",
+        "evidence": ["src/acp-client.ts — AcpClient.quotaStatus"]
       }
     },
     "clientMethods": {
@@ -842,6 +846,10 @@
       "auth/status_update": {
         "posture": "native",
         "evidence": ["src/acp-client.ts — AcpClient.onAuthStatusUpdate"]
+      },
+      "quota/status_update": {
+        "posture": "native",
+        "evidence": ["src/acp-client.ts — AcpClient.onQuotaStatusUpdate"]
       }
     },
     "sessionUpdates": {

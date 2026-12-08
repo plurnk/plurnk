@@ -28,6 +28,7 @@ import {
     type NewSessionRequest,
     type NewSessionResponse,
     type PromptResponse,
+    type QuotaStatusResponse,
     type RequestPermissionResponse,
     type ResumeSessionRequest,
     type ResumeSessionResponse,
@@ -37,6 +38,7 @@ import {
     type SessionStatusResponse,
     type SetSessionConfigOptionResponse,
     type SetSessionTitleResponse,
+    type Stream,
     type UnarchiveSessionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
@@ -51,6 +53,7 @@ import {
     type PlurnkActionKind,
     type PlurnkActionMap,
     type PlurnkFamilyListResult,
+    type QuotaStatusUpdateHandler,
     type ScheduleActionInput,
     type ScheduledStepReceipt,
     type ScheduledToolCall,
@@ -101,6 +104,7 @@ export {
     type PlurnkActionKind,
     type PlurnkActionMap,
     type PlurnkFamilyListResult,
+    type QuotaStatusUpdateHandler,
     type ScheduleActionInput,
     type ScheduledStepReceipt,
     type ScheduledToolCall,
@@ -127,6 +131,7 @@ export class AcpClient {
     readonly #boundSessions = new Map<string, BoundSessionEntry>();
     readonly #updateListeners = new Set<SessionUpdateHandler>();
     readonly #authStatusListeners = new Set<AuthStatusUpdateHandler>();
+    readonly #quotaStatusListeners = new Set<QuotaStatusUpdateHandler>();
     readonly #disconnectListeners = new Set<() => void | Promise<void>>();
     readonly #elicitationCompleteListeners = new Set<(elicitationId: string) => void | Promise<void>>();
     #permissionHandler: PermissionRequestHandler | undefined;
@@ -164,6 +169,9 @@ export class AcpClient {
         }
         if (options.onAuthStatusUpdate !== undefined) {
             this.#authStatusListeners.add(options.onAuthStatusUpdate);
+        }
+        if (options.onQuotaStatusUpdate !== undefined) {
+            this.#quotaStatusListeners.add(options.onQuotaStatusUpdate);
         }
         if (options.onDisconnect !== undefined) {
             this.#disconnectListeners.add(options.onDisconnect);
@@ -206,6 +214,13 @@ export class AcpClient {
         this.#authStatusListeners.add(listener);
         return () => {
             this.#authStatusListeners.delete(listener);
+        };
+    }
+
+    onQuotaStatusUpdate(listener: QuotaStatusUpdateHandler): () => void {
+        this.#quotaStatusListeners.add(listener);
+        return () => {
+            this.#quotaStatusListeners.delete(listener);
         };
     }
 
@@ -286,13 +301,31 @@ export class AcpClient {
         return parsed.href;
     }
 
+    async openStream(): Promise<Stream> {
+        const initialHeaders = await this.#resolveHeaders();
+        const parsedUrl = new URL(this.#url);
+        const isWebSocket =
+            !this.#useUnixSocket && (parsedUrl.protocol === "ws:" || parsedUrl.protocol === "wss:");
+
+        const rawStream = isWebSocket
+            ? createWebSocketStream(this.#url, {
+                  WebSocket: NodeWebSocket as unknown as WebSocketConstructor,
+                  headers: initialHeaders,
+                  cookieStore: this.#cookieStore,
+              })
+            : createHttpStream(this.#url, {
+                  fetch: async (input, init) => this.#fetchWithAuth(input, init),
+                  cookieStore: this.#cookieStore,
+              });
+        return this.#debugNoMeta ? wrapStreamWithMetaScrubber(rawStream) : rawStream;
+    }
+
     async connect(): Promise<InitializeResponse> {
         if (this.#connection !== null && !this.#connection.signal.aborted && this.#initResponse !== null) {
             return this.#initResponse;
         }
         this.#explicitlyClosed = false;
 
-        const initialHeaders = await this.#resolveHeaders();
         const app = client({ name: this.#clientName });
 
         let updateChain = Promise.resolve();
@@ -318,6 +351,12 @@ export class AcpClient {
             }
         });
 
+        app.onNotification(methods.client.quota.statusUpdate, async (ctx) => {
+            for (const listener of this.#quotaStatusListeners) {
+                await listener(ctx.params);
+            }
+        });
+
         app.onNotification(methods.client.elicitation.complete, async ({ params }) => {
             for (const listener of this.#elicitationCompleteListeners) {
                 await listener(params.elicitationId);
@@ -338,21 +377,7 @@ export class AcpClient {
             return await this.#elicitationHandler(ctx.params, ctx.signal);
         });
 
-        const parsedUrl = new URL(this.#url);
-        const isWebSocket =
-            !this.#useUnixSocket && (parsedUrl.protocol === "ws:" || parsedUrl.protocol === "wss:");
-
-        const rawStream = isWebSocket
-            ? createWebSocketStream(this.#url, {
-                  WebSocket: NodeWebSocket as unknown as WebSocketConstructor,
-                  headers: initialHeaders,
-                  cookieStore: this.#cookieStore,
-              })
-            : createHttpStream(this.#url, {
-                  fetch: async (input, init) => this.#fetchWithAuth(input, init),
-                  cookieStore: this.#cookieStore,
-              });
-        const stream = this.#debugNoMeta ? wrapStreamWithMetaScrubber(rawStream) : rawStream;
+        const stream = await this.openStream();
 
         const conn = app.connect(stream);
         this.#connection = conn;
@@ -536,6 +561,10 @@ export class AcpClient {
 
     async authStatus(): Promise<AuthStatusResponse> {
         return await this.#withAutoReconnect((conn) => conn.agent.request(methods.agent.auth.status, {}));
+    }
+
+    async quotaStatus(): Promise<QuotaStatusResponse> {
+        return await this.#withAutoReconnect((conn) => conn.agent.request(methods.agent.quota.status, {}));
     }
 
     async logout(): Promise<LogoutAuthResponse | void> {

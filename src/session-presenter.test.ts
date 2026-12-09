@@ -1440,5 +1440,55 @@ test("SessionPresenter preserves stream aside and openedAt across live tool_call
     assert.equal(extractMessageActor({ source: "schedule:///nightly-check" }), "schedule:nightly-check");
 });
 
+test("{§cli-rendering}: completed edit renders one compact line with aside and no inline preview while work retains its body preview (#326)", () => {
+    const presenter = new SessionPresenter({ workspaceName: "ws", sessionName: "main" });
+
+    const editFrames = presenter.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "1/1/1",
+        name: "edit",
+        title: "edit (file:///src/app.ts) — tighten parser",
+        status: "completed",
+        rawInput: {
+            target: "file:///src/app.ts",
+            lineMarker: { marks: [10, 14] },
+            body: "export const answer = 42;\nexport const extra = true;\n",
+        },
+        content: [
+            {
+                type: "content",
+                content: { type: "text", text: "@@ -10,2 +10,2 @@\n-old\n+export const answer = 42;" },
+            },
+        ],
+        _meta: { plurnk: { op: "edit", status: 200, attrs: { aside: "tighten parser" } } },
+    });
+    assert.equal(editFrames.length, 1);
+    assert.equal(editFrames[0]?.kind, "tool_call");
+    if (editFrames[0]?.kind === "tool_call") {
+        assert.equal(editFrames[0].glyph, "📝");
+        assert.equal(editFrames[0].aside, "tighten parser");
+        assert.deepEqual(editFrames[0].contentLines, [], "edit must not emit an inline preview block");
+        assert.deepEqual(editFrames[0].outputLines, []);
+    }
+
+    const workFrames = presenter.apply({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "1/1/2",
+        name: "work",
+        title: "work (session:///helper) — inspect tests",
+        status: "completed",
+        rawInput: {
+            target: "session:///helper",
+            body: "Run the parser suite and report failures.",
+        },
+        _meta: { plurnk: { op: "work", status: 200, attrs: { aside: "inspect tests" } } },
+    });
+    assert.equal(workFrames.length, 1);
+    assert.equal(workFrames[0]?.kind, "tool_call");
+    if (workFrames[0]?.kind === "tool_call") {
+        assert.deepEqual(workFrames[0].contentLines, ["Run the parser suite and report failures."]);
+    }
+});
+
 
 

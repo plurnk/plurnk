@@ -360,17 +360,16 @@ test("{§cli-rendering} {§cli-markdown-projection} {§cli-color-policy}: waterf
     );
     assert.match(
         renderOperationBlock({
-            glyph: "📝",
-            op: "edit",
-            target: "file:///tmp/a.ts",
-            scope: "<1,10>",
+            glyph: "🐜",
+            op: "work",
+            target: "session:///helper",
             aside: "check",
             contentLines: ["l1\nl2\nl3\nl4\nl5\nl6"],
             coordinate: "1/1/1",
             previewLimit: 5,
             columns: 80,
         }),
-        /📝[\s\S]*\(file:\/\/\/tmp\/a\.ts\) <1,10>[\s\S]*\+1 line · log:\/\/\/1\/1\/1\/edit/,
+        /🐜[\s\S]*\(session:\/\/\/helper\)[\s\S]*\+1 line · log:\/\/\/1\/1\/1\/work/,
     );
     assert.match(renderReasoning("step 1\nstep 2"), /💭 step 1[\s\S]*   step 2/);
     assert.match(

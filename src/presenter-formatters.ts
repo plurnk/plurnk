@@ -236,6 +236,7 @@ export const receiptCountFor = (op: string, rawOutput: Record<string, unknown> |
 export const NO_PREVIEW_VERBS = new Set([
     "read",
     "find",
+    "edit",
     "copy",
     "move",
     "kill",

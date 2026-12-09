@@ -315,9 +315,9 @@ export const projectToolCallUpdate = (
                 : 200;
     const failed = statusCode >= 400 || effectiveStatus === "failed";
 
-    // Authored request bodies (edit, work, fork, and undelivered send/done/fail)
-    // receive a preview beneath the row ({§cli-rendering}). Runtime executions render as
-    // single-line receipts without request-body or stream-output previews, and failed
+    // Authored request bodies (work, fork, and undelivered send/done/fail)
+    // receive a preview beneath the row ({§cli-rendering}). Edits and runtime executions render as
+    // single-line receipts without inline preview blocks, and failed
     // operations never fall back to textReceiptLines (which carry problem.detail).
     const isRuntimeExec = !(opName in OPERATION_GLYPH_MAP);
     const previewBody =

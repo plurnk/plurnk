@@ -75,13 +75,13 @@
         "@agentclientprotocol/sdk": "^2.13.2",
         "@earendil-works/pi-tui": "1.8.0",
         "@plurnk/plurnk-acp": "^5.4.2",
-        "@plurnk/plurnk-contracts": "^12.3.1",
+        "@plurnk/plurnk-contracts": "^12.4.0",
         "beautiful-mermaid": "^1.1.3",
         "open": "^11.0.4",
         "string-width": "^9.0.0"
     },
     "optionalDependencies": {
-        "@plurnk/plurnk-service": "^12.3.0"
+        "@plurnk/plurnk-service": "^12.4.0"
     },
     "man": "./dist/posix/man/plurnk.1"
 }

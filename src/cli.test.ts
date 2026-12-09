@@ -885,7 +885,7 @@ test("{§cli-repl-mode} {§cli-inline-review} {§cli-interactive-command-discove
         getProviderModels: async (provider) =>
             provider === "deepseek" ? ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"] : [],
     });
-    assert.deepEqual(providerComp.suggestions, [{ value: "deepseek/deepseek-flash", description: "model" }]);
+    assert.deepEqual(providerComp.suggestions, [{ value: "deepseek/deepseek-flash" }]);
 
     assert.equal(
         formatModelsRows({ items: [] }),

@@ -18,10 +18,11 @@ import {
     PROTOCOL_VERSION,
     RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import type { Terminal } from "@earendil-works/pi-tui";
+import { SelectList, type Terminal } from "@earendil-works/pi-tui";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import Credential from "./credential.ts";
 import { SessionPresenter } from "./session-presenter.ts";
+import { makeAutocompleteProvider } from "./term-completion.ts";
 import TermSurface from "./term-surface.ts";
 import {
     attachViewportOutputListeners,
@@ -944,6 +945,67 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
         await acpServer.close().catch(() => {});
         httpServer.closeAllConnections();
         await new Promise<void>((r) => httpServer.close(() => r()));
+        rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-model-selection} {§cli-interactive-command-discovery}: /model, /child, and path completions omit redundant descriptions so pi-tui SelectList renders long selectors at full width (#328)", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-completion-width-"));
+    try {
+        const longFile = "very-long-directory-prefix-for-completion-width-check.ts";
+        writeFileSync(join(tmpDir, longFile), "export const ok = true;\n");
+
+        const fireworksModels = [
+            "fireworks-ai/accounts/fireworks/models/kimi-k3",
+            "fireworks-ai/accounts/fireworks/models/deepseek-v3",
+        ];
+        const provider = makeAutocompleteProvider({
+            cwd: tmpDir,
+            getProjectRoot: () => tmpDir,
+            getModels: () => fireworksModels,
+        });
+        const selectTheme = {
+            selectedPrefix: (t: string) => t,
+            selectedText: (t: string) => t,
+            description: (t: string) => t,
+            scrollInfo: (t: string) => t,
+            noMatch: (t: string) => t,
+        };
+
+        const modelResult = await provider.getSuggestions(
+            ["/model fireworks-ai/accounts/fireworks/models/"],
+            0,
+            "/model fireworks-ai/accounts/fireworks/models/".length,
+            { signal: new AbortController().signal, force: false },
+        );
+        assert.ok(modelResult !== null);
+        assert.equal(modelResult.items.length, 2);
+        assert.equal(modelResult.items[0]?.description, undefined);
+        assert.equal(modelResult.items[1]?.description, undefined);
+
+        const modelList = new SelectList(modelResult.items, 5, selectTheme);
+        const renderedModels = modelList.render(80).join("\n");
+        assert.match(renderedModels, /fireworks-ai\/accounts\/fireworks\/models\/kimi-k3/u);
+        assert.match(renderedModels, /fireworks-ai\/accounts\/fireworks\/models\/deepseek-v3/u);
+
+        const childResult = await provider.getSuggestions(["/child "], 0, "/child ".length, { signal: new AbortController().signal, force: false });
+        assert.ok(childResult !== null);
+        assert.equal(childResult.items[0]?.value, "inherit");
+        assert.equal(childResult.items[0]?.description, "inherit parent route");
+        assert.equal(childResult.items[1]?.description, undefined);
+
+        const childList = new SelectList(childResult.items, 5, selectTheme);
+        const renderedChild = childList.render(80).join("\n");
+        assert.match(renderedChild, /inherit\s+inherit parent route/u);
+        assert.match(renderedChild, /fireworks-ai\/accounts\/fireworks\/models\/kimi-k3/u);
+
+        const pathResult = await provider.getSuggestions(["@very-long-"], 0, "@very-long-".length, { signal: new AbortController().signal, force: false });
+        assert.ok(pathResult !== null);
+        assert.equal(pathResult.items[0]?.value, longFile);
+        assert.equal(pathResult.items[0]?.description, undefined);
+        const renderedPath = new SelectList(pathResult.items, 5, selectTheme).render(80).join("\n");
+        assert.match(renderedPath, new RegExp(longFile.replace(".", "\\."), "u"));
+    } finally {
         rmSync(tmpDir, { recursive: true, force: true });
     }
 });

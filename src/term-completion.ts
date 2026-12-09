@@ -96,9 +96,19 @@ export const completeAddressPath = async (
 
 export interface CompletionSuggestion {
     readonly value: string;
-    readonly description: string;
+    readonly description?: string;
     readonly lcp?: string;
 }
+
+const makeSuggestion = (
+    value: string,
+    description: string | undefined,
+    lcp?: string,
+): CompletionSuggestion => ({
+    value,
+    ...(description !== undefined && description.length > 0 ? { description } : {}),
+    ...(lcp !== undefined ? { lcp } : {}),
+});
 
 interface LcpAutocompleteItem extends AutocompleteItem {
     readonly lcp?: string;
@@ -112,7 +122,7 @@ export interface AutocompleteQueryOptions {
 const namespace = (
     candidates: readonly string[],
     frag: string,
-    describe: (value: string) => string,
+    describe: (value: string) => string | undefined,
     options?: AutocompleteQueryOptions,
 ): { suggestions: CompletionSuggestion[]; prefix: string } => {
     const hits = candidates.filter((c) => c.startsWith(frag));
@@ -120,16 +130,18 @@ const namespace = (
     const hasStrictLcp = hits.length > 1 && lcp.length > frag.length;
     if (options?.force && hasStrictLcp) {
         return {
-            suggestions: [{ value: lcp, description: describe(lcp), lcp }],
+            suggestions: [makeSuggestion(lcp, describe(lcp), lcp)],
             prefix: frag,
         };
     }
     return {
-        suggestions: hits.map((value, idx) => ({
-            value,
-            description: describe(value),
-            ...(idx === 0 && hasStrictLcp && value !== lcp ? { lcp } : {}),
-        })),
+        suggestions: hits.map((value, idx) =>
+            makeSuggestion(
+                value,
+                describe(value),
+                idx === 0 && hasStrictLcp && value !== lcp ? lcp : undefined,
+            ),
+        ),
         prefix: frag,
     };
 };
@@ -230,7 +242,10 @@ export const completeInput = async (
         const models = ctx.getModels?.() ?? [];
         const baseCandidates =
             verb === "child" ? ["inherit", ...models.filter((m) => m !== "inherit")] : models;
-        const describeModel = (value: string): string => (value === "inherit" ? "inherit parent route" : "model");
+        // Omit redundant "model" descriptions so pi-tui SelectList uses full terminal width
+        // instead of truncating long provider/model IDs to its 30-char two-column primary width (#328).
+        const describeModel = (value: string): string | undefined =>
+            value === "inherit" ? "inherit parent route" : undefined;
 
         if (frag.length === 0) {
             return namespace(baseCandidates, frag, describeModel, options);
@@ -257,16 +272,18 @@ export const completeInput = async (
         const hasStrictLcp = exactPrefixOnly && hits.length > 1 && lcp.length > frag.length;
         if (options?.force && hasStrictLcp) {
             return {
-                suggestions: [{ value: lcp, description: describeModel(lcp), lcp }],
+                suggestions: [makeSuggestion(lcp, describeModel(lcp), lcp)],
                 prefix: frag,
             };
         }
         return {
-            suggestions: hits.map((value, idx) => ({
-                value,
-                description: describeModel(value),
-                ...(idx === 0 && hasStrictLcp && value !== lcp ? { lcp } : {}),
-            })),
+            suggestions: hits.map((value, idx) =>
+                makeSuggestion(
+                    value,
+                    describeModel(value),
+                    idx === 0 && hasStrictLcp && value !== lcp ? lcp : undefined,
+                ),
+            ),
             prefix: frag,
         };
     }
@@ -283,7 +300,7 @@ export const completeInput = async (
     const partial = pathPartial(line);
     if (partial !== null) {
         const [values, prefix] = await completeAddressPath(partial, ctx.cwd, ctx.getProjectRoot());
-        return namespace(values, prefix, () => "local path", options);
+        return namespace(values, prefix, () => undefined, options);
     }
 
     const skillMatch = /(?:^|[\s([{,])\$(\S*)$/u.exec(line);
@@ -392,7 +409,7 @@ export const makeAutocompleteProvider = (ctx: CompletionContext): AutocompletePr
                 ({ value, description, lcp }): LcpAutocompleteItem => ({
                     value,
                     label: value,
-                    description,
+                    ...(description !== undefined && description.length > 0 ? { description } : {}),
                     ...(lcp !== undefined ? { lcp } : {}),
                 }),
             ),

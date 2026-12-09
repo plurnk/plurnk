@@ -128,13 +128,19 @@ export {
     type ThemeMode,
 };
 
+type TurnResponse = {
+    readonly text: string;
+    readonly coordinate: CoordinateTuple | null;
+    readonly terminal: boolean;
+};
+
 export default class TermSurface {
     readonly #terminal: Terminal;
     readonly #screen: TuiMainScreen;
     readonly #transcript = new Container();
     readonly #live = new TailText(() => 3);
     readonly #turn = new Container();
-    #turnResponses: Array<{ text: string; coordinate: CoordinateTuple | null }> = [];
+    #turnResponses: TurnResponse[] = [];
     #slotEpoch = 0;
     readonly #toolCallSlots = new Map<string, TranscriptSlot>();
     #lastLoopHamster: TranscriptSlot | null = null;
@@ -349,6 +355,47 @@ export default class TermSurface {
         this.#promptHistory = [];
     }
 
+    static #shouldArchiveBeforeSlot(
+        response: TurnResponse,
+        slotCoord: CoordinateTuple | null,
+    ): boolean {
+        if (slotCoord !== null && response.coordinate !== null) {
+            return compareCoordinates(slotCoord, response.coordinate) >= 0;
+        }
+        return !response.terminal;
+    }
+
+    #rebuildTurnContainer(): void {
+        this.#turn.clear();
+        for (const item of this.#turnResponses) {
+            this.#turn.addChild(new Text(item.text, 0, 0));
+        }
+    }
+
+    #archiveResponses(responses: readonly TurnResponse[], summaryAside?: string | null): boolean {
+        const items = [...responses];
+        let attachedSummary = false;
+        if (typeof summaryAside === "string" && summaryAside.length > 0 && items.length > 0) {
+            const lastIdx = items.length - 1;
+            const last = items[lastIdx]!;
+            const decorated = TermSurface.#decorateHamsterHeader(last.text, summaryAside);
+            if (decorated !== null) {
+                items[lastIdx] = { ...last, text: decorated };
+                attachedSummary = true;
+            }
+        }
+        for (const item of items) {
+            const slot = new TranscriptSlot(this.#slotEpoch, item.coordinate, item.text);
+            this.#transcript.addChild(slot);
+            this.#lastWasSpacer = false;
+            const firstLine = item.text.split("\n", 1)[0] ?? "";
+            if (TermSurface.#isReplyHeaderLine(firstLine)) {
+                this.#lastLoopHamster = slot;
+            }
+        }
+        return attachedSummary;
+    }
+
     #insertSlot(slot: TranscriptSlot): void {
         if (slot.coordinate !== null) {
             const idx = this.#transcript.children.findIndex(
@@ -364,20 +411,19 @@ export default class TermSurface {
             }
         }
         if (this.#turnResponses.length > 0) {
-            const firstResponseCoord = this.#turnResponses[0]?.coordinate ?? null;
-            const sameTurnEndSlot =
-                slot.coordinate !== null &&
-                firstResponseCoord !== null &&
-                slot.coordinate[0] === firstResponseCoord[0] &&
-                slot.coordinate[1] === firstResponseCoord[1] &&
-                slot.coordinate[2] === Number.MAX_SAFE_INTEGER;
-            if (
-                !sameTurnEndSlot &&
-                (slot.coordinate === null ||
-                    firstResponseCoord === null ||
-                    compareCoordinates(slot.coordinate, firstResponseCoord) >= 0)
-            ) {
-                this.archiveTurn();
+            const toArchive: TurnResponse[] = [];
+            const remaining: TurnResponse[] = [];
+            for (const response of this.#turnResponses) {
+                if (TermSurface.#shouldArchiveBeforeSlot(response, slot.coordinate)) {
+                    toArchive.push(response);
+                } else {
+                    remaining.push(response);
+                }
+            }
+            if (toArchive.length > 0) {
+                this.#turnResponses = remaining;
+                this.#rebuildTurnContainer();
+                this.#archiveResponses(toArchive);
             }
         }
         this.#transcript.addChild(slot);
@@ -438,15 +484,27 @@ export default class TermSurface {
         this.#screen.requestRender();
     }
 
-    // {§cli-markdown-projection} — Turn responses sit between #transcript and #live during the turn, then archive to #transcript.
-    addResponse(text: string, coordinate?: string | null): void {
+    // {§cli-markdown-projection} — Turn responses sit between #transcript and #live during the turn, then archive to #transcript; terminal replies (`done`/`fail`) sort after same-loop operations.
+    addResponse(text: string, coordinate?: string | null, op?: string | null): void {
         const normalized = text.replace(/\n$/u, "");
         if (normalized.length === 0) return;
-        this.#turnResponses.push({
+        const terminal = op === "done" || op === "fail";
+        const parsed = parseCoordinate(coordinate);
+        const sortCoordinate: CoordinateTuple | null =
+            terminal && parsed !== null ? [parsed[0], Number.MAX_SAFE_INTEGER, parsed[2]] : parsed;
+        const entry: TurnResponse = {
             text: normalized,
-            coordinate: parseCoordinate(coordinate),
-        });
-        this.#turn.addChild(new Text(normalized, 0, 0));
+            coordinate: sortCoordinate,
+            terminal,
+        };
+        if (!terminal && this.#turnResponses.some((r) => r.terminal)) {
+            const firstTerminalIdx = this.#turnResponses.findIndex((r) => r.terminal);
+            this.#turnResponses.splice(firstTerminalIdx, 0, entry);
+            this.#rebuildTurnContainer();
+        } else {
+            this.#turnResponses.push(entry);
+            this.#turn.addChild(new Text(normalized, 0, 0));
+        }
         this.#status.invalidate();
         this.#screen.requestRender();
     }
@@ -489,25 +547,7 @@ export default class TermSurface {
         const responses = [...this.#turnResponses];
         this.#turnResponses = [];
         this.#turn.clear();
-        let attachedSummary = false;
-        if (typeof summaryAside === "string" && summaryAside.length > 0) {
-            const lastIdx = responses.length - 1;
-            const last = responses[lastIdx]!;
-            const decorated = TermSurface.#decorateHamsterHeader(last.text, summaryAside);
-            if (decorated !== null) {
-                responses[lastIdx] = { ...last, text: decorated };
-                attachedSummary = true;
-            }
-        }
-        for (const item of responses) {
-            const slot = new TranscriptSlot(this.#slotEpoch, item.coordinate, item.text);
-            this.#transcript.addChild(slot);
-            this.#lastWasSpacer = false;
-            const firstLine = item.text.split("\n", 1)[0] ?? "";
-            if (TermSurface.#isReplyHeaderLine(firstLine)) {
-                this.#lastLoopHamster = slot;
-            }
-        }
+        const attachedSummary = this.#archiveResponses(responses, summaryAside);
         if (isLoopConclusion) {
             this.#lastLoopHamster = null;
         }

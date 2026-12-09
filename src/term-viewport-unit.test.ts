@@ -23,7 +23,7 @@ import type { CliCommonOptions } from "./cli-connection.ts";
 import Credential from "./credential.ts";
 import { SessionPresenter } from "./session-presenter.ts";
 import { makeAutocompleteProvider } from "./term-completion.ts";
-import TermSurface from "./term-surface.ts";
+import TermSurface, { renderModelReply } from "./term-surface.ts";
 import {
     attachViewportOutputListeners,
     extractUpdateText,
@@ -1007,5 +1007,231 @@ test("{§cli-model-selection} {§cli-interactive-command-discovery}: /model, /ch
         assert.match(renderedPath, new RegExp(longFile.replace(".", "\\."), "u"));
     } finally {
         rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-markdown-projection} {§cli-rendering}: TermSurface sorts done and fail responses below same-loop operations while keeping interim send chronological (#329)", () => {
+    const term = new StubTerminal();
+    const surface = new TermSurface(term);
+    surface.start();
+    try {
+        // Turn 1: interim send followed by a later same-turn op stays chronological
+        surface.addResponse(renderModelReply("INTERIM_SEND_1_1_1", 80, { op: "send", status: 200 }), "1/1/1", "send");
+        surface.upsertToolCall("1/1/2", "READ_OP_1_1_2");
+        surface.archiveTurn();
+
+        // Turn 2: done emitted before note, kill, and an uncoordinated curation notice stays at the bottom
+        surface.addResponse(renderModelReply("FINAL_DONE_1_2_1", 80, { op: "done", status: 200 }), "1/2/1", "done");
+        surface.upsertToolCall("1/2/2", "NOTE_OP_1_2_2", true);
+        surface.upsertToolCall("1/2/3", "KILL_OP_1_2_3");
+        surface.upsertToolCall("notice-budget-exceeded-1", "📌 — curating context");
+        assert.equal(surface.archiveTurn("2 turns · 1.2s"), true);
+
+        // Late-arriving same-loop op splices above loop 1's archived done; loop 2 op sorts after it
+        surface.upsertToolCall("1/2/4", "LATE_KILL_1_2_4");
+        surface.upsertToolCall("2/1/1", "LOOP2_READ_2_1_1");
+
+        // Loop 2: fail emitted before trailing note also sorts to the bottom of loop 2
+        surface.addResponse(renderModelReply("LOOP2_FAIL_2_1_2", 80, { op: "fail", status: 200 }), "2/1/2", "fail");
+        surface.upsertToolCall("2/1/3", "LOOP2_NOTE_2_1_3", true);
+        surface.archiveTurn(null);
+
+        surface.renderNow();
+        const out = term.writes.join("");
+        const idx = (needle: string): number => {
+            const pos = out.lastIndexOf(needle);
+            assert.ok(pos >= 0, `expected rendered output to contain ${needle}`);
+            return pos;
+        };
+
+        assert.ok(idx("INTERIM_SEND_1_1_1") < idx("READ_OP_1_1_2"), "interim send stays before subsequent op");
+        assert.ok(idx("READ_OP_1_1_2") < idx("NOTE_OP_1_2_2"));
+        assert.ok(idx("NOTE_OP_1_2_2") < idx("KILL_OP_1_2_3"));
+        assert.ok(idx("KILL_OP_1_2_3") < idx("curating context"));
+        assert.ok(idx("curating context") < idx("LATE_KILL_1_2_4"));
+        assert.ok(idx("LATE_KILL_1_2_4") < idx("FINAL_DONE_1_2_1"), "done stays below trailing note, kill, curation, and late same-loop op");
+        assert.match(out, /🐹 2 turns · 1\.2s/u, "loop summary rides the bottom-sorted done header");
+        assert.ok(idx("FINAL_DONE_1_2_1") < idx("LOOP2_READ_2_1_1"), "loop 2 starts after loop 1 done");
+        assert.ok(idx("LOOP2_READ_2_1_1") < idx("LOOP2_NOTE_2_1_3"));
+        assert.ok(idx("LOOP2_NOTE_2_1_3") < idx("LOOP2_FAIL_2_1_2"), "fail stays below trailing same-loop note");
+    } finally {
+        surface.stop();
+    }
+});
+
+test("{§cli-markdown-projection} {§cli-rendering}: live event stream and history replay both place done responses after trailing notes and kills (#329)", () => {
+    // 1. History replay (session_bound / /loop)
+    const replayTerm = new StubTerminal();
+    const replaySurface = new TermSurface(replayTerm);
+    replaySurface.start();
+    try {
+        const presenter = new SessionPresenter({ workspaceName: "ws1", sessionName: "s1", model: "m1" });
+        const state: TermViewportState = {
+            options: { cwd: "/tmp", env: {}, previewLines: 3, mermaidTimeoutMs: 1000 } as unknown as CliCommonOptions,
+            replStdin: new PassThrough(),
+            termOut: new PassThrough(),
+            termErr: new PassThrough(),
+            surface: replaySurface,
+            review: null,
+            attend: () => {},
+            presenter,
+            initialPromptPrinted: true,
+            initialWorkspaceConsumed: true,
+            boundProjectRoot: "/tmp",
+            cachedModels: [],
+            cachedEfforts: [],
+            cachedPersonas: [],
+            cachedSessions: [],
+            cachedWorkspaces: [],
+            cachedSkills: [],
+            cachedAvailableCommands: [],
+            currentPersona: null,
+            currentMode: null,
+            providerModelsFetcher: null,
+            modelSearchFetcher: null,
+            modelEffortsFetcher: null,
+            cachedFamilyAliases: new Map(),
+            currentTurns: 0,
+            cancelArmed: false,
+            activeLocalOAuth: false,
+            focusedGateIds: [],
+            suppressedStdoutQueue: [],
+            localSubmittedPrompts: [],
+            updateSurfaceStatus: () => {},
+            ensureSurfaceStarted: () => {},
+            retireLiveReasoning: () => {},
+            renderToolCallToSurface: (f) => {
+                replaySurface.upsertToolCall(f.toolCallId, `${f.op.toUpperCase()}_${f.toolCallId}`);
+            },
+        };
+
+        renderHistoryItemsToSurface(
+            state,
+            [
+                { kind: "user_message", text: "PROMPT_LOOP_1", meta: {} },
+                { kind: "tool_call", toolCallId: "1/1/1", name: "read", title: "read", status: "completed", meta: { plurnk: { op: "read", status: 200 } } },
+                { kind: "agent_message", id: "1/2/1", text: "DONE_REPLY_LOOP_1", meta: { plurnk: { op: "done", status: 200, loopSeq: 1, turnSeq: 2, coordinate: "1/2/1" } } },
+                { kind: "tool_call", toolCallId: "1/2/2", name: "note", title: "note", status: "completed", meta: { plurnk: { op: "note", status: 200 } } },
+                { kind: "tool_call", toolCallId: "1/2/3", name: "kill", title: "kill", status: "completed", meta: { plurnk: { op: "kill", status: 200 } } },
+                { kind: "user_message", text: "PROMPT_LOOP_2", meta: {} },
+                { kind: "agent_message", id: "2/1/1", text: "SEND_REPLY_LOOP_2", meta: { plurnk: { op: "send", status: 200, loopSeq: 2, turnSeq: 1, coordinate: "2/1/1" } } },
+                { kind: "tool_call", toolCallId: "2/1/2", name: "read", title: "read", status: "completed", meta: { plurnk: { op: "read", status: 200 } } },
+                { kind: "agent_message", id: "2/2/1", text: "DONE_REPLY_LOOP_2", meta: { plurnk: { op: "done", status: 200, loopSeq: 2, turnSeq: 2, coordinate: "2/2/1" } } },
+                { kind: "tool_call", toolCallId: "2/2/2", name: "note", title: "note", status: "completed", meta: { plurnk: { op: "note", status: 200 } } },
+            ],
+            true,
+        );
+        replaySurface.renderNow();
+        const out = replayTerm.writes.join("");
+        const idx = (needle: string): number => {
+            const pos = out.lastIndexOf(needle);
+            assert.ok(pos >= 0, `expected replayed output to contain ${needle}`);
+            return pos;
+        };
+        assert.ok(idx("PROMPT_LOOP_1") < idx("READ_1/1/1"));
+        assert.ok(idx("READ_1/1/1") < idx("NOTE_1/2/2"));
+        assert.ok(idx("NOTE_1/2/2") < idx("KILL_1/2/3"));
+        assert.ok(idx("KILL_1/2/3") < idx("DONE_REPLY_LOOP_1"), "replayed done sorts below trailing note and kill");
+        assert.ok(idx("DONE_REPLY_LOOP_1") < idx("PROMPT_LOOP_2"));
+        assert.ok(idx("PROMPT_LOOP_2") < idx("SEND_REPLY_LOOP_2"));
+        assert.ok(idx("SEND_REPLY_LOOP_2") < idx("READ_2/1/2"), "replayed interim send stays chronological");
+        assert.ok(idx("READ_2/1/2") < idx("NOTE_2/2/2"));
+        assert.ok(idx("NOTE_2/2/2") < idx("DONE_REPLY_LOOP_2"), "replayed loop 2 done sorts below trailing note");
+    } finally {
+        replaySurface.stop();
+    }
+
+    // 2. Live event stream via attachViewportOutputListeners
+    const liveTerm = new StubTerminal();
+    const liveSurface = new TermSurface(liveTerm);
+    liveSurface.start();
+    try {
+        const presenter = new SessionPresenter({ workspaceName: "ws1", sessionName: "s1", model: "m1" });
+        const replStdout = new PassThrough();
+        const replStderr = new PassThrough();
+        const replEvents = new PassThrough();
+        const replReasoning = new PassThrough();
+        const state: TermViewportState = {
+            options: { cwd: "/tmp", env: {}, previewLines: 3, mermaidTimeoutMs: 1000 } as unknown as CliCommonOptions,
+            replStdin: new PassThrough(),
+            termOut: new PassThrough(),
+            termErr: new PassThrough(),
+            surface: liveSurface,
+            review: null,
+            attend: () => {},
+            presenter,
+            initialPromptPrinted: true,
+            initialWorkspaceConsumed: true,
+            boundProjectRoot: "/tmp",
+            cachedModels: [],
+            cachedEfforts: [],
+            cachedPersonas: [],
+            cachedSessions: [],
+            cachedWorkspaces: [],
+            cachedSkills: [],
+            cachedAvailableCommands: [],
+            currentPersona: null,
+            currentMode: null,
+            providerModelsFetcher: null,
+            modelSearchFetcher: null,
+            modelEffortsFetcher: null,
+            cachedFamilyAliases: new Map(),
+            currentTurns: 0,
+            cancelArmed: false,
+            activeLocalOAuth: false,
+            focusedGateIds: [],
+            suppressedStdoutQueue: [],
+            localSubmittedPrompts: [],
+            updateSurfaceStatus: () => {},
+            ensureSurfaceStarted: () => {},
+            retireLiveReasoning: () => {},
+            renderToolCallToSurface: (f) => {
+                liveSurface.upsertToolCall(f.toolCallId, `${f.op.toUpperCase()}_${f.toolCallId}`);
+            },
+        };
+        attachViewportOutputListeners(
+            state,
+            { replStdout, replStderr, replEvents, replReasoning },
+            { handleChunk: () => {} },
+        );
+        const emit = (ev: Record<string, unknown>): void => {
+            replEvents.write(`${JSON.stringify(ev)}\n`);
+        };
+        emit({
+            sessionUpdate: "agent_message_chunk",
+            messageId: "1/1/1",
+            content: { type: "text", text: "LIVE_DONE_ANSWER" },
+            _meta: { plurnk: { op: "done", status: 200, loopSeq: 1, turnSeq: 1, coordinate: "1/1/1" } },
+        });
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "1/1/2",
+            name: "note",
+            title: "note",
+            status: "completed",
+            _meta: { plurnk: { op: "note", status: 200, loopSeq: 1, turnSeq: 1, coordinate: "1/1/2" } },
+        });
+        emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "1/1/3",
+            name: "kill",
+            title: "kill",
+            status: "completed",
+            _meta: { plurnk: { op: "kill", status: 200, loopSeq: 1, turnSeq: 1, coordinate: "1/1/3" } },
+        });
+        emit({
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            _meta: { plurnk: { terminal: { status: 200, turnCount: 1 } } },
+        });
+        liveSurface.renderNow();
+        const out = liveTerm.writes.join("");
+        const notePos = out.lastIndexOf("NOTE_1/1/2");
+        const killPos = out.lastIndexOf("KILL_1/1/3");
+        const donePos = out.lastIndexOf("LIVE_DONE_ANSWER");
+        assert.ok(notePos >= 0 && killPos > notePos && donePos > killPos, "live done response sorts after trailing note and kill");
+    } finally {
+        liveSurface.stop();
     }
 });

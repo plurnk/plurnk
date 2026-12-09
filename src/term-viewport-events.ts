@@ -163,6 +163,7 @@ export const renderHistoryItemsToSurface = (
                               plurnk?: {
                                   op?: string;
                                   status?: number;
+                                  coordinate?: string;
                                   loopSeq?: number;
                                   turnSeq?: number;
                                   actor?: string;
@@ -184,17 +185,29 @@ export const renderHistoryItemsToSurface = (
                 if (typeof plurnkMeta?.turnSeq === "number" && plurnkMeta.turnSeq > 0) {
                     presenter.turns = Math.max(presenter.turns, plurnkMeta.turnSeq);
                 }
-                surface.append(
+                const replyOp = plurnkMeta?.op ?? "send";
+                const replyCoord =
+                    typeof rec.id === "string" && rec.id.length > 0
+                        ? rec.id
+                        : typeof plurnkMeta?.coordinate === "string" && plurnkMeta.coordinate.length > 0
+                          ? plurnkMeta.coordinate
+                          : typeof plurnkMeta?.loopSeq === "number" && typeof plurnkMeta?.turnSeq === "number"
+                            ? `${String(plurnkMeta.loopSeq)}/${String(plurnkMeta.turnSeq)}/0`
+                            : null;
+                surface.addResponse(
                     renderModelReply(rec.text, surface.columns, {
-                        op: plurnkMeta?.op ?? "send",
+                        op: replyOp,
                         status: plurnkMeta?.status ?? 200,
                         aside: plurnkMeta?.attrs?.aside ?? null,
                         actor: extractMessageActor(plurnkMeta),
                         mermaidTimeoutMs: options.mermaidTimeoutMs,
                     }),
+                    replyCoord,
+                    replyOp,
                 );
             }
         }
+        surface.archiveTurn(null);
     } finally {
         presenter.setHistoryReplay(false);
     }
@@ -661,6 +674,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                             mermaidTimeoutMs: options.mermaidTimeoutMs,
                         }),
                         frame.messageId,
+                        frame.op,
                     );
                 }
                 break;

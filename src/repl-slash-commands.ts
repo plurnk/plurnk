@@ -490,7 +490,20 @@ export const dispatchSlashCommand = async (
             }
             let plainText = `── loop ${String(targetSeq)} ──\n`;
             if (Array.isArray(detailRes.updates) && history.length > 0) {
+                const bodyItems: typeof history = [];
+                const terminalReplies: typeof history = [];
                 for (const item of history) {
+                    const op =
+                        item.kind === "agent_message"
+                            ? (item.meta?.plurnk as { op?: unknown } | undefined)?.op
+                            : undefined;
+                    if (op === "done" || op === "fail") {
+                        terminalReplies.push(item);
+                    } else {
+                        bodyItems.push(item);
+                    }
+                }
+                for (const item of [...bodyItems, ...terminalReplies]) {
                     if (item.kind === "user_message") {
                         plainText += `🎤 ${item.text}\n`;
                     } else if (item.kind === "tool_call") {

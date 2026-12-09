@@ -3,9 +3,9 @@
         {
             "name": "@earendil-works/pi-tui",
             "requirement": "exact",
-            "resolved": "1.8.0",
-            "verifiedLatest": "1.8.0",
-            "verifiedAt": "2026-12-07",
+            "resolved": "1.9.0",
+            "verifiedLatest": "1.9.0",
+            "verifiedAt": "2026-12-09",
             "maxLag": "0 minors",
             "budgetDays": 14,
             "why": "whole terminal interaction layer; ~5 minors/3 weeks; no shipped changelog; native prebuilds"

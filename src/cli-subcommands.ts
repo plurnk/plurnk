@@ -19,6 +19,7 @@ import {
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText } from "./acp-session.ts";
 import {
+    assertSessionAuthority,
     ClientCliError,
     ensureDaemonConnected,
     openCliSession,
@@ -165,6 +166,7 @@ export const runCliListSessions = async (options: CliCommonOptions): Promise<num
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const res = await client.listSessions(options.cwd);
         if (options.json) {
             process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
@@ -310,6 +312,7 @@ export const runCliForkSession = async (
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const res = await client.forkSession(sessionId, options.cwd);
         if (options.json) {
             process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
@@ -333,6 +336,7 @@ export const runCliDeleteSession = async (
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         await client.deleteSession(sessionId);
         if (options.json) {
             process.stdout.write(`${JSON.stringify({ deleted: sessionId }, null, 2)}\n`);
@@ -746,6 +750,7 @@ export const runCliLogRead = async (
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const result = await client.action<{ readonly entries?: unknown[] }>(
             "log.read",
             {
@@ -779,6 +784,7 @@ export const runCliReadCoord = async (coord: string, options: CliCommonOptions):
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const target = coord.includes("://") ? coord : `log:///${coord}`;
         const result = await client.action(
             "entry.read",
@@ -814,6 +820,7 @@ export const runCliScript = async (filePath: string, options: CliCommonOptions):
     });
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const res = await client.action(
             "op.exec",
             { text },

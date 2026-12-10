@@ -5,6 +5,7 @@ import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText, type AcpSession } from "./acp-session.ts";
 import {
+    assertSessionAuthority,
     ensureDaemonConnected,
     type CliCommonOptions,
 } from "./cli-connection.ts";
@@ -341,6 +342,7 @@ export const runReplSession = async (
 
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         const catalog = createReplCatalogFetchers(client, customStreams);
         const bindSession = (
             workspaceName: string | undefined,

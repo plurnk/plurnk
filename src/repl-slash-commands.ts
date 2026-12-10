@@ -32,6 +32,7 @@ import { formatThemeStatus, isThemeMode, resolveScheme, setThemeMode } from "./c
 import {
     createOAuthTimeoutSignal,
     executeFamilyCommand,
+    extractActionProblem,
     extractChronologicalHistory,
     formatActionErrorDetail,
     formatExecResultLine,
@@ -765,11 +766,15 @@ export const dispatchSlashCommand = async (
             detail: `Unknown interactive command: /${rawCmd || cmd}`,
         });
     } catch (err) {
+        const extracted = extractActionProblem(err);
         writeErrorJsonl(streams.stderr, {
             type: "https://problems.plurnk.xyz/client/command-failed",
-            title: "Command failed",
-            status: 500,
-            detail: formatActionErrorDetail(err),
+            title: extracted?.title ?? "Command failed",
+            status: extracted?.status ?? 500,
+            detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+            ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+            ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+            ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
         });
     }
     return "continue";

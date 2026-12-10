@@ -62,8 +62,10 @@ import {
 } from "./acp-client-actions.ts";
 import {
     classifyPreFlightDisconnect,
+    extractPrincipalCapabilities,
     fetchWithCredentialRetry,
     hydrateSessionUpdate,
+    isForbiddenError,
     isTruthyKnob,
     NodeWebSocket,
     normalizeAcpUrl,
@@ -73,6 +75,7 @@ import {
     toAcpWebSocketUrl,
     wrapStreamWithMetaScrubber,
     type BoundSessionEntry,
+    type PrincipalCapabilities,
 } from "./acp-client-transport.ts";
 import {
     ElicitationGateController,
@@ -90,6 +93,8 @@ export {
     ACP_ACTION_KINDS,
     classifyPreFlightDisconnect,
     ElicitationGateController,
+    extractPrincipalCapabilities,
+    isForbiddenError,
     MemoryAcpCookieStore,
     normalizeAcpUrl,
     PermissionGateController,
@@ -104,6 +109,7 @@ export {
     type PlurnkActionKind,
     type PlurnkActionMap,
     type PlurnkFamilyListResult,
+    type PrincipalCapabilities,
     type QuotaStatusUpdateHandler,
     type ScheduleActionInput,
     type ScheduledStepReceipt,
@@ -193,6 +199,10 @@ export class AcpClient {
 
     get initializeResponse(): InitializeResponse | null {
         return this.#initResponse;
+    }
+
+    get principalCapabilities(): PrincipalCapabilities | undefined {
+        return extractPrincipalCapabilities(this.#initResponse);
     }
 
     get closed(): Promise<void> {

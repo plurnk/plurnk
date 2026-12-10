@@ -12,9 +12,13 @@ import * as Contracts from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
 import { receiveAuthorization } from "./oauth.ts";
-import { formatActionErrorDetail } from "./presenter-formatters.ts";
+import {
+    extractActionProblem,
+    formatActionErrorDetail,
+    type ExtractedActionProblem,
+} from "./presenter-formatters.ts";
 
-export { formatActionErrorDetail };
+export { extractActionProblem, formatActionErrorDetail, type ExtractedActionProblem };
 
 export interface ClientStreams {
     readonly stdin: NodeJS.ReadableStream;
@@ -252,8 +256,10 @@ export const formatExecResultLine = (r: {
 }): string => {
     if (typeof r.content === "string" && r.content.length > 0) return r.content;
     if (typeof r.message === "string" && r.message.length > 0) return r.message;
-    const problemDetail = (r.problem as { readonly detail?: unknown } | undefined)?.detail;
-    if (typeof problemDetail === "string" && problemDetail.length > 0) return problemDetail;
+    if (r.problem !== undefined && r.problem !== null) {
+        const formatted = formatActionErrorDetail(r.problem);
+        if (formatted.length > 0) return formatted;
+    }
     if (typeof r.content === "string") return r.content;
     return String(r.status ?? 200);
 };
@@ -388,7 +394,9 @@ export const executeFamilyCommand = async (
             readonly title: string;
             readonly status: number;
             readonly detail: string;
+            readonly diagnostic?: string;
             readonly recovery?: string;
+            readonly retryable?: boolean;
         }) => void;
     },
 ): Promise<void> => {
@@ -418,7 +426,11 @@ export const executeFamilyCommand = async (
                 title: prob.title,
                 status: prob.status,
                 detail: prob.detail,
+                ...(typeof prob.diagnostic === "string" && prob.diagnostic.trim().length > 0
+                    ? { diagnostic: prob.diagnostic.trim() }
+                    : {}),
                 ...(typeof prob.recovery === "string" ? { recovery: prob.recovery } : {}),
+                ...(typeof prob.retryable === "boolean" ? { retryable: prob.retryable } : {}),
             });
             return;
         }
@@ -607,11 +619,15 @@ export const executeFamilyCommand = async (
                 );
                 landed += 1;
             } catch (err) {
+                const extracted = extractActionProblem(err);
                 io.onError({
-                    type: "https://problems.plurnk.xyz/client/command-failed",
-                    title: "Env import entry failed",
-                    status: 400,
-                    detail: err instanceof Error ? err.message : String(err),
+                    type: extracted?.type ?? "https://problems.plurnk.xyz/client/command-failed",
+                    title: extracted?.title ?? "Env import entry failed",
+                    status: extracted?.status ?? 400,
+                    detail: extracted?.detail ?? formatActionErrorDetail(err),
+                    ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                    ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                    ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
                 });
             }
         }
@@ -644,6 +660,15 @@ export const executeFamilyCommand = async (
                         io.stdout.write(`${receiptLines.join("\n")}\n`);
                     }
                 }
+                const extractedDiag = (extracted as { readonly diagnostic?: unknown }).diagnostic;
+                const diagnostic =
+                    typeof extractedDiag === "string" && extractedDiag.trim().length > 0
+                        ? extractedDiag.trim()
+                        : errData !== null &&
+                            typeof errData.diagnostic === "string" &&
+                            errData.diagnostic.trim().length > 0
+                          ? errData.diagnostic.trim()
+                          : undefined;
                 const recovery =
                     io.surface === "cli" && typeof extracted.recovery === "string"
                         ? extracted.recovery.replace(/^\/schedule\b/u, "plurnk schedule")
@@ -653,6 +678,7 @@ export const executeFamilyCommand = async (
                     title: extracted.title,
                     status: extracted.status,
                     detail: extracted.detail,
+                    ...(diagnostic !== undefined ? { diagnostic } : {}),
                     ...(typeof recovery === "string" ? { recovery } : {}),
                 });
                 return;

@@ -42,7 +42,7 @@ import {
 } from "./cli-runner.ts";
 import { getThemeOverride, setThemeMode } from "./color.ts";
 import { RENDER_HELP, runRender } from "./render-filter.ts";
-import { formatActionErrorDetail } from "./repl-commands.ts";
+import { extractActionProblem, formatActionErrorDetail } from "./repl-commands.ts";
 
 export {
     assembleCliCommonOptions,
@@ -382,20 +382,11 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
     } catch (error) {
         const cliErr = error as {
             readonly problem?: Record<string, unknown>;
-            readonly data?: Record<string, unknown>;
             readonly exitCode?: number;
         };
         const message = error instanceof Error ? error.message : String(error);
-        const dataProblem =
-            cliErr?.data !== undefined &&
-            cliErr.data !== null &&
-            typeof cliErr.data === "object" &&
-            typeof cliErr.data.type === "string" &&
-            typeof cliErr.data.title === "string" &&
-            typeof cliErr.data.status === "number"
-                ? cliErr.data
-                : undefined;
-        const problem = cliErr?.problem ?? dataProblem ?? {
+        const extracted = extractActionProblem(error);
+        const problem = cliErr?.problem ?? extracted ?? {
             type: "https://problems.plurnk.xyz/client/error",
             title: "Client error",
             status: 500,

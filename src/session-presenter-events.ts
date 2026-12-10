@@ -7,6 +7,7 @@ import {
     addDecimal,
     extractCoordinateSeqs,
     extractMessageActor,
+    formatActionErrorDetail,
 } from "./presenter-formatters.ts";
 import {
     buildPresenterStatusBar,
@@ -453,9 +454,9 @@ export const projectNoticeUpdate = (
     const problemDetail =
         plurnkMeta?.problem !== null &&
         typeof plurnkMeta?.problem === "object" &&
-        typeof plurnkMeta.problem.detail === "string" &&
-        plurnkMeta.problem.detail.trim().length > 0
-            ? plurnkMeta.problem.detail.trim()
+        ((typeof plurnkMeta.problem.detail === "string" && plurnkMeta.problem.detail.trim().length > 0) ||
+            (typeof plurnkMeta.problem.title === "string" && plurnkMeta.problem.title.trim().length > 0))
+            ? formatActionErrorDetail(plurnkMeta.problem)
             : null;
     const rawDescription =
         typeof update.description === "string" ? update.description.trim() : "";
@@ -676,11 +677,12 @@ export const projectStateUpdate = (
         internals.loopConcluded = true;
         const hitMaxTurns = update.stopReason === "max_turn_requests" || status === 429;
         const terminalDetail =
-            typeof termMeta?.problem?.detail === "string" && termMeta.problem.detail.length > 0
-                ? termMeta.problem.detail
-                : typeof termMeta?.problem?.title === "string" && termMeta.problem.title.length > 0
-                  ? termMeta.problem.title
-                  : undefined;
+            termMeta?.problem !== null &&
+            typeof termMeta?.problem === "object" &&
+            ((typeof termMeta.problem.detail === "string" && termMeta.problem.detail.length > 0) ||
+                (typeof termMeta.problem.title === "string" && termMeta.problem.title.length > 0))
+                ? formatActionErrorDetail(termMeta.problem)
+                : undefined;
         const effectiveLoopIn = loopIn ?? Math.max(0, state.inputTokens - priorBaseInputTokens);
         const effectiveLoopOut = loopOut ?? Math.max(0, state.outputTokens - priorBaseOutputTokens);
         const effectiveLoopCost =

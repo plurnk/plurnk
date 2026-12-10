@@ -131,6 +131,7 @@ export {
 type TurnResponse = {
     readonly text: string;
     readonly coordinate: CoordinateTuple | null;
+    readonly loopSeq: number | null;
     readonly terminal: boolean;
 };
 
@@ -359,16 +360,21 @@ export default class TermSurface {
         response: TurnResponse,
         slotCoord: CoordinateTuple | null,
     ): boolean {
+        if (response.terminal) {
+            return slotCoord !== null && response.loopSeq !== null && slotCoord[0] > response.loopSeq;
+        }
         if (slotCoord !== null && response.coordinate !== null) {
             return compareCoordinates(slotCoord, response.coordinate) >= 0;
         }
-        return !response.terminal;
+        return true;
     }
 
     #rebuildTurnContainer(): void {
         this.#turn.clear();
         for (const item of this.#turnResponses) {
-            this.#turn.addChild(new Text(item.text, 0, 0));
+            if (!item.terminal) {
+                this.#turn.addChild(new Text(item.text, 0, 0));
+            }
         }
     }
 
@@ -484,27 +490,29 @@ export default class TermSurface {
         this.#screen.requestRender();
     }
 
-    // {§cli-markdown-projection} — Turn responses sit between #transcript and #live during the turn, then archive to #transcript; terminal replies (`done`/`fail`) sort after same-loop operations.
+    // {§cli-markdown-projection} — Interim responses sit in #turn during the turn; terminal replies (`done`/`fail`) buffer off-screen until archive so trailing same-loop ops append cleanly without above-viewport redraws (#332).
     addResponse(text: string, coordinate?: string | null, op?: string | null): void {
         const normalized = text.replace(/\n$/u, "");
         if (normalized.length === 0) return;
         const terminal = op === "done" || op === "fail";
         const parsed = parseCoordinate(coordinate);
-        const sortCoordinate: CoordinateTuple | null =
-            terminal && parsed !== null ? [parsed[0], Number.MAX_SAFE_INTEGER, parsed[2]] : parsed;
         const entry: TurnResponse = {
             text: normalized,
-            coordinate: sortCoordinate,
+            coordinate: terminal ? null : parsed,
+            loopSeq: parsed !== null ? parsed[0] : null,
             terminal,
         };
-        if (!terminal && this.#turnResponses.some((r) => r.terminal)) {
+        if (terminal) {
+            this.#turnResponses.push(entry);
+            return;
+        }
+        if (this.#turnResponses.some((r) => r.terminal)) {
             const firstTerminalIdx = this.#turnResponses.findIndex((r) => r.terminal);
             this.#turnResponses.splice(firstTerminalIdx, 0, entry);
-            this.#rebuildTurnContainer();
         } else {
             this.#turnResponses.push(entry);
-            this.#turn.addChild(new Text(normalized, 0, 0));
         }
+        this.#turn.addChild(new Text(normalized, 0, 0));
         this.#status.invalidate();
         this.#screen.requestRender();
     }

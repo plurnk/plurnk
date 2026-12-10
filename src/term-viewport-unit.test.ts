@@ -1020,15 +1020,14 @@ test("{§cli-markdown-projection} {§cli-rendering}: TermSurface sorts done and 
         surface.upsertToolCall("1/1/2", "READ_OP_1_1_2");
         surface.archiveTurn();
 
-        // Turn 2: done emitted before note, kill, and an uncoordinated curation notice stays at the bottom
+        // Turn 2: done emitted before note, kill, and an uncoordinated curation notice stays buffered until archive
         surface.addResponse(renderModelReply("FINAL_DONE_1_2_1", 80, { op: "done", status: 200 }), "1/2/1", "done");
         surface.upsertToolCall("1/2/2", "NOTE_OP_1_2_2", true);
         surface.upsertToolCall("1/2/3", "KILL_OP_1_2_3");
         surface.upsertToolCall("notice-budget-exceeded-1", "📌 — curating context");
         assert.equal(surface.archiveTurn("2 turns · 1.2s"), true);
 
-        // Late-arriving same-loop op splices above loop 1's archived done; loop 2 op sorts after it
-        surface.upsertToolCall("1/2/4", "LATE_KILL_1_2_4");
+        // Post-archive slots append after archived done (never splicing above scrolled replies); loop 2 follows cleanly
         surface.upsertToolCall("2/1/1", "LOOP2_READ_2_1_1");
 
         // Loop 2: fail emitted before trailing note also sorts to the bottom of loop 2
@@ -1048,12 +1047,46 @@ test("{§cli-markdown-projection} {§cli-rendering}: TermSurface sorts done and 
         assert.ok(idx("READ_OP_1_1_2") < idx("NOTE_OP_1_2_2"));
         assert.ok(idx("NOTE_OP_1_2_2") < idx("KILL_OP_1_2_3"));
         assert.ok(idx("KILL_OP_1_2_3") < idx("curating context"));
-        assert.ok(idx("curating context") < idx("LATE_KILL_1_2_4"));
-        assert.ok(idx("LATE_KILL_1_2_4") < idx("FINAL_DONE_1_2_1"), "done stays below trailing note, kill, curation, and late same-loop op");
+        assert.ok(idx("curating context") < idx("FINAL_DONE_1_2_1"), "done stays below trailing note, kill, and curation");
         assert.match(out, /🐹 2 turns · 1\.2s/u, "loop summary rides the bottom-sorted done header");
         assert.ok(idx("FINAL_DONE_1_2_1") < idx("LOOP2_READ_2_1_1"), "loop 2 starts after loop 1 done");
         assert.ok(idx("LOOP2_READ_2_1_1") < idx("LOOP2_NOTE_2_1_3"));
         assert.ok(idx("LOOP2_NOTE_2_1_3") < idx("LOOP2_FAIL_2_1_2"), "fail stays below trailing same-loop note");
+    } finally {
+        surface.stop();
+    }
+});
+
+test("{§cli-markdown-projection} {§cli-rendering}: tall done reply buffered until archive triggers zero scrollback wipes on trailing ops (#332)", () => {
+    const term = new StubTerminal();
+    term.rows = 24;
+    const surface = new TermSurface(term);
+    surface.start();
+    try {
+        surface.renderNow();
+        const baselineWrites = term.writes.length;
+
+        const tallDoneBody = Array.from({ length: 40 }, (_, i) => `DONE_LINE_${String(i + 1)}`).join("\n");
+        surface.addResponse(renderModelReply(tallDoneBody, 80, { op: "done", status: 200 }), "1/2/1", "done");
+        surface.renderNow();
+        surface.upsertToolCall("1/2/2", "NOTE_AFTER_TALL_DONE", true);
+        surface.renderNow();
+        surface.upsertToolCall("1/2/3", "KILL_AFTER_TALL_DONE");
+        surface.renderNow();
+        assert.equal(surface.archiveTurn("2 turns · 1.2s"), true);
+        surface.renderNow();
+        surface.upsertToolCall("1/2/4", "POST_ARCHIVE_LATE_SLOT");
+        surface.renderNow();
+
+        const delta = term.writes.slice(baselineWrites).join("");
+        assert.equal(delta.includes("\x1b[3J"), false, "trailing ops and archiveTurn must never wipe scrollback (ESC[3J)");
+        assert.equal(delta.includes("\x1b[2J"), false, "trailing ops and archiveTurn must never full-clear screen (ESC[2J)");
+
+        const notePos = delta.lastIndexOf("NOTE_AFTER_TALL_DONE");
+        const killPos = delta.lastIndexOf("KILL_AFTER_TALL_DONE");
+        const headerPos = delta.lastIndexOf("2 turns · 1.2s");
+        const donePos = delta.lastIndexOf("DONE_LINE_40");
+        assert.ok(notePos >= 0 && killPos > notePos && headerPos > killPos && donePos > headerPos);
     } finally {
         surface.stop();
     }

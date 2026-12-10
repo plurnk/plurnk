@@ -8,9 +8,10 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { isLoopbackHost } from "@plurnk/plurnk-contracts";
-import { AcpClient } from "./acp-client.ts";
+import { AcpClient, type PrincipalCapabilities } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
+import { extractActionProblem } from "./presenter-formatters.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -89,22 +90,26 @@ export const resolveServiceCommand = (
     return { file: "plurnk-service", args: [...subcommandArgs] };
 };
 
+export interface ClientCliProblem {
+    readonly type: string;
+    readonly title: string;
+    readonly status: number;
+    readonly detail: string;
+    readonly diagnostic?: string;
+    readonly recovery?: string;
+    readonly retryable?: boolean;
+    readonly stage?: string;
+    readonly code?: string;
+    readonly requiredScopes?: readonly string[];
+    readonly capabilities?: Readonly<Record<string, unknown>>;
+}
+
 export class ClientCliError extends Error {
-    readonly problem: {
-        readonly type: string;
-        readonly title: string;
-        readonly status: number;
-        readonly detail: string;
-    };
+    readonly problem: ClientCliProblem;
     readonly exitCode: number;
 
     constructor(
-        problem: {
-            readonly type: string;
-            readonly title: string;
-            readonly status: number;
-            readonly detail: string;
-        },
+        problem: ClientCliProblem,
         exitCode = 1,
     ) {
         super(problem.detail);
@@ -113,6 +118,53 @@ export class ClientCliError extends Error {
         this.exitCode = exitCode;
     }
 }
+
+/**
+ * {§cli-problems-and-notices} {§cli-repl-mode} Formats the terminal Problem emitted when
+ * `initialize` `_meta.plurnk.policy.capabilities.acp === false`, stating the principal's
+ * reflected capabilities and recovery without offering session affordances or retrying.
+ */
+export const createNoSessionAuthorityProblem = (
+    capabilities: PrincipalCapabilities,
+): ClientCliProblem => {
+    const filesSummary =
+        capabilities.files === "write"
+            ? "files: read-write"
+            : capabilities.files === "read"
+              ? "files: read-only"
+              : capabilities.files === "none"
+                ? "files: none"
+                : null;
+    const capabilitySummary =
+        filesSummary !== null ? `${filesSummary}, sessions: none` : "sessions: none";
+    return {
+        type: "https://problems.plurnk.xyz/client/insufficient-scope",
+        title: "Insufficient scope",
+        status: 403,
+        detail: `Terminal sessions require full ACP authority (\`acp\`); this credential is limited to ${capabilitySummary}.`,
+        recovery:
+            "Present a full-authority `acp` bearer token (for example via `plurnk login`) to start terminal sessions.",
+        stage: "authorization",
+        requiredScopes: ["acp"],
+        retryable: false,
+        capabilities: {
+            acp: false,
+            ...(capabilities.files !== undefined ? { files: capabilities.files } : {}),
+        },
+    };
+};
+
+/**
+ * {§cli-problems-and-notices} {§cli-repl-mode} Refuses session-centric terminal workflows
+ * before dispatching any session RPC when the connected principal's reflected policy reports
+ * `capabilities.acp === false`. Absent `capabilities` or `acp !== false` is a no-op.
+ */
+export const assertSessionAuthority = (client: Pick<AcpClient, "principalCapabilities">): void => {
+    const capabilities = client.principalCapabilities;
+    if (capabilities?.acp === false) {
+        throw new ClientCliError(createNoSessionAuthorityProblem(capabilities), 1);
+    }
+};
 
 const isServiceCommandAvailable = (
     cmd: { readonly file: string; readonly args: string[] },
@@ -162,6 +214,16 @@ const isServiceStartingError = (err: unknown): boolean => {
         return true;
     }
     return false;
+};
+
+const isDaemonHttpRejection = (err: unknown): boolean => {
+    if (err === null || typeof err !== "object") return false;
+    const rec = err as { readonly status?: unknown };
+    if (typeof rec.status === "number" && rec.status >= 400 && rec.status < 600) {
+        return true;
+    }
+    const extracted = extractActionProblem(err);
+    return extracted !== null && extracted.status >= 400 && extracted.status < 600;
 };
 
 const notInstalledError = (): ClientCliError =>
@@ -229,6 +291,10 @@ export const ensureDaemonConnected = async (client: AcpClient, options: CliCommo
             firstErr = lastStartingErr;
         }
 
+        if (isDaemonHttpRejection(firstErr)) {
+            throw firstErr;
+        }
+
         if (!canAutostart) {
             const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
             if (/fetch failed|ECONNREFUSED|EADDRNOTAVAIL|connect/iu.test(msg)) {
@@ -292,6 +358,9 @@ export const ensureDaemonConnected = async (client: AcpClient, options: CliCommo
             await client.connect();
             return;
         } catch (err) {
+            if (!isServiceStartingError(err) && isDaemonHttpRejection(err)) {
+                throw err;
+            }
             lastError = err;
         }
     }
@@ -424,6 +493,7 @@ export const openCliSession = async (
     onLiveUpdate?: (update: SessionUpdate, session: AcpSession) => void,
     replayHistory = false,
 ): Promise<AcpSession> => {
+    assertSessionAuthority(client);
     let session: AcpSession | null = null;
     const bufferedNotifications: { readonly sessionId: string; readonly update: SessionUpdate }[] = [];
     const seenStartupNotices = new Set<string>();

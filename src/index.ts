@@ -2,6 +2,8 @@ export {
     AcpClient,
     classifyPreFlightDisconnect,
     ElicitationGateController,
+    extractPrincipalCapabilities,
+    isForbiddenError,
     MemoryAcpCookieStore,
     normalizeAcpUrl,
     PermissionGateController,
@@ -10,6 +12,7 @@ export {
     type AcpClientOptions,
     type ElicitationRequestHandler,
     type PermissionRequestHandler,
+    type PrincipalCapabilities,
     type QuotaStatusUpdateHandler,
     type ScheduleActionInput,
     type ScheduledStepReceipt,
@@ -32,6 +35,11 @@ export {
     type AcpUsageSnapshot,
     type MetaRecord,
 } from "./acp-session.ts";
+export {
+    extractActionProblem,
+    formatActionErrorDetail,
+    type ExtractedActionProblem,
+} from "./presenter-formatters.ts";
 export {
     lifecycleGlyphFor,
     operationGlyphFor,

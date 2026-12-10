@@ -8,11 +8,14 @@ import {
 import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText, type AcpMessageItem } from "./acp-session.ts";
 import {
+    assertSessionAuthority,
     ClientCliError,
+    createNoSessionAuthorityProblem,
     ensureDaemonConnected,
     openCliSession,
     resolveServiceCommand,
     type CliCommonOptions,
+    type ClientCliProblem,
 } from "./cli-connection.ts";
 import {
     createCliElicitationHandler,
@@ -65,9 +68,11 @@ import { runReplSession } from "./repl-session.ts";
 import { runTermViewport } from "./term-viewport.ts";
 
 export {
+    assertSessionAuthority,
     ClientCliError,
     createCliElicitationHandler,
     createCliPermissionHandler,
+    createNoSessionAuthorityProblem,
     downloadShareToPath,
     ensureDaemonConnected,
     formatConfigOption,
@@ -108,6 +113,7 @@ export {
     SHARE_UNREDACTED_NOTICE,
     type CliCommonOptions,
     type CliPermissionHandlerOptions,
+    type ClientCliProblem,
     type ClientStreams,
 };
 
@@ -189,6 +195,7 @@ export const runCliPrompt = async (
 
     try {
         await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
         let promptDispatched = false;
         let reasoningOpenOnLine = false;
         let turnSettled = false;

@@ -9,17 +9,86 @@ import {
     SessionUpdate,
     ToolCallContent,
     type ClientConnection,
+    type InitializeResponse,
     type UpdateSessionNotification,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
-    classifyPreFlightDisconnect,
+    classifyPreFlightDisconnect as baseClassifyPreFlightDisconnect,
     normalizeAcpUrl,
     toAcpWebSocketUrl,
 } from "@plurnk/plurnk-acp/client";
+import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpSession } from "./acp-session.ts";
 import type Credential from "./credential.ts";
+import { extractActionProblem } from "./presenter-formatters.ts";
 
-export { classifyPreFlightDisconnect, normalizeAcpUrl, toAcpWebSocketUrl };
+export { normalizeAcpUrl, toAcpWebSocketUrl };
+
+/**
+ * {§cli-problems-and-notices} Optional principal capability ceiling reflected in `initialize`
+ * `_meta.plurnk.policy.capabilities`. Read strictly as optional so absent fields preserve full authority.
+ */
+export interface PrincipalCapabilities {
+    readonly acp?: boolean;
+    readonly files?: "none" | "read" | "write";
+}
+
+/**
+ * {§cli-problems-and-notices} Reads optional `_meta.plurnk.policy.capabilities` from an ACP
+ * `initialize` response; returns `undefined` when absent or empty.
+ */
+export const extractPrincipalCapabilities = (
+    initResponse: InitializeResponse | null | undefined,
+): PrincipalCapabilities | undefined => {
+    const meta = initResponse?._meta;
+    if (!isRecord(meta)) return undefined;
+    const plurnk = meta.plurnk;
+    if (!isRecord(plurnk)) return undefined;
+    const policy = plurnk.policy;
+    if (!isRecord(policy)) return undefined;
+    const raw = policy.capabilities;
+    if (!isRecord(raw)) return undefined;
+    const acp = typeof raw.acp === "boolean" ? raw.acp : undefined;
+    const files =
+        raw.files === "none" || raw.files === "read" || raw.files === "write"
+            ? raw.files
+            : undefined;
+    if (acp === undefined && files === undefined) return undefined;
+    return {
+        ...(acp !== undefined ? { acp } : {}),
+        ...(files !== undefined ? { files } : {}),
+    };
+};
+
+/**
+ * {§cli-problems-and-notices} Returns true when an HTTP or JSON-RPC error represents an
+ * authorization refusal (`403`, e.g. `insufficient_scope`, `capability-scope-missing`,
+ * `capability-scope-malformed`) that must terminate immediately without retry or `401` refresh.
+ */
+export const isForbiddenError = (err: unknown): boolean => {
+    if (!isRecord(err)) return false;
+    if (err.status === 403) return true;
+    const dataRec = isRecord(err.data) ? err.data : undefined;
+    if (dataRec?.status === 403) return true;
+    const extracted = extractActionProblem(err);
+    return extracted !== null && extracted.status === 403;
+};
+
+/**
+ * {§cli-problems-and-notices} {§cli-conformance} Wraps `@plurnk/plurnk-acp/client`'s
+ * pre-flight classifier so HTTP/JSON-RPC `403` authorization refusals never classify as
+ * stale connections or trigger credential invalidation/reconnect loops even when the HTTP
+ * transport aborts the connection signal on `403`.
+ */
+export const classifyPreFlightDisconnect = (
+    err: unknown,
+    connSignal?: AbortSignal,
+): { readonly staleConnection: boolean; readonly credentialInvalid: boolean } => {
+    if (isForbiddenError(err)) {
+        return { staleConnection: false, credentialInvalid: false };
+    }
+    return baseClassifyPreFlightDisconnect(err, connSignal);
+};
 
 const readPackageClientVersion = (): string => {
     try {

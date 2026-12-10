@@ -9,6 +9,7 @@ import type { AcpSession } from "./acp-session.ts";
 import { resolveLearnCommand } from "./commands.ts";
 import {
     buildPromptBlocks,
+    extractActionProblem,
     extractOpenPaths,
     formatActionErrorDetail,
     formatExecResultLine,
@@ -186,11 +187,15 @@ export const dispatchReplSubmission = async (
             })
             .catch((err) => {
                 state.currentLifecycle = "failed";
+                const extracted = extractActionProblem(err);
                 writeErrorJsonl(streams.stderr, {
                     type: "https://problems.plurnk.xyz/client/prompt-failed",
-                    title: "Prompt failed",
-                    status: 500,
-                    detail: err instanceof Error ? err.message : String(err),
+                    title: extracted?.title ?? "Prompt failed",
+                    status: extracted?.status ?? 500,
+                    detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+                    ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                    ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                    ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
                 });
             });
         return "continue";
@@ -338,11 +343,15 @@ export const dispatchReplSubmission = async (
                 streams.stdout.write(out.endsWith("\n") ? out : `${out}\n`);
             }
         } catch (err) {
+            const extracted = extractActionProblem(err);
             writeErrorJsonl(streams.stderr, {
                 type: "https://problems.plurnk.xyz/client/exec-failed",
-                title: "Execution failed",
-                status: 500,
-                detail: formatActionErrorDetail(err),
+                title: extracted?.title ?? "Execution failed",
+                status: extracted?.status ?? 500,
+                detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+                ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
             });
         }
         return "continue";
@@ -359,11 +368,15 @@ export const dispatchReplSubmission = async (
                 streams.stdout.write(out.endsWith("\n") ? out : `${out}\n`);
             }
         } catch (err) {
+            const extracted = extractActionProblem(err);
             writeErrorJsonl(streams.stderr, {
                 type: "https://problems.plurnk.xyz/client/exec-failed",
-                title: "Execution failed",
-                status: 500,
-                detail: formatActionErrorDetail(err),
+                title: extracted?.title ?? "Execution failed",
+                status: extracted?.status ?? 500,
+                detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+                ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
             });
         }
         return "continue";
@@ -386,11 +399,15 @@ export const dispatchReplSubmission = async (
                 },
             })
             .catch((err) => {
+                const extracted = extractActionProblem(err);
                 writeErrorJsonl(streams.stderr, {
                     type: "https://problems.plurnk.xyz/client/prompt-failed",
-                    title: "Prompt failed",
-                    status: 500,
-                    detail: err instanceof Error ? err.message : String(err),
+                    title: extracted?.title ?? "Prompt failed",
+                    status: extracted?.status ?? 500,
+                    detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+                    ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                    ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                    ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
                 });
             });
         return "continue";
@@ -518,11 +535,15 @@ export const runReplInputLoop = async (ctx: ReplDispatchContext): Promise<number
                     }
                 })
                 .catch((err) => {
+                    const extracted = extractActionProblem(err);
                     writeErrorJsonl(streams.stderr, {
                         type: "https://problems.plurnk.xyz/client/command-failed",
-                        title: "Command failed",
-                        status: 500,
-                        detail: formatActionErrorDetail(err),
+                        title: extracted?.title ?? "Command failed",
+                        status: extracted?.status ?? 500,
+                        detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
+                        ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
+                        ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
+                        ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
                     });
                 });
         };

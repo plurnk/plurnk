@@ -103,6 +103,9 @@ const readShareProblem = async (res: Response): Promise<ClientCliError> => {
         parsed = null;
     }
     const rec = isRecord(parsed) ? parsed : undefined;
+    const requiredScopes = Array.isArray(rec?.requiredScopes)
+        ? rec.requiredScopes.filter((s): s is string => typeof s === "string" && s.length > 0)
+        : undefined;
     return new ClientCliError(
         {
             type:
@@ -118,6 +121,15 @@ const readShareProblem = async (res: Response): Promise<ClientCliError> => {
                 typeof rec?.detail === "string"
                     ? rec.detail
                     : `Share request failed with HTTP ${String(res.status)}${res.statusText ? ` ${res.statusText}` : ""}.`,
+            ...(typeof rec?.diagnostic === "string" && rec.diagnostic.trim().length > 0
+                ? { diagnostic: rec.diagnostic.trim() }
+                : {}),
+            ...(typeof rec?.recovery === "string" && rec.recovery.trim().length > 0
+                ? { recovery: rec.recovery.trim() }
+                : {}),
+            ...(typeof rec?.retryable === "boolean" ? { retryable: rec.retryable } : {}),
+            ...(typeof rec?.stage === "string" && rec.stage.length > 0 ? { stage: rec.stage } : {}),
+            ...(requiredScopes !== undefined && requiredScopes.length > 0 ? { requiredScopes } : {}),
         },
         1,
     );

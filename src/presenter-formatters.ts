@@ -1,7 +1,7 @@
 // Pure formatting, glyph resolution, and receipt-extraction helpers for SessionPresenter
 // ({§cli-rendering}, {§cli-session-status}, {§cli-model-selection}).
 
-import { extractActor } from "@plurnk/plurnk-contracts";
+import { extractActor, isRecord } from "@plurnk/plurnk-contracts";
 
 export const OPERATION_GLYPH_MAP: Readonly<Record<string, string>> = {
     note: "🗒️",
@@ -335,37 +335,134 @@ export const extractCoordinateSeqs = (
     };
 };
 
+export interface ExtractedActionProblem {
+    readonly type: string;
+    readonly title: string;
+    readonly status: number;
+    readonly detail: string;
+    readonly diagnostic?: string;
+    readonly recovery?: string;
+    readonly retryable?: boolean;
+    readonly stage?: string;
+    readonly code?: string;
+    readonly requiredScopes?: readonly string[];
+    readonly capabilities?: Readonly<Record<string, unknown>>;
+}
+
+const parseJsonRecord = (raw: unknown): Record<string, unknown> | undefined => {
+    if (isRecord(raw)) return raw;
+    if (typeof raw !== "string") return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("{")) return undefined;
+    try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return isRecord(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+const looksLikeProblemRecord = (rec: Record<string, unknown> | undefined): boolean =>
+    rec !== undefined &&
+    (typeof rec.type === "string" || typeof rec.detail === "string" || typeof rec.title === "string");
+
+const extractProblemRecord = (err: unknown, depth = 0): Record<string, unknown> | undefined => {
+    if (!isRecord(err)) return undefined;
+    if (isRecord(err.problem)) {
+        return err.problem;
+    }
+    const dataRec = isRecord(err.data) ? err.data : undefined;
+    if (dataRec !== undefined) {
+        if (isRecord(dataRec.problem)) {
+            return dataRec.problem;
+        }
+        if (looksLikeProblemRecord(dataRec)) {
+            return dataRec;
+        }
+        const parsedDataBody = parseJsonRecord(dataRec.body);
+        if (parsedDataBody !== undefined && looksLikeProblemRecord(parsedDataBody)) {
+            return parsedDataBody;
+        }
+    }
+    const parsedBody = parseJsonRecord(err.body);
+    if (parsedBody !== undefined && looksLikeProblemRecord(parsedBody)) {
+        return parsedBody;
+    }
+    if (looksLikeProblemRecord(err)) {
+        return err;
+    }
+    if (depth < 1 && err.cause !== undefined) {
+        return extractProblemRecord(err.cause, depth + 1);
+    }
+    return undefined;
+};
+
+/**
+ * {§cli-problems-and-notices} Extracts a structured RFC 9457 ProblemDetails record from
+ * a `ClientCliError`, ACP JSON-RPC `RequestError`, HTTP `HttpResponseError` (including JSON `body`),
+ * or raw Problem object, preserving `detail`, `diagnostic`, `recovery`, and authorization fields.
+ */
+export const extractActionProblem = (err: unknown): ExtractedActionProblem | null => {
+    const prob = extractProblemRecord(err);
+    if (prob === undefined) return null;
+    const rec = isRecord(err) ? err : undefined;
+    const dataRec = rec !== undefined && isRecord(rec.data) ? rec.data : undefined;
+    const hasProblemIdentity =
+        typeof prob.type === "string" ||
+        typeof prob.status === "number" ||
+        typeof prob.detail === "string" ||
+        typeof prob.title === "string";
+    if (!hasProblemIdentity) return null;
+
+    const status =
+        typeof prob.status === "number"
+            ? prob.status
+            : typeof dataRec?.status === "number"
+              ? dataRec.status
+              : typeof rec?.status === "number"
+                ? rec.status
+                : 500;
+    const cleanDetail = typeof prob.detail === "string" ? prob.detail.trim() : "";
+    const cleanTitle = typeof prob.title === "string" ? prob.title.trim() : "";
+    const cleanMessage = typeof rec?.message === "string" ? rec.message.trim() : "";
+    const detail =
+        cleanDetail.length > 0
+            ? cleanDetail
+            : cleanTitle.length > 0
+              ? cleanTitle
+              : cleanMessage.length > 0
+                ? cleanMessage
+                : `Request failed (HTTP ${String(status)}).`;
+    const diagnostic =
+        typeof prob.diagnostic === "string" && prob.diagnostic.trim().length > 0
+            ? prob.diagnostic.trim()
+            : undefined;
+    const recovery =
+        typeof prob.recovery === "string" && prob.recovery.trim().length > 0
+            ? prob.recovery.trim()
+            : undefined;
+    const requiredScopes = Array.isArray(prob.requiredScopes)
+        ? prob.requiredScopes.filter((s): s is string => typeof s === "string" && s.length > 0)
+        : undefined;
+
+    return {
+        type: typeof prob.type === "string" ? prob.type : "https://problems.plurnk.xyz/client/error",
+        title: cleanTitle.length > 0 ? cleanTitle : "Request failed",
+        status,
+        detail,
+        ...(diagnostic !== undefined ? { diagnostic } : {}),
+        ...(recovery !== undefined ? { recovery } : {}),
+        ...(typeof prob.retryable === "boolean" ? { retryable: prob.retryable } : {}),
+        ...(typeof prob.stage === "string" && prob.stage.length > 0 ? { stage: prob.stage } : {}),
+        ...(typeof prob.code === "string" && prob.code.length > 0 ? { code: prob.code } : {}),
+        ...(requiredScopes !== undefined && requiredScopes.length > 0 ? { requiredScopes } : {}),
+        ...(isRecord(prob.capabilities) ? { capabilities: prob.capabilities } : {}),
+    };
+};
+
 export const formatActionErrorDetail = (err: unknown): string => {
-    const rec =
-        err !== null && typeof err === "object"
-            ? (err as {
-                  readonly type?: unknown;
-                  readonly title?: unknown;
-                  readonly detail?: unknown;
-                  readonly diagnostic?: unknown;
-                  readonly recovery?: unknown;
-                  readonly message?: unknown;
-                  readonly problem?: unknown;
-                  readonly data?: unknown;
-              })
-            : undefined;
-    const dataRec =
-        rec?.data !== null && typeof rec?.data === "object"
-            ? (rec.data as Record<string, unknown>)
-            : undefined;
-    const nestedProblem =
-        rec?.problem !== null && typeof rec?.problem === "object"
-            ? (rec.problem as Record<string, unknown>)
-            : dataRec?.problem !== null && typeof dataRec?.problem === "object"
-              ? (dataRec.problem as Record<string, unknown>)
-              : dataRec !== undefined
-                ? dataRec
-                : rec !== undefined &&
-                    (typeof rec.type === "string" ||
-                        typeof rec.detail === "string" ||
-                        typeof rec.title === "string")
-                  ? (rec as Record<string, unknown>)
-                  : undefined;
+    const rec = isRecord(err) ? err : undefined;
+    const nestedProblem = extractProblemRecord(err);
     const cleanDetail =
         typeof nestedProblem?.detail === "string" ? nestedProblem.detail.trim() : "";
     const cleanMessage =

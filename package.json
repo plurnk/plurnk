@@ -60,7 +60,7 @@
     },
     "devDependencies": {
         "@plurnk/plurnk-spec-check": "^0.3.0",
-        "@types/node": "^26.6.11",
+        "@types/node": "^26.6.12",
         "@xterm/headless": "^6.0.0",
         "node-pty": "^1.1.0",
         "typescript": "^7.0.2"
@@ -72,8 +72,8 @@
         "protobufjs@7.6.6": false
     },
     "dependencies": {
-        "@agentclientprotocol/sdk": "^2.13.2",
-        "@earendil-works/pi-tui": "1.9.0",
+        "@agentclientprotocol/sdk": "^2.15.0",
+        "@earendil-works/pi-tui": "1.10.0",
         "@plurnk/plurnk-acp": "^5.4.2",
         "@plurnk/plurnk-contracts": "^12.4.0",
         "beautiful-mermaid": "^1.1.3",

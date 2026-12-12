@@ -32,6 +32,8 @@ import {
     type RequestPermissionResponse,
     type ResumeSessionRequest,
     type ResumeSessionResponse,
+    type RewindSessionRequest,
+    type RewindSessionResponse,
     type SessionConfigValueId,
     type SessionOptionsRequest,
     type SessionOptionsResponse,
@@ -657,6 +659,16 @@ export class AcpClient {
     async setSessionTitle(sessionId: string, title: string): Promise<SetSessionTitleResponse> {
         return await this.#withAutoReconnect((conn) =>
             conn.agent.request(methods.agent.session.setTitle, { sessionId, title }),
+        );
+    }
+
+    async rewindSession(
+        sessionId: string,
+        cursorId: string,
+        extra?: Omit<RewindSessionRequest, "sessionId" | "cursorId">,
+    ): Promise<RewindSessionResponse | void> {
+        return await this.#withAutoReconnect((conn) =>
+            conn.agent.request(methods.agent.session.rewind, { sessionId, cursorId, ...extra }),
         );
     }
 

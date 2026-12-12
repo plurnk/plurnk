@@ -298,14 +298,18 @@ export const projectUsageUpdate = (
         (update._meta as { plurnk?: { budget?: unknown } }).plurnk?.budget !== null;
     ingestPresenterMeta(state, internals, update._meta as MetaRecord | undefined);
     if (!hasMetaBudget) {
-        state.curationWeight = update.used;
-        state.curationBudget = update.size;
-    } else {
-        if (state.contextTokens === null && state.curationWeight === 0) {
-            state.curationWeight = update.used;
+        if (update.used !== undefined) {
+            state.curationWeight = update.used ?? 0;
         }
-        if (state.contextCapacity === null && state.curationBudget === 0) {
-            state.curationBudget = update.size;
+        if (update.size !== undefined) {
+            state.curationBudget = update.size ?? 0;
+        }
+    } else {
+        if (state.contextTokens === null && state.curationWeight === 0 && update.used !== undefined) {
+            state.curationWeight = update.used ?? 0;
+        }
+        if (state.contextCapacity === null && state.curationBudget === 0 && update.size !== undefined) {
+            state.curationBudget = update.size ?? 0;
         }
     }
     const hasMetaSpend =

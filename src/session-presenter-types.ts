@@ -41,6 +41,7 @@ export const SESSION_UPDATE_GUARDS = {
     isReplayComplete: true,
     isPromptSuggestionsUpdate: true,
     isCursorUpdate: true,
+    isSessionRewound: true,
     isCustom: true,
 } as const satisfies Record<keyof typeof SessionUpdate, true>;
 

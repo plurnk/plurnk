@@ -761,6 +761,10 @@
         "posture": "native",
         "evidence": ["src/acp-session.ts — AcpSession.fork"]
       },
+      "session/rewind": {
+        "posture": "native",
+        "evidence": ["src/acp-client.ts — AcpClient.rewindSession"]
+      },
       "session/list": {
         "posture": "native",
         "evidence": ["src/acp-client.ts — AcpClient.listSessions"]
@@ -972,6 +976,13 @@
         "evidence": [
           "src/acp-session.ts — AcpSession.applyUpdate cursor_update anchor and capabilities sync",
           "src/acp-client.ts — AcpClient.forkSession cursorId forwarding"
+        ]
+      },
+      "isSessionRewound": {
+        "posture": "native",
+        "evidence": [
+          "src/acp-session.ts — AcpSession.applyUpdate session_rewound history and cursor truncation",
+          "src/session-presenter.ts — SessionPresenter.apply session_rewound history reset"
         ]
       },
       "isCustom": {

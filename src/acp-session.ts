@@ -636,10 +636,12 @@ export class AcpSession {
                 this.title = update.title;
             }
         } else if (SessionUpdate.isUsageUpdate(update)) {
+            const prevUsed = this.usage?.used ?? 0;
+            const prevSize = this.usage?.size ?? 0;
             this.usage = {
                 ...(this.usage ?? {}),
-                used: update.used,
-                size: update.size,
+                used: update.used === undefined ? prevUsed : (update.used ?? 0),
+                size: update.size === undefined ? prevSize : (update.size ?? 0),
                 ...(update.cost !== undefined ? { cost: update.cost } : {}),
                 meta: patchMeta(this.usage?.meta, update._meta),
             };
@@ -700,6 +702,77 @@ export class AcpSession {
                     cursor.capabilities = update.capabilities;
                 }
                 cursor.meta = patchMeta(cursor.meta, update._meta);
+            }
+        } else if (SessionUpdate.isSessionRewound(update)) {
+            this.#activeStreamMessage = null;
+            const cursor = this.cursors.get(update.cursorId);
+            this.cursors.delete(update.cursorId);
+            if (cursor) {
+                const anchor = cursor.anchor;
+                let anchorIndex = -1;
+                if (
+                    (anchor.type === "user_message" ||
+                        anchor.type === "agent_message" ||
+                        anchor.type === "agent_thought") &&
+                    "messageId" in anchor &&
+                    typeof anchor.messageId === "string"
+                ) {
+                    anchorIndex = this.items.findIndex(
+                        (item) =>
+                            (item.kind === "user_message" ||
+                                item.kind === "agent_message" ||
+                                item.kind === "agent_thought") &&
+                            item.id === anchor.messageId,
+                    );
+                } else if (
+                    anchor.type === "tool_call" &&
+                    "toolCallId" in anchor &&
+                    typeof anchor.toolCallId === "string"
+                ) {
+                    anchorIndex = this.items.findIndex(
+                        (item) => item.kind === "tool_call" && item.toolCallId === anchor.toolCallId,
+                    );
+                }
+                if (anchorIndex !== -1) {
+                    const position = "position" in anchor ? anchor.position : "after";
+                    const keepCount = position === "before" ? anchorIndex : anchorIndex + 1;
+                    const removedItems = this.items.splice(keepCount);
+                    const removedMessageIds = new Set<string>();
+                    const removedToolCallIds = new Set<string>();
+                    for (const item of removedItems) {
+                        if (item.kind === "tool_call") {
+                            this.toolCalls.delete(item.toolCallId);
+                            removedToolCallIds.add(item.toolCallId);
+                        } else if (item.kind === "terminal") {
+                            this.terminals.delete(item.terminalId);
+                        } else if (item.kind === "subagent") {
+                            this.subagents.delete(item.sessionId);
+                        } else if (
+                            (item.kind === "user_message" ||
+                                item.kind === "agent_message" ||
+                                item.kind === "agent_thought") &&
+                            typeof item.id === "string"
+                        ) {
+                            removedMessageIds.add(item.id);
+                        }
+                    }
+                    for (const [cid, candidate] of this.cursors) {
+                        const candAnchor = candidate.anchor;
+                        if (
+                            "messageId" in candAnchor &&
+                            typeof candAnchor.messageId === "string" &&
+                            removedMessageIds.has(candAnchor.messageId)
+                        ) {
+                            this.cursors.delete(cid);
+                        } else if (
+                            "toolCallId" in candAnchor &&
+                            typeof candAnchor.toolCallId === "string" &&
+                            removedToolCallIds.has(candAnchor.toolCallId)
+                        ) {
+                            this.cursors.delete(cid);
+                        }
+                    }
+                }
             }
         } else if (SessionUpdate.isStateUpdate(update)) {
             this.#activeStreamMessage = null;

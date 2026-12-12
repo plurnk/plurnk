@@ -278,7 +278,10 @@ export class SessionPresenter {
             return frames;
         }
 
-        if (SessionUpdate.isCursorUpdate(update)) {
+        if (SessionUpdate.isCursorUpdate(update) || SessionUpdate.isSessionRewound(update)) {
+            if (SessionUpdate.isSessionRewound(update)) {
+                this.resetSessionHistory();
+            }
             return frames;
         }
 

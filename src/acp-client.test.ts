@@ -1304,6 +1304,47 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
             meta: { turn: 1, extra: true },
         });
         session.applyUpdate({
+            sessionUpdate: "usage_update",
+            used: 400,
+            size: 2000,
+        });
+        session.applyUpdate({
+            sessionUpdate: "usage_update",
+            size: null,
+        });
+        assert.equal(session.usage?.used, 400);
+        assert.equal(session.usage?.size, 0);
+        const preRewindItemsCount = session.items.length;
+        session.applyUpdate({
+            sessionUpdate: "agent_message",
+            messageId: "rewind:anchor",
+            content: [{ type: "text", text: "Checkpoint" }],
+        });
+        session.applyUpdate({
+            sessionUpdate: "cursor_update",
+            cursorId: "after:rewind:anchor",
+            anchor: { type: "agent_message", messageId: "rewind:anchor", position: "after" },
+            capabilities: { rewind: {} },
+        });
+        session.applyUpdate({
+            sessionUpdate: "agent_message",
+            messageId: "rewind:discarded",
+            content: [{ type: "text", text: "Discarded future" }],
+        });
+        session.applyUpdate({
+            sessionUpdate: "cursor_update",
+            cursorId: "after:rewind:discarded",
+            anchor: { type: "agent_message", messageId: "rewind:discarded", position: "after" },
+        });
+        session.applyUpdate({
+            sessionUpdate: "session_rewound",
+            cursorId: "after:rewind:anchor",
+        });
+        assert.equal(session.items.length, preRewindItemsCount + 1);
+        assert.equal(session.lastAgentMessageText(), "Checkpoint");
+        assert.equal(session.cursors.has("after:rewind:anchor"), false);
+        assert.equal(session.cursors.has("after:rewind:discarded"), false);
+        session.applyUpdate({
             sessionUpdate: "state_update",
             state: "running",
             background: [{ type: "terminal", terminalId: "term:9" }],

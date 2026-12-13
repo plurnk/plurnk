@@ -216,14 +216,6 @@ const createMockAcpServer = async () => {
                         ],
                     };
                 }
-                if (params.kind === "session.rollback") {
-                    return {
-                        to: String(params.params?.to ?? ""),
-                        restored: ["src/index.ts"],
-                        skipped: [],
-                        stopped: null,
-                    };
-                }
                 if (params.kind === "session.env.replace") {
                     const alias = params.params?.alias;
                     const value = params.params?.value;
@@ -316,6 +308,24 @@ const createMockAcpServer = async () => {
                 return { ok: true };
             },
         )
+        .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "session_rewound",
+                    cursorId: params.cursorId,
+                },
+            });
+            return {
+                _meta: {
+                    plurnk: {
+                        restored: [{ coordinate: "1/1/2", path: "src/index.ts", action: "update" }],
+                        skipped: [],
+                        stopped: null,
+                    },
+                },
+            };
+        })
         .onRequest(methods.agent.session.new, async ({ params }) => {
             const name = (params._meta as any)?.plurnk?.name ?? "session-1";
             const sessionId = `1#${name}`;
@@ -986,7 +996,10 @@ test("{§cli-subcommands} {§cli-configuration-source}: CLI subcommands and Func
         );
         assert.equal(schedBlockedRes.status, 1, `expected exit 1 on 409 already-done, got ${schedBlockedRes.status}`);
         assert.match(schedBlockedRes.stderr, /already done/);
-        assert.match(schedBlockedRes.stderr, /plurnk schedule reopen deploy-macro/);
+        assert.match(
+            schedBlockedRes.stderr,
+            /Reopen 'deploy-macro' or set its rule to "manual" to run it again\./,
+        );
 
         const schedReopenRes = await runCli(
             ["schedule", "reopen", "deploy-macro"],
@@ -1134,8 +1147,11 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
         await waitStdout((l) => l === 'OP_EXEC_OK: plurnk.sh({"command":"echo hi"})');
         replChild.stdin!.write("plurnk.read(BAD_SYNTAX)\n");
         await waitStdout((l) => l === "OP_EXEC_PROBLEM: invalid statement");
-        replChild.stdin!.write("/rollback 1/1/1\n");
-        await waitStdout((l) => l.includes('"to":"1/1/1"') && l.includes('"restored":["src/index.ts"]'));
+        replChild.stdin!.write("/rewind 1/1/1\n");
+        await waitStdout((l) => l === "rewound: after:1/1/1 (restored 1)");
+        await waitEvent(
+            (e) => e.sessionUpdate === "session_rewound" && e.cursorId === "after:1/1/1",
+        );
 
         // Bracketed paste multiline submission on fd 0 -> single prompt with preserved newlines
         replChild.stdin!.write("\x1b[200~Bracketed line 1\nBracketed line 2\x1b[201~\n");

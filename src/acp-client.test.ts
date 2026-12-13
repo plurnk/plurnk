@@ -1230,6 +1230,7 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
             session: {
                 commands: { skill: {} },
                 promptSuggestions: {},
+                rewind: {},
             },
         });
 
@@ -1387,6 +1388,37 @@ test("{§cli-conformance} {§cli-output-channels} {§cli-interactive-command-dis
                 { value: "Summarize diff", description: "suggested prompt" },
             ],
         });
+
+        const rewindCompletion = await completeInput(
+            "/rewind after:",
+            {
+                cwd: "/tmp",
+                getProjectRoot: () => "/tmp",
+                getCursors: () => ["before:1/1/1", "after:1/1/1", "after:1/2/1"],
+            },
+        );
+        assert.deepEqual(rewindCompletion, {
+            prefix: "after:",
+            suggestions: [
+                { value: "after:1/1/1", description: "session cursor", lcp: "after:1/" },
+                { value: "after:1/2/1", description: "session cursor" },
+            ],
+        });
+        const rootReCompletion = await completeInput("/re", {
+            cwd: "/tmp",
+            getProjectRoot: () => "/tmp",
+        });
+        assert.ok(rootReCompletion.suggestions.some((s) => s.value === "/rewind"));
+        const retiredCompletion = await completeInput("/ro", {
+            cwd: "/tmp",
+            getProjectRoot: () => "/tmp",
+        });
+        assert.deepEqual(retiredCompletion.suggestions, []);
+        const helpRewindCompletion = await completeInput("/help rew", {
+            cwd: "/tmp",
+            getProjectRoot: () => "/tmp",
+        });
+        assert.deepEqual(helpRewindCompletion.suggestions.map((s) => s.value), ["rewind"]);
     } finally {
         client.close();
         await acpServer.close();
@@ -1400,7 +1432,7 @@ test("{§cli-conformance} {§cli-sessions-topology} {§cli-session-status}: AcpC
         readonly version: string;
     };
     const sseResponses = new Set<http.ServerResponse>();
-    const observedClientInfos: Array<{ name?: string; version?: string }> = [];
+    const observedClientInfos: Array<{ name?: string; version?: string; rewindCap?: unknown }> = [];
     const observedResumeRequests: Array<Record<string, unknown>> = [];
     const observedForkRequests: Array<Record<string, unknown>> = [];
     let promptTurn = 0;
@@ -1410,7 +1442,9 @@ test("{§cli-conformance} {§cli-sessions-topology} {§cli-session-status}: AcpC
             observedClientInfos.push({
                 name: params.info?.name,
                 version: params.info?.version,
+                rewindCap: params.capabilities?.session?.rewind,
             });
+            assert.deepEqual(params.capabilities?.session?.rewind, {});
             return {
                 protocolVersion: PROTOCOL_VERSION,
                 info: { name: "@plurnk/plurnk-service", version: "6.0.0" },

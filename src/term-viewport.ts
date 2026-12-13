@@ -226,6 +226,8 @@ export const runTermViewport = async (
         cachedWorkspaces: [],
         cachedSkills: [],
         cachedAvailableCommands: [],
+        cachedCursors: [],
+        lastRewoundCursorId: null,
         currentPersona:
             options.persona !== undefined && options.persona.length > 0 && options.persona !== "none"
                 ? options.persona

@@ -343,7 +343,7 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewpo
             title: "Schedule already done",
             status: 409,
             detail: "Schedule 'done-job' is already done.",
-            recovery: "/schedule reopen done-job",
+            recovery: 'Reopen \'done-job\' or set its rule to "manual" to run it again.',
         })}\n${JSON.stringify({
             sessionUpdate: "notice",
             severity: "error",
@@ -371,7 +371,10 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewpo
     surface.renderNow();
     const surfaceTranscript = term.writes.join("");
     assert.match(surfaceTranscript, /Schedule 'missing' not found\./u);
-    assert.match(surfaceTranscript, /Schedule 'done-job' is already done\. \(\/schedule reopen done-job\)/u);
+    assert.match(
+        surfaceTranscript,
+        /Schedule 'done-job' is already done\. — Reopen 'done-job' or set its rule to[\s\S]*"manual" to run it again\./u,
+    );
     assert.doesNotMatch(surfaceTranscript, /Stream notice only on events/u);
     assert.equal(
         surfaceTranscript.match(/Upstream provider disconnected\./gu)?.length ?? 0,
@@ -380,6 +383,30 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewpo
     );
     emitEvent({ sessionUpdate: "composer_updated", text: "staged from event" });
     assert.equal(surface.editor.getText(), "staged from event");
+
+    emitEvent({
+        sessionUpdate: "cursor_update",
+        cursorId: "after:1/1/1",
+        anchor: { type: "agent_message", messageId: "1/1/1", position: "after" },
+        capabilities: { rewind: {} },
+    });
+    emitEvent({
+        sessionUpdate: "cursor_update",
+        cursorId: "after:1/1/2",
+        anchor: { type: "tool_call", toolCallId: "1/1/2", position: "after" },
+        capabilities: { rewind: {} },
+    });
+    assert.deepEqual(state.cachedCursors, ["after:1/1/1", "after:1/1/2"]);
+    const preRewindWriteCount = term.writes.length;
+    emitEvent({
+        sessionUpdate: "session_rewound",
+        cursorId: "after:1/1/1",
+    });
+    assert.deepEqual(state.cachedCursors, []);
+    assert.equal(presenter.lifecycle, "idle");
+    const rewindWrites = term.writes.slice(preRewindWriteCount).join("");
+    assert.match(rewindWrites, /── rewound to after:1\/1\/1 ──/u);
+    assert.equal(rewindWrites.includes("\x1b[3J"), false, "session_rewound must never wipe scrollback (ESC[3J)");
 
     emitEvent({
         sessionUpdate: "loop_replay",
@@ -926,7 +953,10 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
 
         const transcript = term.writes.join("");
         assert.match(transcript, /Schedule 'missing' not found\./u);
-        assert.match(transcript, /Schedule 'done-job' is already done\. \(\/schedule reopen done-job\)/u);
+        assert.match(
+            transcript,
+            /Schedule 'done-job' is already done\. — Reopen 'done-job' or set its rule to "manual" to run it again\./u,
+        );
         assert.match(transcript, /Provider alias 'granite' is not declared\./u);
         assert.doesNotMatch(transcript, /\(provider-not-declared\)/u);
         assert.match(transcript, /❌ The PLURNK service is shutting down\./u);

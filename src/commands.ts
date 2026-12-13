@@ -7,6 +7,15 @@ import {
     type LearnCommandExpansion,
 } from "@plurnk/plurnk-contracts";
 
+const CONTRACTS_HAS_REWIND = CONTRACTS_COMMANDS.some((c) => c.name === "rewind");
+
+const REWIND_COMMAND_SPEC: InteractiveCommandSpec = {
+    name: "rewind",
+    usage: "/rewind <cursor>",
+    summary:
+        "Rewind this session to a cursor or log coordinate, stopping later work and reversing file mutations when rooted.",
+};
+
 const STORAGE_COMMAND_SPEC: InteractiveCommandSpec = {
     name: "storage",
     usage: "/storage [status|reclaim]",
@@ -41,8 +50,13 @@ const insertAfter = (
 };
 
 const buildTermCommands = (): readonly InteractiveCommandSpec[] => {
-    const filtered = CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
-    const withStorage = insertAfter(filtered, STORAGE_COMMAND_SPEC, "update");
+    const filtered = CONTRACTS_COMMANDS.filter(
+        (c) => c.clientOnly !== "web" && (CONTRACTS_HAS_REWIND || c.name !== "rollback"),
+    );
+    const withRewind = CONTRACTS_HAS_REWIND
+        ? filtered
+        : insertAfter(filtered, REWIND_COMMAND_SPEC, "share");
+    const withStorage = insertAfter(withRewind, STORAGE_COMMAND_SPEC, "update");
     return insertAfter(withStorage, THEME_COMMAND_SPEC, "yolo");
 };
 

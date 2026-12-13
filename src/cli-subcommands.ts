@@ -849,9 +849,9 @@ export const runCliFamily = async (
     familyArgs: readonly string[],
     options: CliCommonOptions,
 ): Promise<number> => {
-    if (familyArgs.includes("--help") || familyArgs.includes("-h")) {
+    if (familyArgs.includes("--help") || familyArgs.includes("-h") || familyArgs[0] === "help") {
         if (family === "schedule") {
-            process.stdout.write(SCHEDULE_USAGE.replace(/^usage: \/schedule\b/u, "usage: plurnk schedule"));
+            process.stdout.write(SCHEDULE_USAGE.replace(/^usage: \/?schedule\b/u, "usage: plurnk schedule"));
             return 0;
         }
         const extra = family === "mcp" ? "|oauth|secrets|skills|complete" : family === "env" ? "|set|unset|import" : "";

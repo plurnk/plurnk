@@ -618,7 +618,7 @@ test("{§cli-configuration-source} executeFamilyCommand routes mcp oauth <alias>
         assert.equal(c.out.join(""), "  authorized: ready (active)\n");
     }
 
-    // 4. Usage errors on missing alias or extra arguments
+    // 4. Usage errors on missing alias or extra arguments (surface-aware across repl vs cli)
     calls.length = 0;
     for (const badArgs of [["oauth"], ["oauth", "gitea", "cb", "extra"], ["oauth", "gitea", ""]]) {
         const c = captureIo();
@@ -626,6 +626,14 @@ test("{§cli-configuration-source} executeFamilyCommand routes mcp oauth <alias>
         assert.equal(calls.length, 0);
         assert.equal(c.problems.length, 1);
         assert.match(String(c.problems[0]?.detail), /usage: \/mcp oauth <alias> \[callback-url\]/u);
+
+        const cCli = captureIo();
+        await executeFamilyCommand(fakeClient, "mcp", badArgs, { workspace: "alpha" }, "/tmp", {
+            ...cCli.io,
+            surface: "cli",
+        });
+        assert.equal(cCli.problems.length, 1);
+        assert.match(String(cCli.problems[0]?.detail), /usage: plurnk mcp oauth <alias> \[callback-url\]/u);
     }
 });
 
@@ -1063,9 +1071,9 @@ test("{§cli-configuration-source} {§cli-problems-and-notices} /mcp oauth timeo
             title: "Schedule already done",
             status: 409,
             detail: "Schedule 'smoke' is already done.",
-            recovery: "/schedule reopen smoke",
+            recovery: 'Reopen \'smoke\' or set its rule to "manual" to run it again.',
         }),
-        "Schedule 'smoke' is already done. (/schedule reopen smoke)",
+        'Schedule \'smoke\' is already done. — Reopen \'smoke\' or set its rule to "manual" to run it again.',
     );
     assert.equal(formatActionErrorDetail(new Error("plain error")), "plain error");
 
@@ -1116,6 +1124,21 @@ test("{§cli-configuration-source} {§cli-problems-and-notices} /mcp oauth timeo
             assert.match(err.message, /40 ms/u);
             assert.match(err.message, /PLURNK_CLIENT_OAUTH_TIMEOUT_MS/u);
             assert.match(err.message, /\/mcp oauth cloudflare/u);
+            return true;
+        },
+    );
+    await assert.rejects(
+        () =>
+            executeFamilyCommand(fakeClient, "mcp", ["oauth", "cloudflare"], { workspace: "alpha" }, "/tmp", {
+                surface: "cli",
+                stdout,
+                oauthTimeoutMs: 40,
+                openBrowser: async () => {},
+                onError: () => {},
+            }),
+        (err: unknown) => {
+            assert.ok(err instanceof Error);
+            assert.match(err.message, /Re-run plurnk mcp oauth cloudflare to try again\./u);
             return true;
         },
     );

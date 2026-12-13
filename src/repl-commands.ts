@@ -382,10 +382,16 @@ export const executeFamilyCommand = async (
         }) => void;
     },
 ): Promise<void> => {
+    const cmdLead = io.surface === "cli" ? `plurnk ${family}` : `/${family}`;
+    const normalizeCliScheduleUsage = (text: string): string =>
+        io.surface === "cli"
+            ? text.replace(/^usage: \/?schedule\b/u, "usage: plurnk schedule")
+            : text.replace(/^usage: schedule\b/u, "usage: /schedule");
+
     if (family === "schedule") {
         const firstTok = args.find((t) => t.length > 0);
         if (firstTok === "help" || firstTok === "--help" || firstTok === "-h") {
-            io.stdout.write(Contracts.SCHEDULE_USAGE);
+            io.stdout.write(normalizeCliScheduleUsage(Contracts.SCHEDULE_USAGE));
             return;
         }
     }
@@ -407,7 +413,7 @@ export const executeFamilyCommand = async (
                 type: prob.type,
                 title: prob.title,
                 status: prob.status,
-                detail: prob.detail,
+                detail: family === "schedule" ? normalizeCliScheduleUsage(prob.detail) : prob.detail,
                 ...(typeof prob.diagnostic === "string" && prob.diagnostic.trim().length > 0
                     ? { diagnostic: prob.diagnostic.trim() }
                     : {}),
@@ -416,11 +422,12 @@ export const executeFamilyCommand = async (
             });
             return;
         }
+        const rawDetail = err instanceof Error ? err.message : String(err);
         io.onError({
             type: "https://problems.plurnk.xyz/client/usage",
             title: "Invalid command arguments",
             status: 400,
-            detail: err instanceof Error ? err.message : String(err),
+            detail: family === "schedule" ? normalizeCliScheduleUsage(rawDetail) : rawDetail,
         });
         return;
     }
@@ -458,7 +465,7 @@ export const executeFamilyCommand = async (
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Invalid mcp secrets arguments",
                 status: 400,
-                detail: "usage: /mcp [--scope workspace|service] secrets set <alias> <KEY=VALUE...>",
+                detail: `usage: ${cmdLead} [--scope workspace|service] secrets set <alias> <KEY=VALUE...>`,
             });
             return;
         }
@@ -469,7 +476,7 @@ export const executeFamilyCommand = async (
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Invalid mcp secrets arguments",
                 status: 400,
-                detail: "usage: /mcp [--scope workspace|service] secrets unset <alias> [KEY...]",
+                detail: `usage: ${cmdLead} [--scope workspace|service] secrets unset <alias> [KEY...]`,
             });
             return;
         }
@@ -483,7 +490,7 @@ export const executeFamilyCommand = async (
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Invalid mcp oauth arguments",
                 status: 400,
-                detail: "usage: /mcp oauth <alias> [callback-url]",
+                detail: `usage: ${cmdLead} oauth <alias> [callback-url]`,
             });
             return;
         }
@@ -533,7 +540,7 @@ export const executeFamilyCommand = async (
                         : undefined;
                 const timeout = createOAuthTimeoutSignal(
                     timeoutMs,
-                    `OAuth sign-in for MCP server '${alias}' timed out after ${String(timeoutMs)} ms (PLURNK_CLIENT_OAUTH_TIMEOUT_MS). Re-run /mcp oauth ${alias} to try again.`,
+                    `OAuth sign-in for MCP server '${alias}' timed out after ${String(timeoutMs)} ms (PLURNK_CLIENT_OAUTH_TIMEOUT_MS). Re-run ${cmdLead} oauth ${alias} to try again.`,
                     io.signal,
                 );
                 const noticeStream = io.json ? (io.stderr ?? process.stderr) : io.stdout;
@@ -585,7 +592,7 @@ export const executeFamilyCommand = async (
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Missing env import path",
                 status: 400,
-                detail: "usage: /env import <path>",
+                detail: `usage: ${cmdLead} import <path>`,
             });
             return;
         }
@@ -651,9 +658,13 @@ export const executeFamilyCommand = async (
                             errData.diagnostic.trim().length > 0
                           ? errData.diagnostic.trim()
                           : undefined;
+                const legacyReopenMatch =
+                    typeof extracted.recovery === "string"
+                        ? /^\/schedule reopen (\S+)$/u.exec(extracted.recovery.trim())
+                        : null;
                 const recovery =
-                    io.surface === "cli" && typeof extracted.recovery === "string"
-                        ? extracted.recovery.replace(/^\/schedule\b/u, "plurnk schedule")
+                    legacyReopenMatch !== null
+                        ? `Reopen '${legacyReopenMatch[1]!}' or set its rule to "manual" to run it again.`
                         : extracted.recovery;
                 io.onError({
                     type: extracted.type,
@@ -662,6 +673,7 @@ export const executeFamilyCommand = async (
                     detail: extracted.detail,
                     ...(diagnostic !== undefined ? { diagnostic } : {}),
                     ...(typeof recovery === "string" ? { recovery } : {}),
+                    ...(typeof extracted.retryable === "boolean" ? { retryable: extracted.retryable } : {}),
                 });
                 return;
             }

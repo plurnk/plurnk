@@ -1528,18 +1528,28 @@ test("{§cli-sessions-topology} {§cli-repl-mode}: REPL /fork <name> passes _met
                 },
             };
         })
+        .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "session_rewound",
+                    cursorId: params.cursorId,
+                },
+            });
+            return {
+                _meta: {
+                    plurnk: {
+                        restored: [{ coordinate: "1/1/2", path: "a.ts", action: "update" }],
+                        skipped: [],
+                        stopped: null,
+                    },
+                },
+            };
+        })
         .onRequest(
             "_plurnk/action",
             (raw) => raw as { kind: string; params?: Record<string, unknown> },
             async ({ params }) => {
-                if (params.kind === "session.rollback") {
-                    return {
-                        to: String(params.params?.to ?? ""),
-                        restored: ["a.ts"],
-                        skipped: [],
-                        stopped: null,
-                    };
-                }
                 if (params.kind === "workspace.archive") {
                     return {
                         id: 1,
@@ -1658,9 +1668,20 @@ test("{§cli-sessions-topology} {§cli-repl-mode}: REPL /fork <name> passes _met
         await waitUntil(() => outText.includes("Reply on 1#feature-branch"));
         assert.deepEqual(promptSessionIds, ["1#feature-branch"]);
 
-        // Verify /rollback dispatches session.rollback and workspace.archive returns archivedAt
-        stdin.write("/rollback 1/1/1\n");
-        await waitUntil(() => outText.includes('"restored":["a.ts"]'));
+        // Verify /rewind dispatches session/rewind, emits session_rewound on fd 3, and workspace.archive returns archivedAt
+        stdin.write("/rewind 1/1/1\n");
+        await waitUntil(() => outText.includes("rewound: after:1/1/1 (restored 1)"));
+        const parsedCliReplEvents = eventsText
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l) as Record<string, unknown>);
+        assert.equal(
+            parsedCliReplEvents.some(
+                (e) => e.sessionUpdate === "session_rewound" && e.cursorId === "after:1/1/1",
+            ),
+            true,
+        );
         const directClient = new AcpClient({
             url: `http://127.0.0.1:${String(addr.port)}/acp`,
             credential: new Credential({}),

@@ -63,6 +63,8 @@ export interface TermViewportState {
     cachedWorkspaces: string[];
     cachedSkills: { readonly name: string; readonly description: string }[];
     cachedAvailableCommands: { readonly name: string; readonly description: string }[];
+    cachedCursors?: string[];
+    lastRewoundCursorId?: string | null;
     currentPersona: string | null;
     currentMode: string | null;
     providerModelsFetcher: ((provider: string) => Promise<readonly string[]>) | null;
@@ -320,6 +322,7 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
             getPendingGateIds: () => state.focusedGateIds,
             getSkills: () => state.cachedSkills,
             getAvailableCommands: () => state.cachedAvailableCommands,
+            getCursors: () => state.cachedCursors ?? [],
             getPromptSuggestions: () =>
                 presenter.lifecycle === "running" ||
                 presenter.lifecycle === "queued" ||

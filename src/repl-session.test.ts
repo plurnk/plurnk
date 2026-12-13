@@ -648,6 +648,24 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             });
             return { messageId: "m1" };
         })
+        .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "session_rewound",
+                    cursorId: params.cursorId,
+                },
+            });
+            return {
+                _meta: {
+                    plurnk: {
+                        restored: [{ coordinate: "1/1/2", path: "a.ts", action: "update" }],
+                        skipped: [],
+                        stopped: null,
+                    },
+                },
+            };
+        })
         .onRequest(
             "_plurnk/action",
             (raw) => raw as { kind: string; params?: Record<string, unknown> },
@@ -670,8 +688,6 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
                     return { id: 1, name: String(req.params?.name ?? "ws2") };
                 case "workspace.share":
                     return { folder: String(req.params?.folder ?? "") };
-                case "session.rollback":
-                    return { to: String(req.params?.to ?? ""), restored: [], skipped: [], stopped: null };
                 case "service.update":
                     return { catalog: { status: "ok", models: 5, providers: 1 }, service: { version: "8.0.0" } };
                 case "models.list":
@@ -799,8 +815,8 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "/loop 2",
             "/share",
             "/share ~/shared-out",
-            "/rollback",
-            "/rollback 1/1/1",
+            "/rewind",
+            "/rewind 1/1/1",
             "/import",
             "/import draft.md",
             "/editor",
@@ -857,6 +873,18 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
         assert.match(outLog, /cancelled \(final 499\)/u);
         assert.match(outLog, /what the models saw and wrote, unredacted/u);
         assert.equal(readFileSync(join(tmpDir, "shared-out", "census.md"), "utf8"), "# REPL Share\n");
+        assert.match(outLog, /rewound: after:1\/1\/1 \(restored 1\)/u);
+        const parsedReplEvents = evtLog
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l) as Record<string, unknown>);
+        assert.equal(
+            parsedReplEvents.some(
+                (e) => e.sessionUpdate === "session_rewound" && e.cursorId === "after:1/1/1",
+            ),
+            true,
+        );
         assert.match(evtLog, /"sessionUpdate":"loop_replay"/u);
         assert.match(evtLog, /"sessionUpdate":"composer_updated"/u);
         assert.match(reasonLog, /pondering\n/u);
@@ -1050,5 +1078,63 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
         httpServer.closeAllConnections();
         await new Promise<void>((r) => httpServer.close(() => r()));
         rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-sessions-topology} {§cli-configuration-source} {§cli-problems-and-notices}: resolveRewindCursorId, formatRewindConfirmation, and surface-aware executeFamilyCommand usage hints", async () => {
+    const { formatRewindConfirmation, resolveRewindCursorId } = await import("./repl-slash-commands.ts");
+    const { INTERACTIVE_COMMANDS } = await import("./commands.ts");
+
+    assert.equal(INTERACTIVE_COMMANDS.some((c) => c.usage === "/rewind <cursor>"), true);
+
+    const cursors = new Map<string, { anchor?: unknown; meta?: Record<string, unknown> }>([
+        ["before:1/1/1", { anchor: { type: "user_message", messageId: "1/1/1", position: "before" } }],
+        ["after:1/2/1", { anchor: { type: "tool_call", toolCallId: "1/2/1", position: "after" } }],
+        ["before:1/3/1", { anchor: { type: "tool_call", toolCallId: "1/3/1", position: "before" } }],
+        ["after:1/3/1", { anchor: { type: "tool_call", toolCallId: "1/3/1", position: "after" } }],
+        ["opaque-after", { anchor: { type: "agent_message", messageId: "2/1/1", position: "after" } }],
+    ]);
+    assert.equal(resolveRewindCursorId("before:1/1/1", cursors), "before:1/1/1");
+    assert.equal(resolveRewindCursorId("after:log:///1/2/1/edit", cursors), "after:1/2/1");
+    assert.equal(resolveRewindCursorId("1/1/1", cursors), "before:1/1/1");
+    assert.equal(resolveRewindCursorId("log:///1/2/1/edit", cursors), "after:1/2/1");
+    assert.equal(resolveRewindCursorId("1/3/1", cursors), "after:1/3/1");
+    assert.equal(resolveRewindCursorId("2/1/1", cursors), "opaque-after");
+    assert.equal(resolveRewindCursorId("9/9/9", cursors), "after:9/9/9");
+    assert.equal(resolveRewindCursorId("custom-cursor-id", cursors), "custom-cursor-id");
+
+    assert.equal(formatRewindConfirmation("after:1/1/1", {}), "rewound: after:1/1/1");
+    assert.equal(
+        formatRewindConfirmation("after:1/1/1", {
+            _meta: {
+                plurnk: {
+                    restored: [{ coordinate: "1/1/2", path: "a.ts", action: "update" }],
+                    skipped: [{ coordinate: "1/1/3", reason: "no-patch" }],
+                    stopped: { coordinate: "1/1/4", path: "b.ts", reason: "drift", detail: "changed" },
+                },
+            },
+        }),
+        "rewound: after:1/1/1 (restored 1, skipped 1, stopped at b.ts (drift))",
+    );
+
+    const noopClient = { action: async () => ({}) } as unknown as AcpClient;
+    for (const [surface, expectedPrefix] of [
+        ["repl", "/"],
+        ["cli", "plurnk "],
+    ] as const) {
+        const errs: string[] = [];
+        const io = {
+            surface,
+            stdout: new PassThrough(),
+            onError: (p: { detail: string }) => errs.push(p.detail),
+        };
+        await executeFamilyCommand(noopClient, "mcp", ["secrets", "set", "gitea", "BADPAIR"], {}, "/tmp", io);
+        await executeFamilyCommand(noopClient, "mcp", ["secrets", "unset"], {}, "/tmp", io);
+        await executeFamilyCommand(noopClient, "env", ["import"], {}, "/tmp", io);
+        assert.deepEqual(errs, [
+            `usage: ${expectedPrefix}mcp [--scope workspace|service] secrets set <alias> <KEY=VALUE...>`,
+            `usage: ${expectedPrefix}mcp [--scope workspace|service] secrets unset <alias> [KEY...]`,
+            `usage: ${expectedPrefix}env import <path>`,
+        ]);
     }
 });

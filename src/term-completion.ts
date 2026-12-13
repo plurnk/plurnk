@@ -162,10 +162,15 @@ export interface CompletionContext {
     readonly getSkills?: () => readonly { readonly name: string; readonly description: string }[];
     readonly getAvailableCommands?: () => readonly { readonly name: string; readonly description: string }[];
     readonly getPromptSuggestions?: () => readonly string[];
+    readonly getCursors?: () => readonly string[];
 }
 
+const CONTRACTS_HAS_REWIND = CONTRACTS_COMMANDS.some((c) => c.name === "rewind");
 const CONTRACTS_HAS_STORAGE = CONTRACTS_COMMANDS.some((c) => c.name === "storage");
 const CONTRACTS_HAS_THEME = CONTRACTS_COMMANDS.some((c) => c.name === "theme");
+
+const REWIND_SUMMARY =
+    "Rewind this session to a cursor or log coordinate, stopping later work and reversing file mutations when rooted.";
 
 export const completeInput = async (
     line: string,
@@ -212,15 +217,39 @@ export const completeInput = async (
         );
     }
 
+    const rewindSubMatch = /^\/rewind\s+(\S*)$/u.exec(line);
+    if (rewindSubMatch !== null) {
+        const frag = rewindSubMatch[1]!;
+        const cursors = ctx.getCursors?.() ?? [];
+        return namespace(cursors, frag, () => "session cursor", options);
+    }
+
+    if (!CONTRACTS_HAS_REWIND && /^\/rollback(?:\s|$)/u.test(line)) {
+        return { suggestions: [], prefix: "" };
+    }
+
     const helpVerbMatch = /^\/help\s+(\w*)$/u.exec(line);
-    if (!CONTRACTS_HAS_THEME && helpVerbMatch !== null) {
+    if ((!CONTRACTS_HAS_THEME || !CONTRACTS_HAS_REWIND) && helpVerbMatch !== null) {
         const frag = helpVerbMatch[1]!;
-        const visible = CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
-        const summaryByName = new Map(visible.map((c) => [c.name, c.summary]));
+        const visible = CONTRACTS_COMMANDS.filter(
+            (c) => c.clientOnly !== "web" && (CONTRACTS_HAS_REWIND || c.name !== "rollback"),
+        );
+        const summaryByName = new Map<string, string>();
+        for (const c of visible) {
+            summaryByName.set(c.name, c.summary);
+            if (!CONTRACTS_HAS_REWIND && c.name === "share") {
+                summaryByName.set("rewind", REWIND_SUMMARY);
+            }
+        }
+        if (!CONTRACTS_HAS_REWIND && !summaryByName.has("rewind")) {
+            summaryByName.set("rewind", REWIND_SUMMARY);
+        }
         if (!CONTRACTS_HAS_STORAGE) {
             summaryByName.set("storage", "Inspect storage usage or reclaim unused space.");
         }
-        summaryByName.set("theme", "Inspect or select the terminal color theme.");
+        if (!CONTRACTS_HAS_THEME) {
+            summaryByName.set("theme", "Inspect or select the terminal color theme.");
+        }
         return namespace(
             [...summaryByName.keys()],
             frag,
@@ -334,6 +363,9 @@ export const completeInput = async (
         description: adv.description,
     }));
     const advertisedCommands = [
+        ...(CONTRACTS_HAS_REWIND
+            ? []
+            : [{ name: "rewind", description: REWIND_SUMMARY }]),
         ...(CONTRACTS_HAS_STORAGE
             ? []
             : [{ name: "storage", description: "Inspect storage usage or reclaim unused space." }]),
@@ -343,7 +375,7 @@ export const completeInput = async (
         ...rawAdv,
     ];
 
-    const contractResult = completeInteractiveCommand(normalizedLine, {
+    const rawContractResult = completeInteractiveCommand(normalizedLine, {
         surface: "term",
         projectRoot: ctx.getProjectRoot(),
         models: ctx.getModels?.() ?? [],
@@ -355,6 +387,14 @@ export const completeInput = async (
         pendingGateIds: ctx.getPendingGateIds?.() ?? [],
         advertisedCommands,
     });
+    const contractResult = CONTRACTS_HAS_REWIND
+        ? rawContractResult
+        : {
+              ...rawContractResult,
+              suggestions: rawContractResult.suggestions.filter(
+                  (s) => s.value !== "/rollback" && s.value !== "rollback",
+              ),
+          };
 
     if (contractResult.suggestions.length === 0) {
         return { suggestions: [], prefix: contractResult.prefix };

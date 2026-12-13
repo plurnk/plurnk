@@ -789,7 +789,7 @@ process.exit(0);\n`,
             runCliFamily("mcp", ["oauth"], baseOpts),
         );
         assert.equal(famUsageText.result, 64);
-        assert.equal(famUsageText.stderr, "plurnk: usage: /mcp oauth <alias> [callback-url]\n");
+        assert.equal(famUsageText.stderr, "plurnk: usage: plurnk mcp oauth <alias> [callback-url]\n");
 
         const famErrJson = await captureProcessOutput(() =>
             runCliFamily("schedule", ["inspect", "missing"], { ...baseOpts, json: true }),

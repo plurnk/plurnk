@@ -185,11 +185,6 @@
       "evidence": ["src/acp-client.test.ts — workspace project-file membership untrack"],
       "dimensions": ["admission", "projection", "success", "failure", "durability"]
     },
-    "session.rollback": {
-      "posture": "vm-workspace-bridge",
-      "evidence": ["src/cli.test.ts — session rollback"],
-      "dimensions": ["admission", "projection", "success", "failure", "presentation"]
-    },
     "entry.read": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — entry reading"],
@@ -763,7 +758,10 @@
       },
       "session/rewind": {
         "posture": "native",
-        "evidence": ["src/acp-client.ts — AcpClient.rewindSession"]
+        "evidence": [
+          "src/acp-client.ts — AcpClient.rewindSession",
+          "src/repl-slash-commands.ts — /rewind <cursor>"
+        ]
       },
       "session/list": {
         "posture": "native",
@@ -982,7 +980,8 @@
         "posture": "native",
         "evidence": [
           "src/acp-session.ts — AcpSession.applyUpdate session_rewound history and cursor truncation",
-          "src/session-presenter.ts — SessionPresenter.apply session_rewound history reset"
+          "src/session-presenter.ts — SessionPresenter.apply session_rewound history reset",
+          "src/term-viewport-events.ts — Term viewport session_rewound slot reset and divider"
         ]
       },
       "isCustom": {

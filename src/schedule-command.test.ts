@@ -147,6 +147,7 @@ test("{§cli-configuration-source} {§cli-interactive-command-discovery} execute
                             title: "Schedule already done",
                             status: 409,
                             detail: "Schedule 'smoke' is already done.",
+                            retryable: false,
                         },
                     });
                 }
@@ -158,6 +159,7 @@ test("{§cli-configuration-source} {§cli-interactive-command-discovery} execute
                             title: "Schedule already running",
                             status: 409,
                             detail: "Schedule 'smoke' is already running.",
+                            retryable: true,
                         },
                     });
                 }
@@ -217,7 +219,20 @@ test("{§cli-configuration-source} {§cli-interactive-command-discovery} execute
         onError: (p) => errsDone.push(p),
     });
     assert.equal(errsDone[0]?.status, 409);
-    assert.match(String(errsDone[0]?.recovery ?? errsDone[0]?.detail), /\/schedule reopen smoke/u);
+    assert.equal(errsDone[0]?.retryable, false);
+    assert.equal(
+        errsDone[0]?.recovery,
+        'Reopen \'smoke\' or set its rule to "manual" to run it again.',
+    );
+
+    const errsDoneCli: Array<Record<string, unknown>> = [];
+    await executeFamilyCommand(fakeClient, "schedule", ["run", "smoke"], { workspace: "alpha" }, "/tmp", {
+        surface: "cli",
+        stdout: captureStream().stream,
+        onError: (p) => errsDoneCli.push(p),
+    });
+    assert.equal(errsDoneCli[0]?.recovery, errsDone[0]?.recovery);
+    assert.equal(errsDoneCli[0]?.retryable, false);
 
     runMode = "already-running";
     const errsRunning: Array<Record<string, unknown>> = [];
@@ -227,7 +242,16 @@ test("{§cli-configuration-source} {§cli-interactive-command-discovery} execute
         onError: (p) => errsRunning.push(p),
     });
     assert.equal(errsRunning[0]?.status, 409);
+    assert.equal(errsRunning[0]?.retryable, true);
     assert.match(String(errsRunning[0]?.detail), /already running/u);
+
+    const errsCliUsage: Array<Record<string, unknown>> = [];
+    await executeFamilyCommand(fakeClient, "schedule", ["run"], { workspace: "alpha" }, "/tmp", {
+        surface: "cli",
+        stdout: captureStream().stream,
+        onError: (p) => errsCliUsage.push(p),
+    });
+    assert.equal(errsCliUsage[0]?.detail, "usage: plurnk schedule run <alias>");
 
     const slashOut = captureStream();
     const slashErr = captureStream();

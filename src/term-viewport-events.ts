@@ -245,6 +245,15 @@ export const attachViewportOutputListeners = (
             if (trimmed === "cancelled (final 499)" && state.cancelArmed) {
                 return;
             }
+            if (
+                state.lastRewoundCursorId !== undefined &&
+                state.lastRewoundCursorId !== null &&
+                trimmed === `rewound: ${state.lastRewoundCursorId}`
+            ) {
+                state.lastRewoundCursorId = null;
+                return;
+            }
+            state.lastRewoundCursorId = null;
             if (trimmed === "yolo: on" || trimmed === "yolo: off") {
                 presenter.yolo = trimmed === "yolo: on";
                 presenter.buildStatusBar();
@@ -413,6 +422,14 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
         if (Array.isArray(event.availableCommands)) {
             applyAvailableCommandsToCache(state, event.availableCommands);
         }
+        if (Array.isArray(event.cursors)) {
+            state.cachedCursors = event.cursors.filter(
+                (c): c is string => typeof c === "string" && c.length > 0,
+            );
+        } else if (!wasStarted || presenter.workspaceName !== prevWorkspace || presenter.sessionName !== prevSession) {
+            state.cachedCursors = [];
+        }
+        state.lastRewoundCursorId = null;
         const historyLostFrame = presenter.consumeHistoryLostFrame();
         if (surface !== null) {
             state.ensureSurfaceStarted();
@@ -555,6 +572,51 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
     }
 
     if (!isSessionUpdatePayload(event)) return;
+    if (event.sessionUpdate === "cursor_update") {
+        const cursors = (state.cachedCursors ??= []);
+        if (
+            typeof event.cursorId === "string" &&
+            event.cursorId.length > 0 &&
+            !cursors.includes(event.cursorId)
+        ) {
+            cursors.push(event.cursorId);
+        }
+        presenter.apply(event);
+        return;
+    }
+    if (event.sessionUpdate === "session_rewound") {
+        state.cancelArmed = false;
+        state.retireLiveReasoning();
+        const cursorId = typeof event.cursorId === "string" ? event.cursorId : "";
+        if (cursorId.length > 0 && Array.isArray(state.cachedCursors)) {
+            const idx = state.cachedCursors.indexOf(cursorId);
+            if (idx >= 0) {
+                state.cachedCursors.splice(idx);
+            }
+        }
+        presenter.apply(event);
+        presenter.lifecycle = "idle";
+        presenter.lifecycleGlyph = "⏹️";
+        presenter.doing = null;
+        if (event._meta && typeof event._meta === "object") {
+            presenter.ingestMeta(event._meta as Record<string, unknown>);
+        }
+        state.currentTurns = presenter.turns;
+        presenter.buildStatusBar();
+        const label = cursorId.length > 0 ? cursorId : "cursor";
+        if (surface !== null) {
+            state.ensureSurfaceStarted();
+            surface.archiveTurn(null);
+            surface.resetToolCallSlots();
+            surface.append(paint(`── rewound to ${ModelText.plain(label)} ──`, "dim"));
+            state.lastRewoundCursorId = cursorId.length > 0 ? cursorId : null;
+            state.updateSurfaceStatus();
+            surface.renderNow();
+        } else {
+            termOut.write(`── rewound to ${label} ──\n`);
+        }
+        return;
+    }
     if (
         surface !== null &&
         (event.sessionUpdate === "user_message_chunk" || event.sessionUpdate === "user_message")

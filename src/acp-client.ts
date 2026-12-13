@@ -417,6 +417,7 @@ export class AcpClient {
                     session: {
                         commands: { skill: {} },
                         promptSuggestions: {},
+                        rewind: {},
                     },
                     ...(this.#elicitationHandler !== undefined
                         ? { elicitation: { form: {} } }

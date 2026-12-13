@@ -57,6 +57,94 @@ export {
     type PendingPermissionGate,
 };
 
+export const resolveRewindCursorId = (
+    rawArg: string,
+    cursors: ReadonlyMap<
+        string,
+        {
+            readonly anchor?: unknown;
+            readonly meta?: Record<string, unknown>;
+        }
+    >,
+): string => {
+    const trimmed = rawArg.trim();
+    if (cursors.has(trimmed)) {
+        return trimmed;
+    }
+    const prefixedMatch = /^(before|after):(.+)$/u.exec(trimmed);
+    if (prefixedMatch !== null) {
+        const prefix = prefixedMatch[1]!;
+        const target = prefixedMatch[2]!;
+        const logUriMatch = /^log:\/\/\/(\d+\/\d+\/\d+)(?:\/[^/?#]+)?$/u.exec(target);
+        return `${prefix}:${logUriMatch !== null ? logUriMatch[1]! : target}`;
+    }
+    const coordMatch = /^(?:log:\/\/\/)?(\d+\/\d+\/\d+)(?:\/[^/?#]+)?$/u.exec(trimmed);
+    if (coordMatch !== null) {
+        const coord = coordMatch[1]!;
+        if (cursors.has(`after:${coord}`)) {
+            return `after:${coord}`;
+        }
+        if (cursors.has(`before:${coord}`)) {
+            return `before:${coord}`;
+        }
+        let beforeMatch: string | undefined;
+        for (const [cid, cursor] of cursors) {
+            const anchor = isRecord(cursor.anchor) ? cursor.anchor : undefined;
+            const metaPlurnk = isRecord(cursor.meta?.plurnk) ? cursor.meta.plurnk : undefined;
+            const matchesCoord =
+                anchor?.messageId === coord ||
+                anchor?.toolCallId === coord ||
+                metaPlurnk?.coordinate === coord;
+            if (!matchesCoord) continue;
+            if (anchor?.position !== "before" && !cid.startsWith("before:")) {
+                return cid;
+            }
+            beforeMatch ??= cid;
+        }
+        if (beforeMatch !== undefined) {
+            return beforeMatch;
+        }
+        return `after:${coord}`;
+    }
+    return trimmed;
+};
+
+export const formatRewindConfirmation = (cursorId: string, res: unknown): string => {
+    const meta = isRecord(res) && isRecord(res._meta) ? res._meta : undefined;
+    const plurnk = isRecord(meta?.plurnk) ? meta.plurnk : undefined;
+    const report = isRecord(plurnk?.files)
+        ? plurnk.files
+        : isRecord(plurnk?.rewind)
+          ? plurnk.rewind
+          : plurnk;
+    const restoredCount = Array.isArray(report?.restored)
+        ? report.restored.length
+        : typeof report?.restored === "number"
+          ? report.restored
+          : null;
+    const skippedCount = Array.isArray(report?.skipped)
+        ? report.skipped.length
+        : typeof report?.skipped === "number"
+          ? report.skipped
+          : null;
+    const stopped = isRecord(report?.stopped) ? report.stopped : null;
+    const parts: string[] = [];
+    if (
+        restoredCount !== null &&
+        (restoredCount > 0 || (skippedCount !== null && skippedCount > 0) || stopped !== null)
+    ) {
+        parts.push(`restored ${String(restoredCount)}`);
+    }
+    if (skippedCount !== null && skippedCount > 0) {
+        parts.push(`skipped ${String(skippedCount)}`);
+    }
+    if (stopped !== null && typeof stopped.path === "string" && stopped.path.length > 0) {
+        const reason = typeof stopped.reason === "string" && stopped.reason.length > 0 ? stopped.reason : "stopped";
+        parts.push(`stopped at ${stopped.path} (${reason})`);
+    }
+    return parts.length > 0 ? `rewound: ${cursorId} (${parts.join(", ")})` : `rewound: ${cursorId}`;
+};
+
 export interface ReplSlashCommandContext {
     readonly client: AcpClient;
     readonly options: CliCommonOptions;
@@ -560,19 +648,21 @@ export const dispatchSlashCommand = async (
             return "continue";
         }
 
-        if (cmd === "rollback") {
-            const to = args[0];
-            if (!to) {
+        if (cmd === "rewind") {
+            const rawCursor = args[0];
+            if (!rawCursor || args.length > 1) {
                 writeErrorJsonl(streams.stderr, {
                     type: "https://problems.plurnk.xyz/client/usage",
-                    title: "Missing rollback coordinate",
+                    title: rawCursor ? "Invalid rewind arguments" : "Missing rewind cursor",
                     status: 400,
-                    detail: "usage: /rollback <loop>/<turn>/<item>",
+                    detail: "usage: /rewind <cursor>",
                 });
                 return "continue";
             }
-            const result = await client.action("session.rollback", { to }, bindingContext());
-            streams.stdout.write(`${JSON.stringify(result)}\n`);
+            const active = ctx.getSession();
+            const cursorId = resolveRewindCursorId(rawCursor, active.cursors);
+            const res = await client.rewindSession(active.sessionId, cursorId);
+            streams.stdout.write(`${formatRewindConfirmation(cursorId, res)}\n`);
             return "continue";
         }
 

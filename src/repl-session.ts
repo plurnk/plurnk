@@ -156,6 +156,7 @@ export const runReplSession = async (
             configOptions: targetSession.configOptions,
             availableCommands: targetSession.availableCommands,
             promptSuggestions: targetSession.promptSuggestions,
+            cursors: [...targetSession.cursors.keys()],
             history,
             prompts,
             ...(extra?.sessions !== undefined ? { sessions: extra.sessions } : {}),
@@ -282,6 +283,13 @@ export const runReplSession = async (
             if (modeOpt !== undefined && "currentValue" in modeOpt && typeof modeOpt.currentValue === "string") {
                 state.currentYolo = modeOpt.currentValue === "accept";
             }
+            writeEventJsonl(streams.events, update);
+            return;
+        }
+
+        if (SessionUpdate.isSessionRewound(update)) {
+            flushReasoningNewline();
+            state.currentLifecycle = "idle";
             writeEventJsonl(streams.events, update);
             return;
         }

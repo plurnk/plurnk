@@ -6,29 +6,9 @@ consecutively across the Unix CLI, interactive `pi-tui` terminal client, and
 `@plurnk/plurnk-web` browser client against a local model — never a mocked or
 scripted answer.
 
-| Capture | Value |
-| --- | --- |
-| Date | 2026-11-11 |
-| Client | 6.0.0, `07b30de` |
-| Service | 6.0.0, `5005e671f` (`@plurnk/plurnk-web` 2.0.0) |
-| Model | `Qwen3.8-27B-UD-IQ4_XS` (`rtx5070`, `medium` effort) via `llama.cpp` |
-| Canvas | `1440×840` dark studio stage (`112×30` full terminal → `82×30` terminal + `654×718` web split) |
-| Playback | `29.2 s` (`96` captured frames → `71` animated WebP frames, `1.34 MB`) |
-
-## Three-act choreography
-
-1. **Unix CLI pipeline** — pipes `git diff` into a named daemon session:
-   ```sh
-   git diff | plurnk --session audit "Spot the retry bug in one short sentence."
-   ```
-2. **Plurnk Term (`--yolo`)** — resumes `audit`, streams the 3-line rolling
-   `💭` reasoning ticker and glyph operation waterfall (`📖`, `🗒️`, `📝`, `⚙️ sh`),
-   and verifies `node --test`.
-3. **50/50 Terminal + Web live sync** — opens `@plurnk/plurnk-web` directly at
-   `http://127.0.0.1:${port}/`, visits `/~/~/retry-budget#audit`,
-   and submits a follow-up Mermaid prompt from the browser composer so both
-   surfaces stream and render the final summary and flowchart simultaneously
-   (Unicode box-drawing in Term, SVG in Web).
+- **Unix CLI:** Pipes `git diff` into `plurnk --session audit` to diagnose a retry bug.
+- **Plurnk Term:** Resumes `audit` interactively, patches the bug, and verifies `node --test`.
+- **Plurnk Web + Term:** Opens the same session in `@plurnk/plurnk-web` alongside Term and streams a follow-up summary and Mermaid diagram to both clients simultaneously.
 
 ## Regenerating `session.webp`
 

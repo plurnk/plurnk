@@ -105,7 +105,6 @@ Connects to plurnk-service at its configured address, starting the installed ser
 
 env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.env
      < $XDG_CONFIG_HOME/plurnk/.env.local < repeated --env-file flags (last wins) < shell):
-                        Works with no config at all.
   PLURNK_CLIENT_*       every option below is one knob's spelling for one invocation:
                         --max-turns is PLURNK_CLIENT_MAX_TURNS, --no-git is
                         PLURNK_CLIENT_NO_GIT. The packaged .env.defaults declares and
@@ -122,11 +121,7 @@ env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.en
 options:
   -h, --help              print this message and exit
   -v, --version           print executable provenance and exit
-      --json              json OUTPUT MODE: one complete structured document on
-                          stdout (the whole client-observed record — turns/ops,
-                          notices, the answer at .response, usage), Problems emitted
-                          under "problem". Interactive OAuth instructions go to stderr. Drill into one
-                          op's content with: plurnk read <coord> --json. CLI only.
+      --json              emit one structured JSON result document on stdout (CLI only)
       --workspace <name>    resume the named workspace, or create it under that name
                           if none exists (attach-or-create). Defaults to the launch
                           directory, home-shortened with ~.
@@ -136,27 +131,23 @@ options:
                           --term-session and a one-shot opens a new session of its own.
       --term-session <name> the session Term binds when no session is selected.
                           Overrides PLURNK_CLIENT_TERM_SESSION (session1).
-      --model <selector>  persistently select the session's model
-                          before the first loop (session/set_config_option). A selector is
-                          a declared alias or exact provider/model route. Without
-                          this, the session's durable model or the daemon's
-                          boot-time default runs.
+      --model <selector>  persistently select the session's model before the first loop.
+                          A selector is a declared alias or exact provider/model route.
+                          Without this, the session's durable model or daemon default runs.
       --effort <level>    persistently select the session's effort before
                           the first loop; with --model, the two are chosen together.
                           The daemon validates it against the parent and child models.
       --persona <name|none>
                           persistently select or clear the session's persona role
-                          before the first loop (session/set_config_option configId
-                          "persona"). Overrides PLURNK_CLIENT_PERSONA and PLURNK_PERSONA.
+                          before the first loop. Overrides PLURNK_CLIENT_PERSONA and PLURNK_PERSONA.
       --system-prompt <text|@file>
                           seed session://<session>/AGENTS.md with <text> (or @<file>
                           relative to cwd) on session open. Overrides ambient
                           PLURNK_CLIENT_PERSONA / PLURNK_PERSONA; conflicts with --persona.
       --env <NAME>[=<value>]
-                          persistently set <NAME> on the session before the first loop
-                          (session.env.replace); without =, carry <NAME> from this
-                          environment when set. Repeatable. Overrides
-                          PLURNK_CLIENT_ENV_<NAME>.
+                          persistently set <NAME> on the session before the first loop;
+                          without =, carry <NAME> from this environment when set.
+                          Repeatable. Overrides PLURNK_CLIENT_ENV_<NAME>.
       --env-inherit <list>
                           comma-separated variable names or trailing-* prefix globs
                           carried from this environment onto the session before the
@@ -169,20 +160,18 @@ options:
                           configured address (1), or require attachment (0).
       --daemon-timeout-ms <n> positive connection/startup deadline in milliseconds.
       --oauth-timeout-ms <n> positive browser OAuth callback deadline in milliseconds.
-      --cancel-grace-ms <n> positive grace after session/cancel before hanging up on the run, in milliseconds.
+      --cancel-grace-ms <n> positive grace after cancellation before hanging up on the run, in milliseconds.
       --service-bin <p>   select an installed service entrypoint instead of discovery.
-      --project-root <p>  absolute path. Sent on workspace.create only; ignored
+      --project-root <p>  absolute path. Used on workspace creation only; ignored
                           on --workspace attach (daemon preserves stored value).
                           Default: cwd (asks when home). Without --workspace the
                           daemon names the workspace after it. Empty string =
                           headless and needs --workspace. Overrides
                           PLURNK_CLIENT_PROJECT_ROOT.
-      --yolo              auto-accept every proposal locally without prompting.
-                          Off by default; Shift-Tab toggles it for the session.
+      --yolo              set proposal mode to accept (Shift-Tab toggles in Term).
                           Overrides PLURNK_CLIENT_YOLO.
-      --auto              nobody is attending: the daemon asks nothing, and a loop
-                          that would wait for a person concludes instead. Approval
-                          stays local (--yolo). Overrides PLURNK_CLIENT_AUTO.
+      --auto              unattended run: conclude instead of parking on human input.
+                          Overrides PLURNK_CLIENT_AUTO.
       --bell              ring the terminal bell when you are needed: the bound
                           session's loop replies, stops or fails, or a review or
                           question waits for you. Overrides PLURNK_CLIENT_BELL.
@@ -196,7 +185,7 @@ options:
       --env-file-if-exists <p>  same, but silently skip a missing file. Repeatable.
       --max-turns <n>     model-call budget for the prompt's session tree: its turns, its
                           descendants' turns and every bare call (else the daemon's ceiling).
-      --timeout-ms <ms>   cancel each prompt loop (session/cancel) after <ms> milliseconds;
+      --timeout-ms <ms>   cancel each prompt loop after <ms> milliseconds;
                           CLI exits 3 with "timedOut":true.
       --files-items <n>   turn-0 tracked-file preview: -1 full / 0 off / N first-N.
                           Create-time workspace setting.
@@ -245,15 +234,15 @@ subcommands:
   acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
   share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
-  update                  update the model catalog and show how to update Plurnk packages (service.update)
-  storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space (service.storage.*)
-  usage                   summarize daemon or workspace token usage and spend across days and models (service.usage.status)
-  models [search...]      list the bounded daemon model catalog (models.list)
-  workspace list            list workspaces on the daemon (workspace.list)
-  workspace sessions <name> list sessions in the named workspace (workspace.sessions)
-  workspace rename <a> <b>  rename workspace <a> to <b> (workspace.rename — a workspace's
-                          name is a mutable handle; sessions are immutable)
-  workspace delete <name>   permanently delete quiescent workspace <name> and reclaim space (workspace.delete)
+  update                  update the model catalog and show how to update Plurnk packages
+  storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space
+  usage                   summarize daemon or workspace token usage and spend across days and models
+  models [search...]      list the bounded daemon model catalog
+  workspace list            list workspaces on the daemon
+  workspace sessions <name> list sessions in the named workspace
+  workspace rename <a> <b>  rename workspace <a> to <b> (workspace names are mutable
+                          handles; sessions are immutable)
+  workspace delete <name>   permanently delete quiescent workspace <name> and reclaim space
   session [subcommand]      list, create, resume, fork, or delete sessions in the workspace
   config [<id> [<value>]]   inspect or set ACP session config options
   log read --workspace ...  read log entries from the named workspace's session
@@ -275,11 +264,8 @@ subcommands:
   personas ...              List or manage workspace or service persona roles.
                           For family commands, put client options before the family name;
                           everything after it belongs to the family, including server flags.
-  script <file>           run an MCP expression file: feed its statements to op.exec,
-                          render the trace, exit by worst op status. Honors
-                          --workspace/--yolo/--project-root + workspace-open
-                          settings. The daemon owns the grammar; the client
-                          just feeds the file.
+  script <file>           run an MCP statement file, render the trace, and exit by worst
+                          operation status. Honors --workspace, --yolo, and --project-root.
 `;
 
 export const FAMILY_COMMANDS = new Set(["mcp", "skills", "members", "env", "schedule", "personas"]);

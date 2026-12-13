@@ -439,7 +439,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                     paint(
                         hasReadyModels
                             ? "⚠️  No model selected. /models lists ready models and /model <selector> chooses one."
-                            : "⚠️  No model selected. Supply a provider's API key and choose one with /models and /model <selector>.",
+                            : "⚠️  No model selected. Set a provider key (plurnk daemon config set <KEY>), then run /model <selector>.",
                         "warning",
                     ),
                 );

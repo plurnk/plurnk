@@ -14,7 +14,7 @@ vulnerability reporting for `plurnk/plurnk`:
 If private reporting is unavailable, contact the repository owner privately
 through their GitHub profile and request a secure reporting channel. Do not
 send credentials, API keys, private model transcripts, or an unsanitized
-PLURNK database.
+Plurnk database.
 
 A vulnerability in the daemon or its extensions and modules belongs to
 [`plurnk/plurnk-service`](https://github.com/plurnk/plurnk-service/security/policy),

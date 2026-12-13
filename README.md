@@ -15,7 +15,7 @@
 
 ## Get started
 
-Plurnk is a portable node app with a `plurnk-service` daemon that plurnk's clients
+Plurnk is a portable node app with a `plurnk-service` daemon that Plurnk's clients
 connect to on port 1066. Exactly how you deploy the daemon is up to you.
 
 ### Node.js 26+ w/ npm (Global Install)
@@ -78,7 +78,7 @@ Separately install and configure your own customized Telegram [plurnkbot](https:
 Plurnk delivers a standards-oriented interface around its unconventional engine.
 
 - **ACPv2.** Plug in any modern client, editor, or meta-harness.
-- **MCP.** Not only does plurnk support MCP, plurnk is also, itself, an MCP server!
+- **MCP.** Not only does Plurnk support MCP, Plurnk is also, itself, an MCP server!
 - **Agent Skills.** Plurnk supports the latest open, standard agentic specifications.
 - **Notifications.** Subscribe to a filtered SSE event stream.
 

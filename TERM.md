@@ -13,13 +13,13 @@ Thin ACP v2 terminal client for [`plurnk-service`](https://github.com/plurnk/plu
 
 | Container | Role & height budget |
 | --- | --- |
-| `#transcript` | Scrollable settled conversation: full reply blocks, compact left-edge operation headings (`⚙️` for runtimes/subsystems, {§cli-rendering}), and indented `🐜 <name>` child rows. Bounded on attach by `PLURNK_CLIENT_HISTORY_ENTRIES` (`/loops` and `/loop <n>` inspect history; past reasoning stays at `reasoning://<session>/L/T`). |
+| `#transcript` | Scrollable settled conversation: full reply blocks, compact left-edge operation headings (`⚙️` for runtimes/subsystems, [rendering](SPEC.md#cli-rendering-4-rendering-row-sources-and-log-entry-format)), and indented `🐜 <name>` child rows. Bounded on attach by `PLURNK_CLIENT_HISTORY_ENTRIES` (`/loops` and `/loop <n>` inspect history; past reasoning stays at `reasoning://<session>/L/T`). |
 | `#turn` | Active turn responses. |
-| `#live` | `TailText` while a loop runs (collapses to `0` lines when idle): up to 3 whole-line rolling reasoning lines (`💭 ` on line 1, 3-space indent on lines 2–3, cleared on turn settlement) plus 1 active streams/sessions strip (`<glyph> <op> (<target>) <elapsed> · ...`). |
+| `#live` | `TailText` while a loop runs (collapses to `0` lines when idle): up to 3 rolling reasoning lines (`💭`, cleared on turn settlement) plus 1 active streams/sessions strip (`<glyph> <op> (<target>) <elapsed> · ...`). |
 | `#input` | Multiline `Editor` composer or inline `SelectList` / `Editor` proposal and question review (`Escape` returns to untouched composer; `/review` reopens, [inline review](SPEC.md#cli-inline-review-5-proposal-review-ownership-tool-acceptance-and-questions)). |
-| `#status` | Single-line muted footer truncated with `…` to terminal width: `place → lifecycle → model → elapsed → spend → activity` (`⌛︎` active, `🧮` indexing, `🔍` search). |
+| `#status` | Footer status line: `place → lifecycle → model → elapsed → spend → activity` (`⌛︎` active, `🧮` indexing, `🔍` search). |
 
-## Controls & colour
+## Controls & color
 
 - `Ctrl-C` cancels an active loop or exits when idle; transport/resolution errors never fabricate success.
-- Honours `NO_COLOR` and `--color` per [`SPEC.md` colour policy](SPEC.md#cli-color-policy-42-palette-colour-policy-lightdark-grounds-titles-and-attention).
+- Honors `NO_COLOR` and `--color` per [`SPEC.md` color policy](SPEC.md#cli-color-policy-42-palette-colour-policy-lightdark-grounds-titles-and-attention).

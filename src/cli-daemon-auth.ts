@@ -10,7 +10,7 @@ import {
     resolveServiceCommand,
     type CliCommonOptions,
 } from "./cli-connection.ts";
-import { createOAuthTimeoutSignal } from "./repl-commands.ts";
+import { createOAuthTimeoutSignal } from "./oauth.ts";
 
 export const runCliUpdate = async (options: CliCommonOptions): Promise<number> => {
     const client = new AcpClient({

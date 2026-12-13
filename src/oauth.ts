@@ -34,6 +34,24 @@ const hasAuthorizationUrl = (value: object): value is Authorizing => {
 
 // {§cli-configuration-source} Only reception belongs here: whoever begins the authorization validates
 // and exchanges the grant.
+export const createOAuthTimeoutSignal = (
+    timeoutMs: number,
+    message: string,
+    outerSignal?: AbortSignal,
+): { readonly signal: AbortSignal; readonly dispose: () => void } => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+        controller.abort(new Error(message));
+    }, timeoutMs);
+    timer.unref?.();
+    return {
+        signal: outerSignal === undefined ? controller.signal : AbortSignal.any([outerSignal, controller.signal]),
+        dispose: () => {
+            clearTimeout(timer);
+        },
+    };
+};
+
 export const receiveAuthorization = async <B extends object, C extends object>(
     request: AuthorizationRequest<B>,
     complete: (callbackUrl: string) => Promise<C>,

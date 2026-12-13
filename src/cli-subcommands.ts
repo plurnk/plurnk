@@ -3,8 +3,7 @@
 // ({§cli-subcommands}, {§cli-configuration-source}, {§cli-interactive-command-discovery}).
 
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import {
     SessionConfigOption,
     ToolCallContent,
@@ -49,6 +48,7 @@ import {
     writeErrorJsonl,
 } from "./repl-commands.ts";
 import { runCliAcp, type CliAcpStreams } from "./cli-acp.ts";
+import { runCliCompletion } from "./cli-options.ts";
 import { buildChromiumAppArgs, findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
 
 export {
@@ -59,6 +59,7 @@ export {
     resolveSessionShareScope,
     resolveWebUrl,
     runCliAcp,
+    runCliCompletion,
     runCliDaemon,
     runCliLogin,
     runCliLogout,
@@ -72,8 +73,6 @@ export {
 };
 
 export const COLLECTION_PAGE_SIZE = 10;
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const subcommandUsageError = (title: string, detail: string): ClientCliError =>
     new ClientCliError(
@@ -843,24 +842,6 @@ export const runCliScript = async (filePath: string, options: CliCommonOptions):
     } finally {
         client.close();
     }
-};
-
-export const runCliCompletion = (shell: string | undefined): number => {
-    const map: Record<string, string> = {
-        bash: "dist/posix/completions/plurnk.bash",
-        zsh: "dist/posix/completions/_plurnk",
-        fish: "dist/posix/completions/plurnk.fish",
-    };
-    const rel = shell !== undefined ? map[shell] : undefined;
-    if (rel === undefined) {
-        throw subcommandUsageError(
-            "Invalid completion shell",
-            "usage: plurnk completion <bash|zsh|fish>",
-        );
-    }
-    const content = readFileSync(resolve(ROOT, rel), "utf8");
-    process.stdout.write(content);
-    return 0;
 };
 
 export const runCliFamily = async (

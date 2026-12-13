@@ -2,11 +2,11 @@
 // for SessionPresenter ({§cli-session-status}, {§cli-rendering}, {§cli-markdown-projection}, {§cli-problems-and-notices}).
 
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { extractActor } from "@plurnk/plurnk-contracts";
 import { contentBlockToText, type MetaRecord } from "./acp-session.ts";
 import {
     addDecimal,
     extractCoordinateSeqs,
-    extractMessageActor,
     formatActionErrorDetail,
 } from "./presenter-formatters.ts";
 import {
@@ -23,6 +23,52 @@ import {
 } from "./session-presenter-meta.ts";
 import { projectToolCallUpdate } from "./session-presenter-tools.ts";
 import type { PresentationFrame } from "./session-presenter-types.ts";
+
+export const extractMessageActor = (
+    plurnkMeta:
+        | {
+              readonly actor?: unknown;
+              readonly source?: unknown;
+              readonly address?: unknown;
+              readonly target?: unknown;
+              readonly receipt?: {
+                  readonly repliedTo?: unknown;
+                  readonly repliedToSources?: unknown;
+              } | null;
+          }
+        | null
+        | undefined,
+): string | null => {
+    if (!plurnkMeta || typeof plurnkMeta !== "object") return null;
+    if (typeof plurnkMeta.actor === "string" && plurnkMeta.actor.trim().length > 0) {
+        return plurnkMeta.actor.trim();
+    }
+    const candidates: unknown[] = [];
+    if (
+        plurnkMeta.receipt &&
+        typeof plurnkMeta.receipt === "object" &&
+        Array.isArray(plurnkMeta.receipt.repliedToSources)
+    ) {
+        candidates.push(...plurnkMeta.receipt.repliedToSources);
+    }
+    if (
+        plurnkMeta.receipt &&
+        typeof plurnkMeta.receipt === "object" &&
+        Array.isArray(plurnkMeta.receipt.repliedTo)
+    ) {
+        candidates.push(...plurnkMeta.receipt.repliedTo);
+    }
+    candidates.push(plurnkMeta.source, plurnkMeta.target, plurnkMeta.address);
+    for (const candidate of candidates) {
+        if (typeof candidate !== "string" || candidate.length === 0) continue;
+        const normalized = candidate.replace(/^schedule:\/\/(?!\/)/u, "schedule:///");
+        const actor = extractActor(normalized);
+        if (actor !== undefined) {
+            return candidate.startsWith("schedule:") ? `schedule:${actor}` : actor;
+        }
+    }
+    return null;
+};
 
 export const flushPendingHistoryLost = (
     internals: PresenterInternals,

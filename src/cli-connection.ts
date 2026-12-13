@@ -11,7 +11,9 @@ import { isLoopbackHost } from "@plurnk/plurnk-contracts";
 import { AcpClient, type PrincipalCapabilities } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
-import { extractActionProblem } from "./presenter-formatters.ts";
+import { ClientCliError, extractActionProblem, type ClientCliProblem } from "./cli-errors.ts";
+
+export { ClientCliError, type ClientCliProblem };
 
 const require = createRequire(import.meta.url);
 
@@ -89,35 +91,6 @@ export const resolveServiceCommand = (
     }
     return { file: "plurnk-service", args: [...subcommandArgs] };
 };
-
-export interface ClientCliProblem {
-    readonly type: string;
-    readonly title: string;
-    readonly status: number;
-    readonly detail: string;
-    readonly diagnostic?: string;
-    readonly recovery?: string;
-    readonly retryable?: boolean;
-    readonly stage?: string;
-    readonly code?: string;
-    readonly requiredScopes?: readonly string[];
-    readonly capabilities?: Readonly<Record<string, unknown>>;
-}
-
-export class ClientCliError extends Error {
-    readonly problem: ClientCliProblem;
-    readonly exitCode: number;
-
-    constructor(
-        problem: ClientCliProblem,
-        exitCode = 1,
-    ) {
-        super(problem.detail);
-        this.name = "ClientCliError";
-        this.problem = problem;
-        this.exitCode = exitCode;
-    }
-}
 
 /**
  * {§cli-problems-and-notices} {§cli-repl-mode} Formats the terminal Problem emitted when

@@ -64,8 +64,8 @@ import {
     writeEventJsonl,
     type ClientStreams,
 } from "./repl-commands.ts";
-import { runReplSession } from "./repl-session.ts";
-import { runTermViewport } from "./term-viewport.ts";
+import type { runReplSession as RunReplSession } from "./repl-session.ts";
+import type { runTermViewport as RunTermViewport } from "./term-viewport.ts";
 
 export {
     assertSessionAuthority,
@@ -108,8 +108,6 @@ export {
     runCliUsage,
     runCliWeb,
     runCliWorkspace,
-    runReplSession,
-    runTermViewport,
     SHARE_UNREDACTED_NOTICE,
     type CliCommonOptions,
     type CliPermissionHandlerOptions,
@@ -626,6 +624,16 @@ export const runCliPrompt = async (
         }
         client.close();
     }
+};
+
+export const runReplSession: typeof RunReplSession = async (options, customStreams) => {
+    const { runReplSession: run } = await import("./repl-session.ts");
+    return await run(options, customStreams);
+};
+
+export const runTermViewport: typeof RunTermViewport = async (options, outerStreams) => {
+    const { runTermViewport: run } = await import("./term-viewport.ts");
+    return await run(options, outerStreams);
 };
 
 export const runInteractiveSession = async (

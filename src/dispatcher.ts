@@ -2,6 +2,7 @@
 // CLI entrypoint and subcommand dispatcher ({§cli-invocation}).
 
 import { parseArgs } from "node:util";
+import { extractActionProblem, formatActionErrorDetail } from "./cli-errors.ts";
 import {
     assembleCliCommonOptions,
     CLIENT_OPTIONS,
@@ -10,39 +11,12 @@ import {
     FAMILY_COMMANDS,
     parseSwitchValue,
     readVersion,
+    runCliCompletion,
     STRING_LONG_FLAGS,
     USAGE,
     usageError,
 } from "./cli-options.ts";
-import {
-    runCliAcp,
-    runCliCompletion,
-    runCliConfig,
-    runCliDaemon,
-    runCliDeleteSession,
-    runCliFamily,
-    runCliForkSession,
-    runCliListSessions,
-    runCliLogin,
-    runCliLogout,
-    runCliLogRead,
-    runCliModels,
-    runCliNewSession,
-    runCliPrompt,
-    runCliReadCoord,
-    runCliResumeSession,
-    runCliScript,
-    runCliShare,
-    runCliStorage,
-    runCliUpdate,
-    runCliUsage,
-    runCliWeb,
-    runCliWorkspace,
-    runInteractiveSession,
-} from "./cli-runner.ts";
 import { getThemeOverride, setThemeMode } from "./color.ts";
-import { RENDER_HELP, runRender } from "./render-filter.ts";
-import { extractActionProblem, formatActionErrorDetail } from "./repl-commands.ts";
 
 export {
     assembleCliCommonOptions,
@@ -117,7 +91,12 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
 
         if (parsed.values.help === true && familyName === undefined && !daemonPassthrough) {
-            process.stdout.write(first === "render" ? RENDER_HELP : USAGE);
+            if (first === "render") {
+                const { RENDER_HELP } = await import("./render-filter.ts");
+                process.stdout.write(RENDER_HELP);
+            } else {
+                process.stdout.write(USAGE);
+            }
             return;
         }
 
@@ -145,6 +124,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 typeof parsed.values["mermaid-timeout-ms"] === "string"
                     ? parsed.values["mermaid-timeout-ms"]
                     : undefined;
+            const { runRender } = await import("./render-filter.ts");
             process.exitCode = await runRender(width, mermaidTimeoutOverride);
             return;
         }
@@ -161,8 +141,10 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         let exitCode = 0;
 
         if (daemonPassthrough) {
+            const { runCliDaemon } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliDaemon(daemonArgs, common);
         } else if (familyName !== undefined) {
+            const { runCliFamily } = await import("./cli-subcommands.ts");
             exitCode = await runCliFamily(familyName, familyArgs, common);
         } else if (first === "acp") {
             if (parsed.values.json === true) {
@@ -177,35 +159,46 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     `plurnk acp accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
                 );
             }
+            const { runCliAcp } = await import("./cli-acp.ts");
             exitCode = await runCliAcp(common);
         } else if (first === "session") {
             const sub = positionals[1] ?? "list";
             const targetId = positionals[2] ?? common.sessionId;
             switch (sub) {
-                case "list":
+                case "list": {
+                    const { runCliListSessions } = await import("./cli-subcommands.ts");
                     exitCode = await runCliListSessions(common);
                     break;
-                case "new":
+                }
+                case "new": {
+                    const { runCliNewSession } = await import("./cli-subcommands.ts");
                     exitCode = await runCliNewSession(common);
                     break;
-                case "resume":
+                }
+                case "resume": {
                     if (!targetId) {
                         throw usageError("Missing session id", "plurnk session resume requires a <sessionId>.");
                     }
+                    const { runCliResumeSession } = await import("./cli-subcommands.ts");
                     exitCode = await runCliResumeSession(targetId, common);
                     break;
-                case "fork":
+                }
+                case "fork": {
                     if (!targetId) {
                         throw usageError("Missing session id", "plurnk session fork requires a <sessionId>.");
                     }
+                    const { runCliForkSession } = await import("./cli-subcommands.ts");
                     exitCode = await runCliForkSession(targetId, common);
                     break;
-                case "delete":
+                }
+                case "delete": {
                     if (!targetId) {
                         throw usageError("Missing session id", "plurnk session delete requires a <sessionId>.");
                     }
+                    const { runCliDeleteSession } = await import("./cli-subcommands.ts");
                     exitCode = await runCliDeleteSession(targetId, common);
                     break;
+                }
                 default:
                     throw usageError("Unknown subcommand", `Unknown session subcommand: ${sub}`);
             }
@@ -213,8 +206,10 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             if (positionals.length > 3) {
                 throw usageError("Invalid arguments", "plurnk config accepts at most [<id> [<value>]].");
             }
+            const { runCliConfig } = await import("./cli-subcommands.ts");
             exitCode = await runCliConfig(positionals[1], positionals[2], common);
         } else if (first === "update") {
+            const { runCliUpdate } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliUpdate(common);
         } else if (first === "web") {
             if (positionals.length > 1) {
@@ -223,6 +218,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     `plurnk web accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
                 );
             }
+            const { runCliWeb } = await import("./cli-web.ts");
             exitCode = await runCliWeb(
                 {
                     ...(parsed.values.app === true ? { app: true } : {}),
@@ -237,6 +233,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     `plurnk share accepts at most [<dest>] (got ${positionals.slice(1).join(" ")}).`,
                 );
             }
+            const { runCliShare } = await import("./cli-share.ts");
             exitCode = await runCliShare(
                 {
                     ...(positionals[1] !== undefined ? { dest: positionals[1] } : {}),
@@ -248,6 +245,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 common,
             );
         } else if (first === "storage") {
+            const { runCliStorage } = await import("./cli-subcommands.ts");
             exitCode = await runCliStorage(positionals[1], common);
         } else if (first === "usage") {
             if (positionals.length > 1) {
@@ -272,6 +270,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             const explicitWorkspace = typeof parsed.values.workspace === "string" && parsed.values.workspace.trim().length > 0
                 ? parsed.values.workspace.trim()
                 : common.env.PLURNK_CLIENT_WORKSPACE?.trim() || undefined;
+            const { runCliUsage } = await import("./cli-subcommands.ts");
             exitCode = await runCliUsage(
                 {
                     ...(explicitWorkspace !== undefined ? { explicitWorkspace } : {}),
@@ -287,6 +286,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             const offsetNum = typeof parsed.values.offset === "string"
                 ? Number.parseInt(parsed.values.offset, 10)
                 : undefined;
+            const { runCliModels } = await import("./cli-subcommands.ts");
             exitCode = await runCliModels(
                 positionals.slice(1),
                 {
@@ -304,6 +304,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 throw usageError("Conflicting options", "--delete-files and --keep-files cannot be combined.");
             }
             const deleteFiles = deleteFilesFlag ? true : keepFilesFlag ? false : undefined;
+            const { runCliWorkspace } = await import("./cli-subcommands.ts");
             exitCode = await runCliWorkspace(
                 positionals[1],
                 positionals[2],
@@ -316,6 +317,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             const turnNum = typeof parsed.values.turn === "string" ? Number.parseInt(parsed.values.turn, 10) : undefined;
             const sinceNum = typeof parsed.values.since === "string" ? Number.parseInt(parsed.values.since, 10) : undefined;
             const limitNum = typeof parsed.values.limit === "string" ? Number.parseInt(parsed.values.limit, 10) : undefined;
+            const { runCliLogRead } = await import("./cli-subcommands.ts");
             exitCode = await runCliLogRead(
                 {
                     ...(loopNum !== undefined && Number.isInteger(loopNum) ? { loopId: loopNum } : {}),
@@ -329,19 +331,25 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             if (!positionals[1]) {
                 throw usageError("Missing coordinate", "plurnk read requires a <loop>/<turn>/<seq> coordinate.");
             }
+            const { runCliReadCoord } = await import("./cli-subcommands.ts");
             exitCode = await runCliReadCoord(positionals[1], common);
         } else if (first === "effort") {
+            const { runCliConfig } = await import("./cli-subcommands.ts");
             exitCode = await runCliConfig("thought_level", positionals[1], common);
         } else if (first === "persona") {
+            const { runCliConfig } = await import("./cli-subcommands.ts");
             exitCode = await runCliConfig("persona", positionals[1], common);
         } else if (first === "login") {
+            const { runCliLogin } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliLogin(common);
         } else if (first === "logout") {
+            const { runCliLogout } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliLogout(common);
         } else if (first === "script") {
             if (!positionals[1]) {
                 throw usageError("Missing script path", "plurnk script requires a <file> path.");
             }
+            const { runCliScript } = await import("./cli-subcommands.ts");
             exitCode = await runCliScript(positionals[1], common);
         } else if (common.repl && positionals.length === 0) {
             if (common.json) {
@@ -350,7 +358,8 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     "--json requires one-shot or subcommand mode and cannot be used with --repl.",
                 );
             }
-            exitCode = await runInteractiveSession(common);
+            const { runReplSession } = await import("./repl-session.ts");
+            exitCode = await runReplSession(common);
         } else {
             const positionalText = positionals.join(" ");
             const stdinText = !process.stdin.isTTY ? (await readStdinAll()).trim() : "";
@@ -362,7 +371,13 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
 
             if (promptText.length === 0) {
                 if (process.stdin.isTTY && !common.json) {
-                    exitCode = await runInteractiveSession(common);
+                    if (common.repl) {
+                        const { runReplSession } = await import("./repl-session.ts");
+                        exitCode = await runReplSession(common);
+                    } else {
+                        const { runTermViewport } = await import("./term-viewport.ts");
+                        exitCode = await runTermViewport(common);
+                    }
                 } else {
                     throw usageError(
                         "Missing prompt",
@@ -372,6 +387,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     );
                 }
             } else {
+                const { runCliPrompt } = await import("./cli-runner.ts");
                 exitCode = await runCliPrompt(promptText, common);
             }
         }

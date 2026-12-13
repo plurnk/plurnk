@@ -4,8 +4,6 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { generatePkcePair } from "@plurnk/plurnk-contracts";
-import { receiveAuthorization } from "./oauth.ts";
 
 export interface StoredGrant {
     readonly issuer: string;
@@ -398,6 +396,10 @@ export default class Credential {
     async login(acpUrl: string, options: CredentialLoginOptions): Promise<StoredGrant> {
         const origin = toHttpOrigin(acpUrl);
         const endpoints = await discoverEndpoints(origin, options.signal);
+        const [{ generatePkcePair }, { receiveAuthorization }] = await Promise.all([
+            import("@plurnk/plurnk-contracts"),
+            import("./oauth.ts"),
+        ]);
         const { codeVerifier, codeChallenge } = await generatePkcePair();
         const state = randomBytes(24).toString("base64url");
 

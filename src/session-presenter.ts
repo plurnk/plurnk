@@ -8,7 +8,6 @@ import {
     abbreviatedCount,
     addDecimal,
     compactTarget,
-    extractMessageActor,
     extractRawString,
     extractScopeToken,
     extractTitleAside,
@@ -30,6 +29,7 @@ import {
 } from "./presenter-formatters.ts";
 import {
     applyEngineNoticeMeta,
+    extractMessageActor,
     flushPendingHistoryLost,
     projectAgentMessageUpdate,
     projectNoticeUpdate,

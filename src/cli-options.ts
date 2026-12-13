@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ParseArgsConfig } from "node:util";
-import { ClientCliError, type CliCommonOptions } from "./cli-connection.ts";
+import type { CliCommonOptions } from "./cli-connection.ts";
+import { ClientCliError } from "./cli-errors.ts";
 import { isThemeMode } from "./color.ts";
 import Credential from "./credential.ts";
 import { assembleClientEnv, type CascadeFileSpec } from "./envdefaults.ts";
@@ -358,6 +359,25 @@ export const readVersion = (): string => {
     } catch {
         return "0.0.0";
     }
+};
+
+export const runCliCompletion = (shell: string | undefined): number => {
+    const map: Record<string, string> = {
+        bash: "dist/posix/completions/plurnk.bash",
+        zsh: "dist/posix/completions/_plurnk",
+        fish: "dist/posix/completions/plurnk.fish",
+    };
+    const rel = shell !== undefined ? map[shell] : undefined;
+    if (rel === undefined) {
+        throw usageError(
+            "Invalid completion shell",
+            "usage: plurnk completion <bash|zsh|fish>",
+        );
+    }
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const content = readFileSync(resolve(root, rel), "utf8");
+    process.stdout.write(content);
+    return 0;
 };
 
 export const collectSessionEnv = (

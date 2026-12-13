@@ -21,7 +21,7 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: "inherit",
 
 export function pack(destDir = packDir) {
     mkdirSync(destDir, { recursive: true });
-    const out = execFileSync("npm", ["pack", "--pack-destination", destDir], {
+    const out = execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", destDir], {
         cwd: root,
         encoding: "utf8",
     });

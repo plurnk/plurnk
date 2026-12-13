@@ -11,14 +11,14 @@ import { AvailableCommand, type ContentBlock } from "@agentclientprotocol/sdk/ex
 import * as Contracts from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
-import { receiveAuthorization } from "./oauth.ts";
+import { createOAuthTimeoutSignal, receiveAuthorization } from "./oauth.ts";
 import {
     extractActionProblem,
     formatActionErrorDetail,
     type ExtractedActionProblem,
 } from "./presenter-formatters.ts";
 
-export { extractActionProblem, formatActionErrorDetail, type ExtractedActionProblem };
+export { createOAuthTimeoutSignal, extractActionProblem, formatActionErrorDetail, type ExtractedActionProblem };
 
 export interface ClientStreams {
     readonly stdin: NodeJS.ReadableStream;
@@ -341,24 +341,6 @@ export const formatWorkspacesRows = (result: Record<string, unknown>): string =>
         ];
     });
     return `${renderTable(["name", "project_root", "created"], rows)}\n`;
-};
-
-export const createOAuthTimeoutSignal = (
-    timeoutMs: number,
-    message: string,
-    outerSignal?: AbortSignal,
-): { readonly signal: AbortSignal; readonly dispose: () => void } => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-        controller.abort(new Error(message));
-    }, timeoutMs);
-    timer.unref?.();
-    return {
-        signal: outerSignal === undefined ? controller.signal : AbortSignal.any([outerSignal, controller.signal]),
-        dispose: () => {
-            clearTimeout(timer);
-        },
-    };
 };
 
 export const formatLogEntries = (entries: readonly unknown[]): string => {

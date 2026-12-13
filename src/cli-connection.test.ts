@@ -45,13 +45,13 @@ import { runCliPrompt, runInteractiveSession } from "./cli-runner.ts";
 import Credential, { toHttpOrigin } from "./credential.ts";
 import {
     abbreviatedCount,
-    extractMessageActor,
     extractToolFields,
     formatActiveOperationLead,
     lifecycleGlyphFor,
     operationGlyphFor,
     receiptCountFor,
 } from "./presenter-formatters.ts";
+import { extractMessageActor } from "./session-presenter.ts";
 
 test("{§cli-invocation} {§cli-workspaces-and-sessions}: resolveServiceCommand, nextSequentialName, ensureDaemonConnected, and openCliSession handle edge cases", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-conn-test-"));

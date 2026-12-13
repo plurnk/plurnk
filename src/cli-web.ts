@@ -5,7 +5,6 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
-import open from "open";
 import { AcpClient } from "./acp-client.ts";
 import { ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
 
@@ -152,7 +151,7 @@ export const runCliWeb = async (
     const openBrowser =
         launcher?.openBrowser ??
         (async (url: string) => {
-            await open(url);
+            await (await import("open")).default(url);
         });
 
     let mode: "app" | "browser" = "browser";

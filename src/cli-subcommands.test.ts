@@ -187,7 +187,6 @@ test("{§cli-invocation} {§cli-color-policy}: cli-options helpers validate swit
                 "no-git": true,
                 "max-turns": "12",
                 "timeout-ms": "5000",
-                "debug-no-meta": true,
                 color: "never",
             },
             { HOME: tmpDir, XDG_CONFIG_HOME: join(tmpDir, "cfg") },
@@ -201,7 +200,6 @@ test("{§cli-invocation} {§cli-color-policy}: cli-options helpers validate swit
         });
         assert.equal(assembled.maxTurns, 12);
         assert.equal(assembled.timeoutMs, 5000);
-        assert.equal(assembled.debugNoMeta, true);
         assert.equal(assembled.color, "never");
 
         assert.throws(
@@ -855,10 +853,10 @@ process.exit(0);\n`,
         assert.equal(badFlagJson.exitCode, 64);
         assert.equal(JSON.parse(badFlagJson.stdout).schemaVersion, 6);
 
-        const replJsonConflict = await captureProcessOutput(() =>
-            main(["node", "plurnk", "--repl", "--json"]),
+        const acpJsonConflict = await captureProcessOutput(() =>
+            main(["node", "plurnk", "acp", "--json"]),
         );
-        assert.equal(replJsonConflict.exitCode, 64);
+        assert.equal(acpJsonConflict.exitCode, 64);
 
         const subDispatch = await captureProcessOutput(() =>
             main(["node", "plurnk", "--workspace", "ws1", "models", "gpt", "--limit", "5"]),
@@ -1264,7 +1262,7 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk share streams sqlite snapsh
     }
 });
 
-test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:1 with /acp (piped EOF drain, bidirectional permission requests, AF_UNIX, --debug-no-meta, and strict stderr errors)", async () => {
+test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:1 with /acp (piped EOF drain, bidirectional permission requests, AF_UNIX, and strict stderr errors)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-acp-stdio-"));
     const sockPath = join(tmpDir, "acp.sock");
 
@@ -1395,7 +1393,7 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:
             })}\n`,
         );
         const oneShotRc = await runCliAcp(
-            { ...baseOpts, debugNoMeta: true },
+            baseOpts,
             { stdin: oneShotIn, stdout: oneShotOut, stderr: oneShotErr },
         );
         assert.equal(oneShotRc, 0);
@@ -1408,8 +1406,11 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:
         assert.equal(oneShotFrame.result.protocolVersion, PROTOCOL_VERSION);
         assert.deepEqual(
             oneShotFrame.result._meta,
-            { "io.modelcontextprotocol/keep": true },
-            "--debug-no-meta scrubs non-MCP _meta across plurnk acp",
+            {
+                plurnk: { echoedClient: "pipe-probe" },
+                "io.modelcontextprotocol/keep": true,
+            },
+            "plurnk acp forwards _meta 1:1 across stdio NDJSON",
         );
 
         // 2. Full bidirectional ACPv2 SDK Client <-> stdio NDJSON <-> runCliAcp <-> AF_UNIX daemon

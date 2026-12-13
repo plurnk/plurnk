@@ -58,7 +58,7 @@ const locateServiceTarget = async (): Promise<ServiceLaunchTarget> => {
 };
 
 test(
-    "[{§cli-repl-mode}] interactive Term live session completes a real-model prompt over ACP v2",
+    "[{§cli-term-mode}] interactive Term live session completes a real-model prompt over ACP v2",
     {
         timeout: 600_000,
         skip: liveEnabled ? false : "real-model tier requires npm run test:term:live",

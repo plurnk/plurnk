@@ -1,5 +1,5 @@
-// Five-stream contract ([stdin, stdout, stderr, events, reasoning], fd 0..4) and
-// interactive REPL engine ({§cli-output-channels}, {§cli-repl-mode}).
+// Internal interactive session stream controller ([stdin, stdout, stderr, events, reasoning])
+// driving Term ({§cli-output-channels}, {§cli-term-mode}).
 
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { AcpClient } from "./acp-client.ts";

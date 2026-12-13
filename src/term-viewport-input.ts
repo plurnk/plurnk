@@ -1,5 +1,5 @@
 // Term viewport keyboard shortcuts, config/command autocomplete cache, composer submission,
-// and external editor handoff ({§cli-repl-mode}, {§cli-model-selection}, {§cli-inline-review}, {§cli-interactive-command-discovery}).
+// and external editor handoff ({§cli-term-mode}, {§cli-model-selection}, {§cli-inline-review}, {§cli-interactive-command-discovery}).
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

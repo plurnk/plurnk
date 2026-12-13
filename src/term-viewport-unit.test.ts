@@ -1,5 +1,5 @@
 // Unit coverage for Term viewport input caches, gate auto-routing, external editor handoff,
-// history replay, and non-surface/surface event projection ({§cli-repl-mode}, {§cli-model-selection},
+// history replay, and non-surface/surface event projection ({§cli-term-mode}, {§cli-model-selection},
 // {§cli-inline-review}, {§cli-rendering}, {§cli-sessions-topology}).
 
 import assert from "node:assert/strict";
@@ -67,7 +67,7 @@ class StubTerminal implements Terminal {
     setProgramStatus(): void {}
 }
 
-test("{§cli-repl-mode} {§cli-model-selection} {§cli-inline-review}: term-viewport-input caches, gate routing, editor handoff, and surface keybindings", async () => {
+test("{§cli-term-mode} {§cli-model-selection} {§cli-inline-review}: term-viewport-input caches, gate routing, editor handoff, and surface keybindings", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-vp-unit-"));
     try {
         const importPath = join(tmpDir, "snippet.md");
@@ -217,7 +217,7 @@ test("{§cli-repl-mode} {§cli-model-selection} {§cli-inline-review}: term-view
     }
 });
 
-test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewport-events projects history items, loop_replay, connection_lost, messages, notices, and non-surface viewport mode", async () => {
+test("{§cli-rendering} {§cli-sessions-topology} {§cli-term-mode}: term-viewport-events projects history items, loop_replay, connection_lost, messages, notices, and non-surface viewport mode", async () => {
     assert.equal(
         extractUpdateText([{ type: "text", text: "run " }, { type: "skill", name: "lint" }]),
         "run $lint",
@@ -558,7 +558,7 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-repl-mode}: term-viewpo
     }
 });
 
-test("{§cli-session-status} {§cli-repl-mode}: routeAndSendLine preserves active doing state when queuing prompts and routes Escape/Ctrl-C to /stop during local_oauth", async () => {
+test("{§cli-session-status} {§cli-term-mode}: routeAndSendLine preserves active doing state when queuing prompts and routes Escape/Ctrl-C to /stop during local_oauth", async () => {
     const activeCases: ReadonlyArray<{
         readonly label: string;
         readonly lifecycle: SessionPresenter["lifecycle"];
@@ -770,7 +770,7 @@ test("{§cli-session-status} {§cli-repl-mode}: routeAndSendLine preserves activ
     }
 });
 
-test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices}: runTermViewport surfaces daemon-owned interactive command ProblemDetails with recovery, omits RequestError slug suffixes, and never duplicates stream notices or terminal problems (#317)", async () => {
+test("{§cli-term-mode} {§cli-configuration-source} {§cli-problems-and-notices}: runTermViewport surfaces daemon-owned interactive command ProblemDetails with recovery, omits RequestError slug suffixes, and never duplicates stream notices or terminal problems (#317)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-vp-problems-"));
     const agentApp = createAcpAgent({ name: "mock-vp-problems" })
         .onRequest(methods.agent.initialize, async () => ({

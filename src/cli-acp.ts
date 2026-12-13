@@ -48,7 +48,6 @@ export const runCliAcp = async (
         url: options.url,
         credential: options.credential,
         env: options.env,
-        ...(options.debugNoMeta !== undefined ? { debugNoMeta: options.debugNoMeta } : {}),
     });
     const daemonStream = await transportClient.openStream();
     const stdioStream = ndJsonStream(

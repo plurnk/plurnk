@@ -1,4 +1,4 @@
-// One-shot and REPL proposal review, per-runtime acceptance (`PLURNK_CLIENT_ACCEPT_<runtime>`),
+// One-shot and interactive proposal review, per-runtime acceptance (`PLURNK_CLIENT_ACCEPT_<runtime>`),
 // colored udiff preview, and elicitation handlers ({§cli-inline-review}).
 
 import { spawnSync } from "node:child_process";

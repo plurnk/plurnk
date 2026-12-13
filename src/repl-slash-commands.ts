@@ -1,5 +1,5 @@
-// Interactive `/` command dispatch for the 5-stream REPL engine
-// ({§cli-repl-mode}, {§cli-subcommands}, {§cli-interactive-command-discovery}).
+// Interactive `/` command dispatch for Term sessions
+// ({§cli-term-mode}, {§cli-subcommands}, {§cli-interactive-command-discovery}).
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

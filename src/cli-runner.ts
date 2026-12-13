@@ -64,7 +64,6 @@ import {
     writeEventJsonl,
     type ClientStreams,
 } from "./repl-commands.ts";
-import type { runReplSession as RunReplSession } from "./repl-session.ts";
 import type { runTermViewport as RunTermViewport } from "./term-viewport.ts";
 
 export {
@@ -626,11 +625,6 @@ export const runCliPrompt = async (
     }
 };
 
-export const runReplSession: typeof RunReplSession = async (options, customStreams) => {
-    const { runReplSession: run } = await import("./repl-session.ts");
-    return await run(options, customStreams);
-};
-
 export const runTermViewport: typeof RunTermViewport = async (options, outerStreams) => {
     const { runTermViewport: run } = await import("./term-viewport.ts");
     return await run(options, outerStreams);
@@ -640,8 +634,5 @@ export const runInteractiveSession = async (
     options: CliCommonOptions,
     customStreams?: Partial<ClientStreams>,
 ): Promise<number> => {
-    if (options.repl) {
-        return await runReplSession(options, customStreams);
-    }
     return await runTermViewport(options, customStreams);
 };

@@ -1,6 +1,6 @@
 // Principal capability reflection (`initialize` `_meta.plurnk.policy.capabilities`),
 // reduced-authority terminal posture, and terminal `403` Problem rendering tests
-// ({§cli-repl-mode}, {§cli-problems-and-notices}, {§cli-output-channels}, {§cli-subcommands}, {§cli-conformance}).
+// ({§cli-term-mode}, {§cli-problems-and-notices}, {§cli-output-channels}, {§cli-subcommands}, {§cli-conformance}).
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -96,7 +96,7 @@ const runBin = async (
         });
     });
 
-test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-conformance}: extractPrincipalCapabilities, extractActionProblem, formatActionErrorDetail, and classifyPreFlightDisconnect handle 403 problems without losing diagnostic or recovery (#331)", () => {
+test("{§cli-problems-and-notices} {§cli-term-mode} {§cli-conformance}: extractPrincipalCapabilities, extractActionProblem, formatActionErrorDetail, and classifyPreFlightDisconnect handle 403 problems without losing diagnostic or recovery (#331)", () => {
     // 1. Optional policy.capabilities extraction
     assert.equal(extractPrincipalCapabilities(null), undefined);
     assert.equal(extractPrincipalCapabilities(undefined), undefined);
@@ -215,7 +215,7 @@ test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-conformance}: extrac
     );
 });
 
-test("{§cli-repl-mode} {§cli-problems-and-notices} {§cli-output-channels} {§cli-subcommands}: reduced-authority policy (acp: false) withholds session/composer workflows across CLI, REPL, and Term while keeping workspace list working (#331)", async () => {
+test("{§cli-term-mode} {§cli-problems-and-notices} {§cli-output-channels} {§cli-subcommands}: reduced-authority policy (acp: false) withholds session/composer workflows across CLI and Term while keeping workspace list working (#331)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-caps-reduced-"));
     let activeCapabilities: PrincipalCapabilities = { acp: false, files: "read" };
     const rpcLog: string[] = [];
@@ -346,7 +346,7 @@ test("{§cli-repl-mode} {§cli-problems-and-notices} {§cli-output-channels} {§
             assert.match(doc.problem.recovery, /`acp`/u);
             assert.deepEqual(rpcLog, ["initialize"]);
 
-            // 3. REPL mode (`runReplSession`) rejects before binding or opening input loop
+            // 3. Interactive session controller (`runReplSession`) rejects before binding or opening input loop
             rpcLog.length = 0;
             const replOut: string[] = [];
             const replEvents: string[] = [];
@@ -356,7 +356,7 @@ test("{§cli-repl-mode} {§cli-problems-and-notices} {§cli-output-channels} {§
             events.on("data", (c) => replEvents.push(String(c)));
             await assert.rejects(
                 () =>
-                    runReplSession(makeCliOpts(url, port, tmpDir, { repl: true }), {
+                    runReplSession(makeCliOpts(url, port, tmpDir), {
                         stdin: new PassThrough(),
                         stdout,
                         stderr: new PassThrough(),
@@ -454,7 +454,7 @@ test("{§cli-repl-mode} {§cli-problems-and-notices} {§cli-output-channels} {§
     }
 });
 
-test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-output-channels}: forced HTTP and JSON-RPC 403 insufficient_scope render detail, diagnostic, and recovery terminally without retrying, autostarting, or triggering 401 token refresh (#331)", async () => {
+test("{§cli-problems-and-notices} {§cli-term-mode} {§cli-output-channels}: forced HTTP and JSON-RPC 403 insufficient_scope render detail, diagnostic, and recovery terminally without retrying, autostarting, or triggering 401 token refresh (#331)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-caps-403-"));
     let refreshCount = 0;
     let http403Mode: "none" | "missing" | "malformed" | "post-after-init" = "none";
@@ -751,7 +751,7 @@ test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-output-channels}: fo
         assert.equal(rpcModelsCount, 1);
         assert.equal(refreshCount, 0);
 
-        // E. JSON-RPC 403 insufficient_scope inside REPL (`session/prompt` and `/models`) preserves diagnostic & recovery
+        // E. JSON-RPC 403 insufficient_scope inside interactive session (`session/prompt` and `/models`) preserves diagnostic & recovery
         rpcModelsCount = 0;
         rpcPromptCount = 0;
         const stdin = new PassThrough();
@@ -761,7 +761,7 @@ test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-output-channels}: fo
         let evtText = "";
         stderr.on("data", (c) => (errText += String(c)));
         events.on("data", (c) => (evtText += String(c)));
-        const replPromise = runReplSession(makeCliOpts(url, port, tmpDir, { repl: true }), {
+        const replPromise = runReplSession(makeCliOpts(url, port, tmpDir), {
             stdin,
             stdout: new PassThrough(),
             stderr,
@@ -810,7 +810,7 @@ test("{§cli-problems-and-notices} {§cli-repl-mode} {§cli-output-channels}: fo
     }
 });
 
-test("{§cli-repl-mode} {§cli-output-channels}: full-authority principals (capabilities absent or acp: true) retain byte-identical one-shot plain and --json behavior (#331)", async () => {
+test("{§cli-term-mode} {§cli-output-channels}: full-authority principals (capabilities absent or acp: true) retain byte-identical one-shot plain and --json behavior (#331)", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-caps-full-"));
     let policyCapabilities: PrincipalCapabilities | undefined;
 

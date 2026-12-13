@@ -84,7 +84,7 @@ test("{§cli-rendering} {§cli-session-status} {§cli-model-selection}: SessionP
     assert.equal(presenter.disconnected, true);
     assert.match(presenter.lastStatusLine, /^⚡ /u);
 
-    // Stripping "problem:" prefix when _meta.plurnk.problem is absent (--debug-no-meta) ({§cli-problems-and-notices})
+    // Stripping "problem:" prefix when _meta.plurnk.problem is absent ({§cli-problems-and-notices})
     const strippedProblemFrames = presenter.apply({
         sessionUpdate: "notice",
         severity: "error",
@@ -1193,7 +1193,7 @@ test("{§cli-invocation} {§cli-session-status} {§cli-rendering}: SessionPresen
     assert.match(presenter.buildStatusBar(2000).formattedStatusLine, /^⌛︎ {2}.*awaiting model/u);
 });
 
-test("{§cli-conformance} {§cli-repl-mode} {§cli-sessions-topology}: SessionPresenter handles replay_complete boundary and projects prompt_suggestions_update lifecycle", () => {
+test("{§cli-conformance} {§cli-term-mode} {§cli-sessions-topology}: SessionPresenter handles replay_complete boundary and projects prompt_suggestions_update lifecycle", () => {
     const presenter = new SessionPresenter({
         workspaceName: "alpha",
         sessionName: "session1",

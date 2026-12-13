@@ -1,5 +1,5 @@
-// Unit coverage for the 5-stream REPL engine, input line accumulator, gate review commands,
-// topology/loop slash commands, and catalog binding ({§cli-repl-mode}, {§cli-inline-review},
+// Unit coverage for the interactive session stream controller, input line accumulator, gate review commands,
+// topology/loop slash commands, and catalog binding ({§cli-term-mode}, {§cli-inline-review},
 // {§cli-sessions-topology}, {§cli-configuration-source}, {§cli-output-channels}).
 
 import assert from "node:assert/strict";
@@ -42,7 +42,7 @@ import {
 } from "./repl-session-binding.ts";
 import { runReplSession } from "./repl-session.ts";
 
-test("{§cli-repl-mode}: createReplLineAccumulator frames bracketed pastes, multiline MCP fences, continuations, and EOF flush", () => {
+test("{§cli-term-mode}: createReplLineAccumulator frames bracketed pastes, multiline MCP fences, continuations, and EOF flush", () => {
     const submissions: string[] = [];
     const acc = createReplLineAccumulator((s) => submissions.push(s));
 
@@ -224,7 +224,7 @@ test("{§cli-output-channels} {§cli-configuration-source}: extractOpenPaths, bu
     }
 });
 
-test("{§cli-inline-review} {§cli-repl-mode}: dispatchGateSlashCommand and REPL permission/elicitation handlers cover all outcomes", async () => {
+test("{§cli-inline-review} {§cli-term-mode}: dispatchGateSlashCommand and interactive permission/elicitation handlers cover all outcomes", async () => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
     const events = new PassThrough();
@@ -483,7 +483,7 @@ test("{§cli-inline-review} {§cli-repl-mode}: dispatchGateSlashCommand and REPL
     assert.deepEqual(await effortsFetcher!("openai/m1"), ["low", "high"]);
 });
 
-test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSession executes slash topology, loops, compose, config, !shell, MCP expressions, and prompts", async () => {
+test("{§cli-term-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSession executes slash topology, loops, compose, config, !shell, MCP expressions, and prompts", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-repl-intg-"));
     writeFileSync(join(tmpDir, "draft.md"), "Imported context", "utf8");
     writeFileSync(join(tmpDir, "ops.js"), 'plurnk.sh({"command":"echo js"})\n', "utf8");
@@ -778,7 +778,6 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
         auto: false,
         bell: false,
         json: false,
-        repl: true,
         previewLines: 4,
         historyEntries: 10,
         mermaidTimeoutMs: 1000,
@@ -905,7 +904,7 @@ test("{§cli-repl-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
     }
 });
 
-test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices}: /stop cancels an in-flight /mcp oauth wait without blocking the REPL queue and oauth.complete errors surface diagnostic details", async () => {
+test("{§cli-term-mode} {§cli-configuration-source} {§cli-problems-and-notices}: /stop cancels an in-flight /mcp oauth wait without blocking the session queue and oauth.complete errors surface diagnostic details", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-repl-oauth-"));
     const oauthBegun = Promise.withResolvers<string>();
     let beginCount = 0;
@@ -1025,7 +1024,6 @@ test("{§cli-repl-mode} {§cli-configuration-source} {§cli-problems-and-notices
                 auto: false,
                 bell: false,
                 json: false,
-                repl: true,
                 previewLines: 3,
                 historyEntries: 5,
                 mermaidTimeoutMs: 1000,

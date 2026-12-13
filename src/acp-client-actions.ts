@@ -134,7 +134,6 @@ export interface AcpClientOptions {
     readonly headers?: Readonly<Record<string, string>>;
     readonly clientName?: string;
     readonly clientVersion?: string;
-    readonly debugNoMeta?: boolean;
     readonly onSessionUpdate?: SessionUpdateHandler;
     readonly onAuthStatusUpdate?: AuthStatusUpdateHandler;
     readonly onQuotaStatusUpdate?: QuotaStatusUpdateHandler;

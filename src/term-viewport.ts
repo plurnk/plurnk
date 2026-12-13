@@ -1,5 +1,5 @@
-// Pure Term viewport composed atop the 5-stream contract ([stdin, stdout, stderr, events, reasoning]).
-// Holds no reference to AcpClient or AcpSession ({§cli-repl-mode}, {§cli-output-channels}, {§cli-rendering}, {§cli-markdown-projection}).
+// Pure Term viewport composed atop internal session streams ([stdin, stdout, stderr, events, reasoning]).
+// Holds no reference to AcpClient or AcpSession ({§cli-term-mode}, {§cli-output-channels}, {§cli-rendering}, {§cli-markdown-projection}).
 
 import * as readline from "node:readline";
 import { PassThrough } from "node:stream";

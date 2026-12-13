@@ -1,5 +1,5 @@
-// Interactive REPL gate & YOLO slash-command handlers (`/yolo`, `/review`, `/approve`, `/accept`,
-// `/reject`, `/cancel`, `/edit`, `/answer`) ({§cli-inline-review}, {§cli-repl-mode}, {§cli-problems-and-notices}).
+// Interactive gate & YOLO slash-command handlers (`/yolo`, `/review`, `/approve`, `/accept`,
+// `/reject`, `/cancel`, `/edit`, `/answer`) ({§cli-inline-review}, {§cli-term-mode}, {§cli-problems-and-notices}).
 
 import type {
     CreateElicitationRequest,
@@ -62,7 +62,7 @@ const resolveRequiredGate = (
             type: "https://problems.plurnk.xyz/client/usage",
             title: "Missing gate identifier",
             status: 400,
-            detail: `usage: ${usage} (/${cmdName} requires @<id> in REPL mode; inspect pending gates with /review or fd 3 events).`,
+            detail: `usage: ${usage} (/${cmdName} requires @<id>; inspect pending gates with /review).`,
         });
         return undefined;
     }

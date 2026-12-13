@@ -28,9 +28,9 @@ import {
     matchesRuntimeAcceptance,
     openCliSession,
     runCliPrompt,
-    runReplSession,
     type CliCommonOptions,
 } from "./cli-runner.ts";
+import { runReplSession } from "./repl-session.ts";
 import Credential from "./credential.ts";
 import {
     formatThemeStatus,
@@ -561,7 +561,7 @@ test("{§cli-session-status} {§cli-model-selection}: session status line format
     assert.notEqual(statusRun.status, 0);
 });
 
-test("{§cli-repl-mode} {§cli-inline-review} {§cli-interactive-command-discovery} {§cli-color-policy}: pi-tui TermSurface, TailText, Review, QuestionForm, completion, color scheme, and shortcuts", async () => {
+test("{§cli-term-mode} {§cli-inline-review} {§cli-interactive-command-discovery} {§cli-color-policy}: pi-tui TermSurface, TailText, Review, QuestionForm, completion, color scheme, and shortcuts", async () => {
     // ModelText sanitization ({§cli-problems-and-notices})
     assert.equal(ModelText.plain("hello\x1b[31mworld\x1b[0m\x07"), "helloworld");
     assert.deepEqual(ModelText.plainFields({ detail: "a\x1b[2Jb", status: 400 }), { detail: "ab", status: 400 });
@@ -1481,7 +1481,7 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions} {§cli-inline-review} {
     }
 });
 
-test("{§cli-sessions-topology} {§cli-repl-mode}: REPL /fork <name> passes _meta.plurnk.sessionName and binds directly to the forked session without calling session/new or session/delete", async () => {
+test("{§cli-sessions-topology} {§cli-term-mode}: interactive /fork <name> passes _meta.plurnk.sessionName and binds directly to the forked session without calling session/new or session/delete", async () => {
     let newSessionCalls = 0;
     let deleteSessionCalls = 0;
     const forkCalls: Array<Record<string, unknown>> = [];
@@ -1622,7 +1622,6 @@ test("{§cli-sessions-topology} {§cli-repl-mode}: REPL /fork <name> passes _met
                 auto: false,
                 bell: false,
                 json: false,
-                repl: true,
                 previewLines: 5,
                 historyEntries: 5,
                 mermaidTimeoutMs: 1000,
@@ -1911,9 +1910,7 @@ test("{§cli-workspaces-and-sessions}: nextSequentialName and openCliSession all
         yolo: false,
         auto: false,
         json: false,
-        repl: false,
         bell: false,
-        debugNoMeta: false,
         autostart: false,
         daemonTimeoutMs: 5000,
         oauthTimeoutMs: 5000,
@@ -1944,9 +1941,7 @@ test("{§cli-workspaces-and-sessions}: nextSequentialName and openCliSession all
         yolo: false,
         auto: false,
         json: false,
-        repl: false,
         bell: false,
-        debugNoMeta: false,
         autostart: false,
         daemonTimeoutMs: 5000,
         oauthTimeoutMs: 5000,

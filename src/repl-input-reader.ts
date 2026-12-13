@@ -1,6 +1,6 @@
-// REPL `fd 0` input framing (bracketed paste, multiline MCP fences, backslash continuations),
+// Interactive input framing (bracketed paste, multiline MCP fences, backslash continuations),
 // submission dispatch (`!`, MCP expressions, `...`, `?`, `:`, `/stop`, `/quit`, `/learn`), and SIGINT loop
-// ({§cli-repl-mode}, {§cli-output-channels}, {§cli-sessions-topology}, {§cli-problems-and-notices}).
+// ({§cli-term-mode}, {§cli-output-channels}, {§cli-sessions-topology}, {§cli-problems-and-notices}).
 
 import * as readline from "node:readline";
 import type { ForkSessionResponse } from "@agentclientprotocol/sdk/experimental/v2/unstable";

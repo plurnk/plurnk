@@ -24,7 +24,7 @@ import { longestCommonPrefix, makeAutocompleteProvider } from "./term-completion
 import TermSurface, { renderActiveLiveLine, renderReasoning } from "./term-surface.ts";
 import { altShortcut, backTabShortcut, runTermViewport } from "./term-viewport.ts";
 
-test("{§cli-repl-mode} {§cli-session-status}: runTermViewport processes typed fd 3 events, renders status bar, and exits cleanly on /quit", async () => {
+test("{§cli-term-mode} {§cli-session-status}: runTermViewport processes typed fd 3 events, renders status bar, and exits cleanly on /quit", async () => {
     assert.equal(altShortcut("\x1bm"), "/models");
     assert.equal(altShortcut("\x1bs"), "/workspaces");
     assert.equal(altShortcut("\x1bR"), "/sessions");
@@ -185,7 +185,6 @@ test("{§cli-repl-mode} {§cli-session-status}: runTermViewport processes typed 
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 10,
         mermaidTimeoutMs: 2000,
@@ -228,7 +227,7 @@ test("{§cli-repl-mode} {§cli-session-status}: runTermViewport processes typed 
     }
 });
 
-test("{§cli-repl-mode} {§cli-session-status} {§cli-rendering}: Term viewport counts only running inbox items, clears 📨 on publish, and renders Ctrl-C cancellation once with preserved curation metrics", async () => {
+test("{§cli-term-mode} {§cli-session-status} {§cli-rendering}: Term viewport counts only running inbox items, clears 📨 on publish, and renders Ctrl-C cancellation once with preserved curation metrics", async () => {
     const runningNotified = Promise.withResolvers<void>();
     const cancelReceived = Promise.withResolvers<void>();
     let capturedClient = null as { notify: (method: string, params: unknown) => Promise<void> } | null;
@@ -441,7 +440,6 @@ test("{§cli-repl-mode} {§cli-session-status} {§cli-rendering}: Term viewport 
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 10,
         mermaidTimeoutMs: 2000,
@@ -739,7 +737,6 @@ test("{§cli-model-selection} {§cli-session-status} {§cli-problems-and-notices
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 10,
         mermaidTimeoutMs: 2000,
@@ -1164,7 +1161,6 @@ test("{§cli-markdown-projection} {§cli-session-status}: Term viewport retires 
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 10,
         mermaidTimeoutMs: 2000,
@@ -1528,7 +1524,6 @@ test("{§cli-markdown-projection} {§cli-session-status}: Term viewport anchors 
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 10,
         mermaidTimeoutMs: 2000,
@@ -1872,7 +1867,6 @@ test("{§cli-rendering} {§cli-session-status}: Up-arrow prompt history retains 
         yolo: true,
         auto: false,
         json: false,
-        repl: false,
         previewLines: 5,
         historyEntries: 3,
         mermaidTimeoutMs: 2000,
@@ -2722,7 +2716,6 @@ test("{§cli-markdown-projection} {§cli-rendering}: agent_thought_chunk never e
                 yolo: true,
                 auto: false,
                 json: true,
-                repl: false,
                 previewLines: 5,
                 historyEntries: 10,
                 mermaidTimeoutMs: 2000,
@@ -2771,7 +2764,7 @@ test("{§cli-markdown-projection} {§cli-rendering}: agent_thought_chunk never e
     }
 });
 
-test("{§cli-inline-review} {§cli-repl-mode} {§cli-rendering}: empty-composer shadow hint disappears on keystroke and Kitty CSI-u Shift-Tab toggles yolo on and approves an open permission gate (#253)", async () => {
+test("{§cli-inline-review} {§cli-term-mode} {§cli-rendering}: empty-composer shadow hint disappears on keystroke and Kitty CSI-u Shift-Tab toggles yolo on and approves an open permission gate (#253)", async () => {
     let permissionOutcome: unknown = null;
 
     const sessionOpenResponse = {
@@ -2922,7 +2915,6 @@ test("{§cli-inline-review} {§cli-repl-mode} {§cli-rendering}: empty-composer 
                 yolo: false,
                 auto: false,
                 json: false,
-                repl: false,
                 previewLines: 5,
                 historyEntries: 10,
                 mermaidTimeoutMs: 2000,
@@ -2998,7 +2990,7 @@ test("{§cli-inline-review} {§cli-repl-mode} {§cli-rendering}: empty-composer 
     }
 });
 
-test("{§cli-repl-mode} {§cli-inline-review}: CSI-u Ctrl+Enter and Super+Enter submit, Shift+Enter and Ctrl+J insert newlines, and y/n select permission review options (#263)", async () => {
+test("{§cli-term-mode} {§cli-inline-review}: CSI-u Ctrl+Enter and Super+Enter submit, Shift+Enter and Ctrl+J insert newlines, and y/n select permission review options (#263)", async () => {
     const outcomes: unknown[] = [];
     const prompts: string[] = [];
     const agentApp = createAcpAgent({ name: "viewport-shortcuts-agent" })
@@ -3127,7 +3119,6 @@ test("{§cli-repl-mode} {§cli-inline-review}: CSI-u Ctrl+Enter and Super+Enter 
                 yolo: false,
                 auto: false,
                 json: false,
-                repl: false,
                 previewLines: 5,
                 historyEntries: 10,
                 mermaidTimeoutMs: 2000,
@@ -3193,7 +3184,7 @@ test("{§cli-repl-mode} {§cli-inline-review}: CSI-u Ctrl+Enter and Super+Enter 
 
 
 
-test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-output-channels}: Term viewport completes $skill tokens into ACPv2 skill blocks and surfaces idle prompt suggestions with Tab completion", async () => {
+test("{§cli-term-mode} {§cli-interactive-command-discovery} {§cli-output-channels}: Term viewport completes $skill tokens into ACPv2 skill blocks and surfaces idle prompt suggestions with Tab completion", async () => {
     const stripVtAndApc = (s: string): string =>
         stripVTControlCharacters(s).replace(/\x1b_[^\x07]*\x07/gu, "");
     const termWrites: string[] = [];
@@ -3331,7 +3322,6 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-output-chan
                 yolo: false,
                 auto: false,
                 json: false,
-                repl: false,
                 previewLines: 5,
                 historyEntries: 10,
                 mermaidTimeoutMs: 2000,

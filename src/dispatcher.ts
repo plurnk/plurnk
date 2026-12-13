@@ -351,15 +351,6 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             }
             const { runCliScript } = await import("./cli-subcommands.ts");
             exitCode = await runCliScript(positionals[1], common);
-        } else if (common.repl && positionals.length === 0) {
-            if (common.json) {
-                throw usageError(
-                    "Incompatible flags",
-                    "--json requires one-shot or subcommand mode and cannot be used with --repl.",
-                );
-            }
-            const { runReplSession } = await import("./repl-session.ts");
-            exitCode = await runReplSession(common);
         } else {
             const positionalText = positionals.join(" ");
             const stdinText = !process.stdin.isTTY ? (await readStdinAll()).trim() : "";
@@ -371,13 +362,8 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
 
             if (promptText.length === 0) {
                 if (process.stdin.isTTY && !common.json) {
-                    if (common.repl) {
-                        const { runReplSession } = await import("./repl-session.ts");
-                        exitCode = await runReplSession(common);
-                    } else {
-                        const { runTermViewport } = await import("./term-viewport.ts");
-                        exitCode = await runTermViewport(common);
-                    }
+                    const { runTermViewport } = await import("./term-viewport.ts");
+                    exitCode = await runTermViewport(common);
                 } else {
                     throw usageError(
                         "Missing prompt",

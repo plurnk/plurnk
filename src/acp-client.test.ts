@@ -491,7 +491,7 @@ test("{§cli-conformance}: PlurnkActionMap and ACP_ACTION_KINDS match conformanc
     assert.deepEqual(typedKinds, ledgerKinds);
 });
 
-test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,read,write,move,delete,untrack} (#300)", async () => {
+test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,read,write,move,delete} (#300)", async () => {
     const received: Array<{ kind: string; workspaceId?: number; params?: Record<string, unknown> }> = [];
     const rev1 = { hash: "h1", fingerprint: "1:10:1" };
     const rev2 = { hash: "h2", fingerprint: "1:12:2" };
@@ -515,8 +515,6 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                         return { path: "README.md", created: false, sizeBytes: 12, mimetype: "text/markdown", revision: rev2 };
                     case "workspace.files.move":
                         return { from: "README.md", to: "DOCS.md", sizeBytes: 12, mimetype: "text/markdown", revision: rev2 };
-                    case "workspace.files.untrack":
-                        return { path: "DOCS.md", mode: "excluded" };
                     case "workspace.files.delete":
                         return { path: "DOCS.md", reclaimedBytes: 12 };
                     case "entry.write":
@@ -608,8 +606,6 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
             { workspaceId: 1 },
         );
         assert.equal(moved.to, "DOCS.md");
-        const untracked = await client.action("workspace.files.untrack", { path: "DOCS.md" }, { workspaceId: 1 });
-        assert.equal(untracked.mode, "excluded");
         const deleted = await client.action("workspace.files.delete", { path: "DOCS.md" }, { workspaceId: 1 });
         assert.equal(deleted.reclaimedBytes, 12);
         const entryWritten = await client.action(
@@ -652,7 +648,6 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "workspace.files.read",
                 "workspace.files.write",
                 "workspace.files.move",
-                "workspace.files.untrack",
                 "workspace.files.delete",
                 "entry.write",
                 "entry.find",

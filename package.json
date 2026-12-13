@@ -2,6 +2,18 @@
     "name": "@plurnk/plurnk",
     "version": "12.1.1",
     "description": "Plurnk terminal client — one-shot CLI and scrollback-native interactive ACP client.",
+    "keywords": [
+        "plurnk",
+        "agent",
+        "cli",
+        "tui",
+        "terminal",
+        "acp",
+        "agent-client-protocol",
+        "mcp",
+        "model-context-protocol",
+        "agent-skills"
+    ],
     "type": "module",
     "license": "MIT",
     "publishConfig": {

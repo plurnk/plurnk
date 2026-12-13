@@ -47,9 +47,7 @@ export interface CliCommonOptions {
     readonly bell: boolean;
     readonly notify?: boolean;
     readonly json: boolean;
-    readonly repl?: boolean;
     readonly interactive?: boolean;
-    readonly debugNoMeta?: boolean;
     readonly shareFolder?: string;
     readonly previewLines: number;
     readonly historyEntries: number;
@@ -93,7 +91,7 @@ export const resolveServiceCommand = (
 };
 
 /**
- * {§cli-problems-and-notices} {§cli-repl-mode} Formats the terminal Problem emitted when
+ * {§cli-problems-and-notices} {§cli-term-mode} Formats the terminal Problem emitted when
  * `initialize` `_meta.plurnk.policy.capabilities.acp === false`, stating the principal's
  * reflected capabilities and recovery without offering session affordances or retrying.
  */
@@ -128,7 +126,7 @@ export const createNoSessionAuthorityProblem = (
 };
 
 /**
- * {§cli-problems-and-notices} {§cli-repl-mode} Refuses session-centric terminal workflows
+ * {§cli-problems-and-notices} {§cli-term-mode} Refuses session-centric terminal workflows
  * before dispatching any session RPC when the connected principal's reflected policy reports
  * `capabilities.acp === false`. Absent `capabilities` or `acp !== false` is a no-op.
  */
@@ -516,7 +514,6 @@ export const openCliSession = async (
         const attended = options.interactive === true && !options.auto;
         let autoWorkspaceNames: Set<string> | null = null;
         if (
-            !options.debugNoMeta &&
             options.workspace === undefined &&
             resolvedWorkspaceId === undefined &&
             resolvedWorkspaceName === undefined &&
@@ -537,7 +534,7 @@ export const openCliSession = async (
             }
         }
         let autoSessionNames: Set<string> | null = null;
-        if (!options.debugNoMeta && resolvedSessionName === undefined) {
+        if (resolvedSessionName === undefined) {
             if (autoWorkspaceNames !== null) {
                 autoSessionNames = new Set();
             } else {
@@ -606,72 +603,45 @@ export const openCliSession = async (
                       content: [{ type: "text" as const, text: options.systemPrompt }],
                   }
                 : undefined;
-        let nextSession: AcpSession | null = null;
-        let alreadyReplayedOnResume = false;
-        if (options.debugNoMeta && options.sessionId !== undefined && options.sessionId.length > 0) {
+        let created: Awaited<ReturnType<AcpClient["newSession"]>> | null = null;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
             try {
-                const resumedFirst = await client.resumeSession(options.sessionId, options.cwd, {
-                    ...(replayHistory ? { replayFrom: { type: "start" as const } } : {}),
-                    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-                });
-                const resolvedId =
-                    typeof (resumedFirst as { sessionId?: unknown }).sessionId === "string"
-                        ? (resumedFirst as unknown as { sessionId: string }).sessionId
-                        : options.sessionId;
-                nextSession = new AcpSession(resolvedId, {
-                    configOptions: resumedFirst.configOptions,
-                    availableCommands: resumedFirst.availableCommands,
-                    meta: (resumedFirst._meta ?? undefined) as Record<string, unknown> | undefined,
-                });
-                alreadyReplayedOnResume = true;
-            } catch (resumeErr) {
-                const code = (resumeErr as { code?: unknown } | undefined)?.code;
-                if (code !== -32002) {
-                    throw resumeErr;
-                }
-            }
-        }
-        if (nextSession === null) {
-            let created: Awaited<ReturnType<AcpClient["newSession"]>> | null = null;
-            for (let attempt = 0; attempt < 8; attempt += 1) {
-                try {
-                    created = await client.newSession(options.cwd, {
-                        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-                        _meta: { plurnk: plurnkMeta },
-                    });
-                    break;
-                } catch (err) {
-                    if (!isConflictError(err) || (allocatedWorkspace === undefined && allocatedSession === undefined)) {
-                        throw err;
-                    }
-                    if (allocatedWorkspace !== undefined && autoWorkspaceNames !== null) {
-                        autoWorkspaceNames.add(allocatedWorkspace);
-                        allocatedWorkspace = nextSequentialName("workspace", autoWorkspaceNames);
-                    }
-                    if (allocatedSession !== undefined && autoSessionNames !== null) {
-                        autoSessionNames.add(allocatedSession);
-                        allocatedSession = nextSequentialName("session", autoSessionNames);
-                    }
-                    plurnkMeta = buildPlurnkMeta();
-                }
-            }
-            if (created === null) {
                 created = await client.newSession(options.cwd, {
                     ...(systemPrompt !== undefined ? { systemPrompt } : {}),
                     _meta: { plurnk: plurnkMeta },
                 });
+                break;
+            } catch (err) {
+                if (!isConflictError(err) || (allocatedWorkspace === undefined && allocatedSession === undefined)) {
+                    throw err;
+                }
+                if (allocatedWorkspace !== undefined && autoWorkspaceNames !== null) {
+                    autoWorkspaceNames.add(allocatedWorkspace);
+                    allocatedWorkspace = nextSequentialName("workspace", autoWorkspaceNames);
+                }
+                if (allocatedSession !== undefined && autoSessionNames !== null) {
+                    autoSessionNames.add(allocatedSession);
+                    allocatedSession = nextSequentialName("session", autoSessionNames);
+                }
+                plurnkMeta = buildPlurnkMeta();
             }
-            nextSession = new AcpSession(created.sessionId, {
-                configOptions: created.configOptions,
-                availableCommands: created.availableCommands,
-                meta: (created._meta ?? undefined) as Record<string, unknown> | undefined,
+        }
+        if (created === null) {
+            created = await client.newSession(options.cwd, {
+                ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+                _meta: { plurnk: plurnkMeta },
             });
         }
+        const nextSession = new AcpSession(created.sessionId, {
+            configOptions: created.configOptions,
+            availableCommands: created.availableCommands,
+            meta: (created._meta ?? undefined) as Record<string, unknown> | undefined,
+        });
         nextSession.onDispose(() => {
             offUpdate();
             offDisconnect();
         });
-        if (replayHistory && !alreadyReplayedOnResume) {
+        if (replayHistory) {
             const resumed = await client.resumeSession(nextSession.sessionId, options.cwd, {
                 replayFrom: { type: "start" },
                 _meta: { plurnk: { ...plurnkMeta, window: true, bodies: "link" } },

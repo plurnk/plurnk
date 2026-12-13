@@ -4,7 +4,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import * as readline from "node:readline";
-import type { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import pty from "node-pty";
 import xtermPkg from "@xterm/headless";
@@ -17,6 +17,8 @@ import {
     PROTOCOL_VERSION,
     RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { assembleCliCommonOptions } from "../../src/cli-options.ts";
+import { runReplSession } from "../../src/repl-session.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..");
@@ -778,16 +780,16 @@ test("{§cli-model-selection} {§cli-inline-review}: model/effort flags and perm
         assert.equal(badModelCli.status, 1);
         assert.match(badModelCli.stderr, /Provider alias 'granite' is not declared\./u);
 
-        const badEffortRepl = await runCli(
-            ["--repl", "--effort=bogus", "--session=granite"],
+        const badEffortCli = await runCli(
+            ["--effort=bogus", "--session=granite", "Hello"],
             {
                 ...process.env,
                 PLURNK_ACP_URL: server.url,
                 PLURNK_CLIENT_AUTOSTART: "0",
             },
         );
-        assert.equal(badEffortRepl.status, 1);
-        assert.match(badEffortRepl.stderr, /Effort 'bogus' is not supported\./u);
+        assert.equal(badEffortCli.status, 1);
+        assert.match(badEffortCli.stderr, /Effort 'bogus' is not supported\./u);
 
         const badEnvCli = await runCli(
             ["--env", "PLURNK_MODEL=illegal", "Hello"],
@@ -1016,7 +1018,7 @@ test("{§cli-subcommands} {§cli-configuration-source}: CLI subcommands and Func
     }
 });
 
-test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-topology} {§cli-inline-review} {§cli-problems-and-notices} {§cli-configuration-source} {§cli-conformance}: interactive REPL 5-stream contract, gate hash resolution, slash commands, problems, notices, streams, and conformance matrix", async () => {
+test("{§cli-term-mode} {§cli-interactive-command-discovery} {§cli-sessions-topology} {§cli-inline-review} {§cli-problems-and-notices} {§cli-configuration-source} {§cli-conformance}: interactive session streams, gate hash resolution, slash commands, problems, notices, and Term PTY waterfall", async () => {
     const server = await createMockAcpServer();
     try {
         const compRes = await runCli(
@@ -1030,31 +1032,38 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
         assert.equal(compRes.status, 0);
         assert.match(compRes.stdout, /plurnk/);
 
-        // Exercise interactive --repl mode over all 5 file descriptors (0..4)
-        const replChild = spawn(
-            process.execPath,
-            [binPath, "--repl", "--session=repl01"],
+        // Exercise internal interactive session controller over all 5 streams (stdin, stdout, stderr, events, reasoning)
+        const sessionIn = new PassThrough();
+        const sessionOut = new PassThrough();
+        const sessionErr = new PassThrough();
+        const sessionEvents = new PassThrough();
+        const reasoningStream = new PassThrough();
+        const sessionOpts = assembleCliCommonOptions(
+            { session: "repl01" },
             {
-                cwd: repoRoot,
-                env: {
-                    ...process.env,
-                    PLURNK_ACP_URL: server.url,
-                    PLURNK_CLIENT_AUTOSTART: "0",
-                    PLURNK_CLIENT_YOLO: "0",
-                },
-                stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
+                ...process.env,
+                PLURNK_ACP_URL: server.url,
+                PLURNK_CLIENT_AUTOSTART: "0",
+                PLURNK_CLIENT_YOLO: "0",
             },
+            repoRoot,
         );
+        const sessionPromise = runReplSession(sessionOpts, {
+            stdin: sessionIn,
+            stdout: sessionOut,
+            stderr: sessionErr,
+            events: sessionEvents,
+            reasoning: reasoningStream,
+        });
 
         const stdoutLines: string[] = [];
         const stderrObjs: Record<string, unknown>[] = [];
         const eventObjs: Record<string, unknown>[] = [];
         let reasoningText = "";
 
-        const stdoutRl = readline.createInterface({ input: replChild.stdout!, terminal: false });
-        const stderrRl = readline.createInterface({ input: replChild.stderr!, terminal: false });
-        const eventsRl = readline.createInterface({ input: replChild.stdio[3] as Readable, terminal: false });
-        const reasoningStream = replChild.stdio[4] as Readable;
+        const stdoutRl = readline.createInterface({ input: sessionOut, terminal: false });
+        const stderrRl = readline.createInterface({ input: sessionErr, terminal: false });
+        const eventsRl = readline.createInterface({ input: sessionEvents, terminal: false });
         reasoningStream.setEncoding("utf8");
         reasoningStream.on("data", (chunk: string) => {
             reasoningText += chunk;
@@ -1116,79 +1125,79 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
         assert.ok(Array.isArray(boundEvent.workspaces), "session_bound carries workspaces array");
         await waitStdout((l) => l === "workspace: test-ws");
 
-        // Slash commands on fd 0 -> output on fd 1
-        replChild.stdin!.write("/model\n");
+        // Slash commands -> output on stdout stream
+        sessionIn.write("/model\n");
         await waitStdout((l) => l.includes("model (Model): mocktest/mock-v1"));
 
-        replChild.stdin!.write("/persona reviewer\n");
+        sessionIn.write("/persona reviewer\n");
         await waitStdout((l) => l.includes("persona (Persona): reviewer"));
-        replChild.stdin!.write("/persona none\n");
+        sessionIn.write("/persona none\n");
         await waitStdout((l) => l.includes("persona (Persona): none"));
 
         // /loops and /loop 1
-        replChild.stdin!.write("/loops\n");
+        sessionIn.write("/loops\n");
         await waitStdout((l) => l === "  1: First loop question…");
         await waitStdout((l) => l === "  2: ~helper: Cancelled loop 🛑");
-        replChild.stdin!.write("/loop 1\n");
+        sessionIn.write("/loop 1\n");
         const loopReplayEvent = await waitEvent((e) => e.sessionUpdate === "loop_replay" && e.loopSeq === 1);
         assert.ok(Array.isArray(loopReplayEvent.history) && loopReplayEvent.history.length === 2);
 
-        // Unknown command -> structured Problem JSONL on fd 2 (stderr)
-        replChild.stdin!.write("/nonexistent\n");
+        // Unknown command -> structured Problem JSONL on stderr stream
+        sessionIn.write("/nonexistent\n");
         const errObj = await waitStderr((e) => e.type === "https://problems.plurnk.xyz/client/unknown-command");
         assert.equal(errObj.status, 400);
 
-        // Direct MCP expression on fd 0 -> routes to op.exec ({§cli-repl-mode})
-        replChild.stdin!.write('plurnk.read({ path: "file:///tmp/test.txt" })\n');
+        // Direct MCP expression -> routes to op.exec ({§cli-term-mode})
+        sessionIn.write('plurnk.read({ path: "file:///tmp/test.txt" })\n');
         await waitStdout((l) => l === 'OP_EXEC_OK: plurnk.read({ path: "file:///tmp/test.txt" })');
-        replChild.stdin!.write('await plurnk.read({ path: "file:///tmp/test.txt" });\n');
+        sessionIn.write('await plurnk.read({ path: "file:///tmp/test.txt" });\n');
         await waitStdout((l) => l === 'OP_EXEC_OK: await plurnk.read({ path: "file:///tmp/test.txt" });');
-        replChild.stdin!.write("!echo hi\n");
+        sessionIn.write("!echo hi\n");
         await waitStdout((l) => l === 'OP_EXEC_OK: plurnk.sh({"command":"echo hi"})');
-        replChild.stdin!.write("plurnk.read(BAD_SYNTAX)\n");
+        sessionIn.write("plurnk.read(BAD_SYNTAX)\n");
         await waitStdout((l) => l === "OP_EXEC_PROBLEM: invalid statement");
-        replChild.stdin!.write("/rewind 1/1/1\n");
+        sessionIn.write("/rewind 1/1/1\n");
         await waitStdout((l) => l === "rewound: after:1/1/1 (restored 1)");
         await waitEvent(
             (e) => e.sessionUpdate === "session_rewound" && e.cursorId === "after:1/1/1",
         );
 
-        // Bracketed paste multiline submission on fd 0 -> single prompt with preserved newlines
-        replChild.stdin!.write("\x1b[200~Bracketed line 1\nBracketed line 2\x1b[201~\n");
+        // Bracketed paste multiline submission -> single prompt with preserved newlines
+        sessionIn.write("\x1b[200~Bracketed line 1\nBracketed line 2\x1b[201~\n");
         await waitStdout((l) => l === "Answered: Bracketed line 1\\nBracketed line 2");
 
-        // Backslash line continuation on fd 0 -> single prompt with preserved newline
-        replChild.stdin!.write("Continued line 1 \\\nContinued line 2\n");
+        // Backslash line continuation -> single prompt with preserved newline
+        sessionIn.write("Continued line 1 \\\nContinued line 2\n");
         await waitStdout((l) => l === "Answered: Continued line 1 \\nContinued line 2");
 
-        // /import <path> stages local file and emits composer_updated on fd 3, then prepends to next prompt
-        replChild.stdin!.write("/import package.json\n");
+        // /import <path> stages local file and emits composer_updated, then prepends to next prompt
+        sessionIn.write("/import package.json\n");
         const composerEvent = await waitEvent(
             (e) => e.sessionUpdate === "composer_updated" && e.source === "import" && e.path === "package.json",
         );
         assert.match(String(composerEvent.text ?? ""), /"@plurnk\/plurnk"/u);
-        replChild.stdin!.write("Summarize imported package\n");
+        sessionIn.write("Summarize imported package\n");
         await waitStdout((l) => l.includes("Answered:") && l.includes("@plurnk/plurnk") && l.includes("Summarize imported package"));
 
         // Prompt that triggers a permission gate while yolo is off
-        replChild.stdin!.write("ASK_PERMISSION\n");
+        sessionIn.write("ASK_PERMISSION\n");
         const permEvent = await waitEvent((e) => e.sessionUpdate === "permission_request");
         const gateId = String(permEvent.id ?? "");
         assert.match(gateId, /^[0-9a-f]{8}$/u);
 
         // /review lists the pending gate with its @<id> hash
-        replChild.stdin!.write("/review\n");
+        sessionIn.write("/review\n");
         await waitStdout((l) => l.includes(`@${gateId}`) && l.includes("permission"));
 
-        // Omitting @<id> in REPL mode is refused with 400 on fd 2 (stderr)
-        replChild.stdin!.write("/approve allow_always\n");
+        // Omitting @<id> on direct stream command is refused with 400
+        sessionIn.write("/approve allow_always\n");
         const missingIdErr = await waitStderr(
             (e) => e.type === "https://problems.plurnk.xyz/client/usage" && String(e.detail ?? "").includes("@<id>"),
         );
         assert.equal(missingIdErr.status, 400);
 
         // /edit @<id> with bracketed-paste multiline body preserves embedded newlines
-        replChild.stdin!.write(`\x1b[200~/edit @${gateId} edited line 1\nedited line 2\x1b[201~\n`);
+        sessionIn.write(`\x1b[200~/edit @${gateId} edited line 1\nedited line 2\x1b[201~\n`);
         const resolvedEvent = await waitEvent((e) => e.sessionUpdate === "gate_resolved" && e.id === gateId);
         assert.deepEqual(resolvedEvent.outcome, { outcome: "selected", optionId: "allow_once" });
 
@@ -1197,8 +1206,11 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
         await waitEvent((e) => e.sessionUpdate === "state_update" && e.state === "idle");
         assert.match(reasoningText, /Thinking about: ASK_PERMISSION/);
 
-        replChild.stdin!.write("/quit\n");
-        const exitCode = await new Promise<number | null>((resolve) => replChild.on("close", resolve));
+        sessionIn.write("/quit\n");
+        const exitCode = await sessionPromise;
+        stdoutRl.close();
+        stderrRl.close();
+        eventsRl.close();
         assert.equal(exitCode, 0);
 
         // Exercise interactive Term mode in a real PTY + headless xterm and verify waterfall spacing and previews
@@ -1264,6 +1276,11 @@ test("{§cli-repl-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
             assert.ok(!screenLines.some((l) => l.includes('{"query":"yemen"}')), "MCP request body must not be shown in Term");
             assert.ok(!screenLines.some((l) => l.includes("Sana'a result 1")), "Concluded execution output must not preview in Term");
             assert.ok(screenLines.some((l) => /^🐹 1 turn · \d+ms/u.test(l)), `Model reply must render with hamster glyph and inline loop summary:\n${screenLines.join("\n")}`);
+
+            termPty.write("/model\r");
+            await waitPty(/model \(Model\): mocktest\/mock-v1/u);
+            termPty.write("/loops\r");
+            await waitPty(/1: First loop question/u);
 
             // /quit in PTY Term must exit cleanly with code 0 on its own without kill()
             const termExitCode = await new Promise<number>((resolveExit, rejectExit) => {

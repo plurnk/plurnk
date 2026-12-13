@@ -1,5 +1,5 @@
 // Five-stream descriptor helpers, row formatters, and workspace/session family command execution
-// ({§cli-output-channels}, {§cli-configuration-source}, {§cli-repl-mode}).
+// ({§cli-output-channels}, {§cli-configuration-source}, {§cli-term-mode}).
 
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";

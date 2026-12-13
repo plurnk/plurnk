@@ -1,6 +1,6 @@
-// REPL session binding, catalog autocomplete fetchers, `session_bound` telemetry emission,
+// Interactive session binding, catalog autocomplete fetchers, `session_bound` telemetry emission,
 // fork adoption, and permission/elicitation gate handlers
-// ({§cli-repl-mode}, {§cli-workspaces-and-sessions}, {§cli-model-selection}, {§cli-inline-review}, {§cli-sessions-topology}).
+// ({§cli-term-mode}, {§cli-workspaces-and-sessions}, {§cli-model-selection}, {§cli-inline-review}, {§cli-sessions-topology}).
 
 import {
     CreateElicitationRequest,

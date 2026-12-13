@@ -170,7 +170,7 @@ test("{§cli-rendering} {§cli-invocation}: cli-runner, repl-session, and non-Te
     ]) {
         assert.ok(
             !res.packages.includes(forbidden),
-            `CLI/REPL/subcommand modules must not load ${forbidden} (loaded: ${res.packages.join(", ")})`,
+            `CLI/session/subcommand modules must not load ${forbidden} (loaded: ${res.packages.join(", ")})`,
         );
     }
 });

@@ -17,8 +17,8 @@ import {
     ACP_ACTION_KINDS,
     AcpClient,
     classifyPreFlightDisconnect,
-    scrubAcpMeta,
 } from "./acp-client.ts";
+import { PureAcpTestClient, scrubAcpMeta } from "../test/fixtures/meta-scrubber.ts";
 import { AcpSession, contentBlockToText, type AcpMessageItem, type AcpPlanState } from "./acp-session.ts";
 import { runCliConfig } from "./cli-subcommands.ts";
 import Credential from "./credential.ts";
@@ -943,7 +943,7 @@ test("{§cli-subcommands}: runCliConfig rejects unknown session config option id
     }
 });
 
-test("{§cli-invocation} {§cli-conformance}: scrubAcpMeta and AcpClient debugNoMeta strip non-MCP _meta across the wire while preserving standard ACPv2 projection (#252)", async () => {
+test("{§cli-invocation} {§cli-conformance}: pure-ACPv2 _meta-scrubbed transport preserves standard ACPv2 projection (#252)", async () => {
     const scrubbed = scrubAcpMeta({
         jsonrpc: "2.0",
         method: "session/update",
@@ -1032,10 +1032,9 @@ test("{§cli-invocation} {§cli-conformance}: scrubAcpMeta and AcpClient debugNo
     assert.ok(addr && typeof addr === "object");
 
     let session: AcpSession | null = null;
-    const client = new AcpClient({
+    const client = new PureAcpTestClient({
         url: `http://127.0.0.1:${String(addr.port)}/acp`,
         token: "test-token",
-        debugNoMeta: true,
         onSessionUpdate: (notification) => {
             session?.applyUpdate(notification.update);
         },

@@ -22,10 +22,9 @@ import {
 import {
     hydrateSessionUpdate,
     normalizeAcpUrl,
-    scrubAcpMeta,
     toAcpWebSocketUrl,
-    wrapStreamWithMetaScrubber,
 } from "./acp-client-transport.ts";
+import { scrubAcpMeta, wrapStreamWithMetaScrubber } from "../test/fixtures/meta-scrubber.ts";
 import { AcpClient } from "./acp-client.ts";
 import {
     ClientCliError,
@@ -281,25 +280,26 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions}: resolveServiceCommand,
         assert.equal(qualSession.items.length, 1);
         qualSession.dispose();
 
-        // debugNoMeta resume fallback on -32002
-        let createdAfterNotFound = false;
-        const debugSession = await openCliSession(
+        // Pure ACPv2 agent without workspace.sessions action falls back to agent auto-naming
+        let receivedAutoSessionMeta: Record<string, unknown> | undefined;
+        const pureSession = await openCliSession(
             {
                 onSessionUpdate: () => () => {},
                 onDisconnect: () => () => {},
                 trackSession: () => {},
-                resumeSession: async () => {
-                    throw Object.assign(new Error("Not found"), { code: -32002 });
+                action: async () => {
+                    throw Object.assign(new Error("Method not found"), { code: -32601 });
                 },
-                newSession: async () => {
-                    createdAfterNotFound = true;
+                newSession: async (_cwd: string, extra?: { _meta?: { plurnk?: Record<string, unknown> } }) => {
+                    receivedAutoSessionMeta = extra?._meta?.plurnk;
                     return { sessionId: "plain-1", configOptions: [] };
                 },
             } as unknown as AcpClient,
-            { ...baseOpts, debugNoMeta: true, sessionId: "plain-1", yolo: false },
+            { ...baseOpts, yolo: false },
         );
-        assert.equal(createdAfterNotFound, true);
-        assert.equal(debugSession.sessionId, "plain-1");
+        assert.equal(receivedAutoSessionMeta?.session, undefined);
+        assert.equal(pureSession.sessionId, "plain-1");
+        pureSession.dispose();
     } finally {
         rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -761,20 +761,20 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
             (err: unknown) => err instanceof ClientCliError && err.problem.status === 409,
         );
 
-        // runInteractiveSession with --repl
-        const replIn = new PassThrough();
-        replIn.end("/quit\n");
-        const replCode = await runInteractiveSession(
-            { ...opts, json: false, repl: true },
+        // runInteractiveSession delegates to Term viewport over custom streams
+        const interactiveIn = new PassThrough();
+        interactiveIn.end("/quit\n");
+        const interactiveCode = await runInteractiveSession(
+            { ...opts, json: false },
             {
-                stdin: replIn,
+                stdin: interactiveIn,
                 stdout: new PassThrough(),
                 stderr: new PassThrough(),
                 events: new PassThrough(),
                 reasoning: new PassThrough(),
             },
         );
-        assert.equal(replCode, 0);
+        assert.equal(interactiveCode, 0);
     } finally {
         await acpServer.close();
         httpServer.closeAllConnections();

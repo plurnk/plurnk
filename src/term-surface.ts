@@ -1,4 +1,4 @@
-// Terminal substrate on `@earendil-works/pi-tui` ({§cli-repl-mode},
+// Terminal substrate on `@earendil-works/pi-tui` ({§cli-term-mode},
 // {§cli-color-policy}, {§cli-rendering}, {§cli-markdown-projection}).
 
 import { stripVTControlCharacters } from "node:util";

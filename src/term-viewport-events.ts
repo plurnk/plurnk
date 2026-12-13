@@ -1,5 +1,5 @@
 // Term viewport stream projection (`stdout`, `stderr`, `events`, `reasoning`)
-// and history replay ({§cli-repl-mode}, {§cli-rendering}, {§cli-markdown-projection}).
+// and history replay ({§cli-term-mode}, {§cli-rendering}, {§cli-markdown-projection}).
 
 import type { PassThrough } from "node:stream";
 import type {
@@ -305,7 +305,7 @@ export const attachViewportOutputListeners = (
                 }
                 const rec = parsed as Record<string, unknown>;
                 // Stream SessionUpdates (such as error-severity `notice`) and loop-termination
-                // `termMeta.problem` records are already projected from `replEvents` ({§cli-repl-mode}).
+                // `termMeta.problem` records are already projected from `replEvents` ({§cli-term-mode}).
                 if (typeof rec.sessionUpdate === "string") {
                     continue;
                 }

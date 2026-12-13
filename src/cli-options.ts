@@ -35,7 +35,6 @@ export const CLIENT_OPTIONS = {
     auto: { type: "boolean" },
     bell: { type: "boolean" },
     notify: { type: "boolean" },
-    repl: { type: "boolean" },
     "env-file": { type: "string", multiple: true },
     "env-file-if-exists": { type: "string", multiple: true },
     "max-turns": { type: "string" },
@@ -49,7 +48,6 @@ export const CLIENT_OPTIONS = {
     "max-commands": { type: "string" },
     share: { type: "string" },
     "no-git": { type: "boolean" },
-    "debug-no-meta": { type: "boolean" },
     loop: { type: "string" },
     turn: { type: "string" },
     since: { type: "string" },
@@ -178,9 +176,6 @@ options:
       --notify            send a desktop notification when a review or question
                           waits for you or the bound session's loop settles.
                           Overrides PLURNK_CLIENT_NOTIFY.
-      --repl              run the interactive line-oriented REPL over the 5-stream
-                          contract ([stdin, stdout, stderr, events, reasoning], fd 0..4)
-                          without the Term viewport. Overrides PLURNK_CLIENT_REPL.
       --env-file <p>      load env from <p> (errors if missing). Repeatable.
       --env-file-if-exists <p>  same, but silently skip a missing file. Repeatable.
       --max-turns <n>     model-call budget for the prompt's session tree: its turns, its
@@ -208,8 +203,6 @@ options:
                           PLURNK_CLIENT_SHARE.
       --no-git            deny git membership + working-tree status for the workspace (never
                           re-enables past the operator lockout). Create-time.
-      --debug-no-meta     scrub _meta from ACP traffic to run on pure standard ACPv2
-                          (overrides PLURNK_CLIENT_DEBUG_NO_META).
       --loop <id>         (log read) filter to a single loop id
       --turn <id>         (log read) filter to a single turn id
       --since <id>        (log read) return entries with id > <id>
@@ -560,17 +553,6 @@ export const assembleCliCommonOptions = (
         typeof parsedValues.notify === "boolean"
             ? parsedValues.notify
             : parseSwitchValue("PLURNK_CLIENT_NOTIFY", env.PLURNK_CLIENT_NOTIFY);
-    const repl =
-        typeof parsedValues.repl === "boolean"
-            ? parsedValues.repl
-            : parseSwitchValue("PLURNK_CLIENT_REPL", env.PLURNK_CLIENT_REPL);
-    const debugNoMeta =
-        typeof parsedValues["debug-no-meta"] === "boolean"
-            ? parsedValues["debug-no-meta"]
-            : parseSwitchValue("PLURNK_CLIENT_DEBUG_NO_META", env.PLURNK_CLIENT_DEBUG_NO_META);
-    if (typeof parsedValues["debug-no-meta"] === "boolean") {
-        env.PLURNK_CLIENT_DEBUG_NO_META = debugNoMeta ? "1" : "0";
-    }
     const shareFolder = typeof parsedValues.share === "string"
         ? parsedValues.share
         : env.PLURNK_CLIENT_SHARE;
@@ -673,9 +655,7 @@ export const assembleCliCommonOptions = (
         auto,
         bell,
         notify,
-        repl,
         json,
-        debugNoMeta,
         ...(shareFolder !== undefined && shareFolder.length > 0 ? { shareFolder } : {}),
         previewLines,
         historyEntries,

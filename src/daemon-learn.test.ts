@@ -1,6 +1,6 @@
 // Unit and mock-server coverage for `plurnk daemon`, `/learn`,
 // `/yolo` session mode binding, `?` loop review override, and slash-command completion (#254, #277)
-// ({§cli-subcommands}, {§cli-model-selection}, {§cli-interactive-command-discovery}, {§cli-inline-review}, {§cli-repl-mode}).
+// ({§cli-subcommands}, {§cli-model-selection}, {§cli-interactive-command-discovery}, {§cli-inline-review}, {§cli-term-mode}).
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,9 +18,9 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
     runCliDaemon,
-    runReplSession,
     type CliCommonOptions,
 } from "./cli-runner.ts";
+import { runReplSession } from "./repl-session.ts";
 import { expandLearnCommand, renderCommandReference } from "./commands.ts";
 import Credential from "./credential.ts";
 import { completeInput } from "./term-completion.ts";
@@ -42,7 +42,6 @@ const makeCommon = (overrides: Partial<CliCommonOptions>): CliCommonOptions => (
     auto: false,
     bell: false,
     json: false,
-    repl: false,
     previewLines: 5,
     historyEntries: 10,
     mermaidTimeoutMs: 1000,
@@ -192,7 +191,7 @@ process.exit(0);
     }
 });
 
-test("{§cli-subcommands} {§cli-inline-review} {§cli-repl-mode}: /learn, /yolo mode sync, and ? prompt proposalPolicy override (#254, #277)", async () => {
+test("{§cli-subcommands} {§cli-inline-review} {§cli-term-mode}: /learn, /yolo mode sync, and ? prompt proposalPolicy override (#254, #277)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "plurnk-learn-test-"));
     const receivedPrompts: Array<{ text: string; meta: unknown }> = [];
     const setConfigCalls: Array<{ configId: string; value: unknown }> = [];
@@ -290,7 +289,7 @@ test("{§cli-subcommands} {§cli-inline-review} {§cli-repl-mode}: /learn, /yolo
         const reasoning = new PassThrough();
 
         const replPromise = runReplSession(
-            { ...common, repl: true },
+            common,
             { stdin, stdout, stderr, events, reasoning },
         );
         stdin.write("/yolo\n");

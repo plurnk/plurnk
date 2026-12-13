@@ -68,14 +68,11 @@ import {
     fetchWithCredentialRetry,
     hydrateSessionUpdate,
     isForbiddenError,
-    isTruthyKnob,
     NodeWebSocket,
     normalizeAcpUrl,
     PACKAGE_CLIENT_VERSION,
     reconnectBoundSessions,
-    scrubAcpMeta,
     toAcpWebSocketUrl,
-    wrapStreamWithMetaScrubber,
     type BoundSessionEntry,
     type PrincipalCapabilities,
 } from "./acp-client-transport.ts";
@@ -100,7 +97,6 @@ export {
     MemoryAcpCookieStore,
     normalizeAcpUrl,
     PermissionGateController,
-    scrubAcpMeta,
     toAcpWebSocketUrl,
     type AcpClientOptions,
     type AuthStatusUpdateHandler,
@@ -130,7 +126,6 @@ export class AcpClient {
     readonly #staticHeaders: Record<string, string>;
     readonly #clientName: string;
     readonly #clientVersion: string;
-    readonly #debugNoMeta: boolean;
     #connection: ClientConnection | null = null;
     #initResponse: InitializeResponse | null = null;
     #hasConnected = false;
@@ -168,10 +163,6 @@ export class AcpClient {
         };
         this.#clientName = options.clientName ?? "@plurnk/plurnk";
         this.#clientVersion = options.clientVersion ?? PACKAGE_CLIENT_VERSION;
-        this.#debugNoMeta =
-            typeof options.debugNoMeta === "boolean"
-                ? options.debugNoMeta
-                : isTruthyKnob(options.env?.PLURNK_CLIENT_DEBUG_NO_META);
         if (options.onSessionUpdate !== undefined) {
             this.#updateListeners.add(options.onSessionUpdate);
         }
@@ -319,7 +310,7 @@ export class AcpClient {
         const isWebSocket =
             !this.#useUnixSocket && (parsedUrl.protocol === "ws:" || parsedUrl.protocol === "wss:");
 
-        const rawStream = isWebSocket
+        return isWebSocket
             ? createWebSocketStream(this.#url, {
                   WebSocket: NodeWebSocket as unknown as WebSocketConstructor,
                   headers: initialHeaders,
@@ -329,7 +320,6 @@ export class AcpClient {
                   fetch: async (input, init) => this.#fetchWithAuth(input, init),
                   cookieStore: this.#cookieStore,
               });
-        return this.#debugNoMeta ? wrapStreamWithMetaScrubber(rawStream) : rawStream;
     }
 
     async connect(): Promise<InitializeResponse> {

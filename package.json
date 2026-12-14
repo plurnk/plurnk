@@ -1,6 +1,6 @@
 {
     "name": "@plurnk/plurnk",
-    "version": "12.1.1",
+    "version": "13.0.0",
     "description": "Plurnk terminal client — one-shot CLI and scrollback-native interactive ACP client.",
     "keywords": [
         "plurnk",
@@ -79,7 +79,7 @@
     },
     "allowScripts": {
         "@google/genai@2.32.0": false,
-        "exifreader@4.57.0": false,
+        "exifreader@4.58.0": false,
         "node-pty@1.1.0": true,
         "protobufjs@7.6.6": false
     },
@@ -93,7 +93,7 @@
         "string-width": "^9.0.0"
     },
     "optionalDependencies": {
-        "@plurnk/plurnk-service": "^12.4.0"
+        "@plurnk/plurnk-service": "^13.0.0"
     },
     "man": "./dist/posix/man/plurnk.1"
 }

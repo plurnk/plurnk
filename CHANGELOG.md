@@ -1,5 +1,18 @@
 # @plurnk/plurnk
 
+## 13.0.0
+
+> Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).
+
+### Upgrade
+
+Upgrade this client, `@plurnk/plurnk-service` (`13.0.0`), and `@plurnk/plurnk-web` (`13.0.0`) together.
+
+- **Structured Output (`--output-schema`):** Add one-shot and persona `--output-schema` (inline JSON or `@file`) with exit `64` refusals and `--json` `structuredOutput` projection (`#340`).
+- **ACPv2 `session/rewind`, Capabilities & Scrollback Ergonomics:** Adopt ACPv2 point-in-time `session/rewind` (`/rewind`) and surface-neutral `ProblemDetails` recovery (`#335`), honor scoped principal capabilities and render `403` problems (`#331`), buffer terminal replies until archive to prevent scrollback wipes (`#332`), lazy-load subcommands for faster CLI startup (`#333`), and refine CLI help, Term modelless banner, and README onboarding (`#334`, `#336`, `#341`).
+- **Breaking Removals:** Retire legacy `--repl` and `--debug-no-meta` CLI flags (`#339`) and remove retired `workspace.files.untrack` from the ACP client catalog (`#338`).
+- **Dependencies:** Upgrade `@agentclientprotocol/sdk` (`^2.15.0`), `@earendil-works/pi-tui` (`1.10.0`), `@plurnk/plurnk-acp` (`^13.0.0`), `@plurnk/plurnk-contracts` (`^13.0.0`), and optional `@plurnk/plurnk-service` (`^13.0.0`) (`#334`, `#341`).
+
 ## 12.1.1
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

@@ -32,6 +32,7 @@ export interface CliCommonOptions {
     readonly effort?: string;
     readonly persona?: string;
     readonly systemPrompt?: string;
+    readonly outputSchema?: Readonly<Record<string, unknown>>;
     readonly projectRoot?: string;
     readonly workspaceConfig?: Readonly<Record<string, string>>;
     readonly sessionEnv?: Record<string, string>;

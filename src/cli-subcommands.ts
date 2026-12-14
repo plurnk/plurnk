@@ -45,6 +45,7 @@ import {
     formatLogEntries,
     formatModelsRows,
     formatWorkspacesRows,
+    resolvePersonasFamilyCommand,
     writeErrorJsonl,
 } from "./repl-commands.ts";
 import { runCliAcp, type CliAcpStreams } from "./cli-acp.ts";
@@ -859,6 +860,21 @@ export const runCliFamily = async (
             `usage: plurnk ${family} [list|discover|add|replace|enable|disable|remove${extra}] [options]\n`,
         );
         return 0;
+    }
+    if (family === "personas") {
+        try {
+            resolvePersonasFamilyCommand(familyArgs, options.cwd, "plurnk personas");
+        } catch (err) {
+            if (err instanceof ClientCliError) {
+                if (options.json) {
+                    writeErrorJsonl(process.stderr, err.problem);
+                } else {
+                    process.stderr.write(`plurnk: ${formatActionErrorDetail(err.problem)}\n`);
+                }
+                return err.exitCode;
+            }
+            throw err;
+        }
     }
     const client = new AcpClient({
         url: options.url,

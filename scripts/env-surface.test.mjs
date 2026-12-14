@@ -36,6 +36,7 @@ const ARGUMENTS = new Map([
     ["env-file", "chooses the environment itself, so it cannot be a knob of it"],
     ["env-file-if-exists", "chooses the environment itself, so it cannot be a knob of it"],
     ["system-prompt", "an invocation-scoped role instruction or @file path (#228)"],
+    ["output-schema", "an invocation-scoped one-shot JSON Schema or @file path (#340)"],
     ["loop", "an argument of `log read`"],
     ["turn", "an argument of `log read`"],
     ["since", "an argument of `log read`"],

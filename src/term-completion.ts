@@ -26,6 +26,10 @@ export const pathPartial = (line: string): PathPartial | null => {
     if (members) return { kind: "member", partial: members[1]! };
     const envImport = line.match(/^\/env\s+(?:--scope(?:=|\s+)(?:session|workspace)\s+)?import\s+(\S*)$/u);
     if (envImport) return { kind: "local", partial: envImport[1]! };
+    const personaSchemaFile = line.match(
+        /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?(?:add|replace)\s+[\s\S]*--output-schema(?:\s+|=)@(\S*)$/u,
+    );
+    if (personaSchemaFile) return { kind: "local", partial: personaSchemaFile[1]! };
     if (/^\/(?:approve|accept|reject|cancel|edit|answer)\s+/iu.test(line)) return null;
     const at = line.match(/(?:^|\s)@(\S*)$/u);
     if (at) return { kind: "reference", partial: at[1]! };
@@ -330,6 +334,41 @@ export const completeInput = async (
     if (partial !== null) {
         const [values, prefix] = await completeAddressPath(partial, ctx.cwd, ctx.getProjectRoot());
         return namespace(values, prefix, () => undefined, options);
+    }
+
+    const personaReplaceSchemaNoneMatch =
+        /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?replace\s+\S+(?:\s+[\s\S]*)?\s+--output-schema(?:\s+|=)([A-Za-z]*)$/u.exec(
+            line,
+        );
+    if (personaReplaceSchemaNoneMatch !== null) {
+        return namespace(
+            ["none"],
+            personaReplaceSchemaNoneMatch[1]!,
+            () => "clear persona output schema",
+            options,
+        );
+    }
+
+    const personaMutateFlagMatch =
+        /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?(?:add|replace)\s+\S+(?:\s+[\s\S]*)?\s+(--[-\w]*)$/u.exec(
+            line,
+        );
+    if (personaMutateFlagMatch !== null) {
+        const personaFlags: ReadonlyArray<{ readonly value: string; readonly description: string }> = [
+            { value: "--source", description: "persona file or directory path" },
+            { value: "--description", description: "concise persona summary" },
+            { value: "--body", description: "inline persona instructions" },
+            { value: "--model", description: "default model selector" },
+            { value: "--effort", description: "default reasoning effort" },
+            { value: "--output-schema", description: "JSON Schema object or @file" },
+        ];
+        const descByFlag = new Map(personaFlags.map((f) => [f.value, f.description]));
+        return namespace(
+            personaFlags.map((f) => f.value),
+            personaMutateFlagMatch[1]!,
+            (v) => descByFlag.get(v),
+            options,
+        );
     }
 
     const skillMatch = /(?:^|[\s([{,])\$(\S*)$/u.exec(line);

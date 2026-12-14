@@ -9,6 +9,7 @@ import {
     collectSessionEnv,
     detectInitialJsonMode,
     FAMILY_COMMANDS,
+    parseOutputSchemaInput,
     parseSwitchValue,
     readVersion,
     runCliCompletion,
@@ -23,6 +24,7 @@ export {
     CLIENT_OPTIONS,
     collectSessionEnv,
     detectInitialJsonMode,
+    parseOutputSchemaInput,
     parseSwitchValue,
     USAGE,
 };
@@ -107,6 +109,12 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
 
         // Local-only subcommands require no daemon or env cascade ({§cli-markdown-projection})
         if (first === "render") {
+            if (parsed.values["output-schema"] !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "--output-schema is only supported for one-shot prompts (cannot be used with `plurnk render`).",
+                );
+            }
             if (positionals.length > 1) {
                 throw usageError(
                     "Unexpected argument",
@@ -130,12 +138,48 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
 
         if (first === "completion") {
+            if (parsed.values["output-schema"] !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "--output-schema is only supported for one-shot prompts (cannot be used with `plurnk completion`).",
+                );
+            }
             process.exitCode = runCliCompletion(positionals[1]);
             return;
         }
 
         const common = assembleCliCommonOptions(parsed.values as Record<string, unknown>);
         jsonOutput = first === "acp" ? false : common.json;
+
+        const isSubcommandInvocation =
+            daemonPassthrough ||
+            familyName !== undefined ||
+            first === "acp" ||
+            first === "session" ||
+            first === "config" ||
+            first === "update" ||
+            first === "web" ||
+            first === "share" ||
+            first === "storage" ||
+            first === "usage" ||
+            first === "models" ||
+            first === "workspace" ||
+            (first === "log" && positionals[1] === "read") ||
+            first === "read" ||
+            first === "effort" ||
+            first === "persona" ||
+            first === "login" ||
+            first === "logout" ||
+            first === "script";
+        if (common.outputSchema !== undefined && isSubcommandInvocation) {
+            const subName = first === "log" ? "log read" : String(first);
+            throw usageError(
+                "Incompatible flags",
+                first === "acp"
+                    ? "--output-schema cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames."
+                    : `--output-schema is only supported for one-shot prompts (cannot be used with \`plurnk ${subName}\`).`,
+            );
+        }
 
         setThemeMode(common.theme);
         let exitCode = 0;
@@ -361,6 +405,14 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     : stdinText;
 
             if (promptText.length === 0) {
+                if (common.outputSchema !== undefined) {
+                    throw usageError(
+                        process.stdin.isTTY && !common.json ? "Incompatible flags" : "Missing prompt",
+                        process.stdin.isTTY && !common.json
+                            ? "--output-schema is only supported for one-shot prompts and cannot be used in Term mode."
+                            : "--output-schema requires a non-empty one-shot prompt.",
+                    );
+                }
                 if (process.stdin.isTTY && !common.json) {
                     const { runTermViewport } = await import("./term-viewport.ts");
                     exitCode = await runTermViewport(common);
@@ -373,6 +425,12 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     );
                 }
             } else {
+                if (common.outputSchema !== undefined && promptText.trimStart().startsWith("!")) {
+                    throw usageError(
+                        "Incompatible flags",
+                        "--output-schema cannot be used with `! <command>` shell execution.",
+                    );
+                }
                 const { runCliPrompt } = await import("./cli-runner.ts");
                 exitCode = await runCliPrompt(promptText, common);
             }

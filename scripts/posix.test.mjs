@@ -15,6 +15,11 @@ const checks = checkPosix();
 test("[{§cli-interactive-command-discovery}] the shipped manual has a dated section-one title", async () => {
     const manual = await readFile(resolve(root, "dist/posix/man/plurnk.1"), "utf8");
     assert.match(manual, /^\.TH PLURNK 1 "\d{4}-\d{2}-\d{2}" "plurnk [^"]+" "User Commands"\n/u);
+    assert.match(manual, /--output-schema <json\|@file>/u);
+    const zshComp = await readFile(resolve(root, "dist/posix/completions/_plurnk"), "utf8");
+    assert.match(zshComp, /--output-schema/u);
+    const fishComp = await readFile(resolve(root, "dist/posix/completions/plurnk.fish"), "utf8");
+    assert.match(fishComp, /complete -c plurnk -l output-schema/u);
 });
 
 test("[{§cli-interactive-command-discovery}] generated desktop entry and hicolor icons are packaged cleanly", async () => {
@@ -87,6 +92,7 @@ test("[{§cli-interactive-command-discovery}] bash completion preserves spaces a
     assert.deepEqual(complete(["plurnk", "script", "alpha b"]), ["alpha beta"]);
     assert.deepEqual(complete(["plurnk", "script", "absent"]), []);
     assert.deepEqual(complete(["plurnk", "--work"]), ["--workspace"]);
+    assert.deepEqual(complete(["plurnk", "--output-s"]), ["--output-schema"]);
     assert.deepEqual(complete(["plurnk", "mod"]), ["models"]);
 });
 

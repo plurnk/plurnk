@@ -17,6 +17,7 @@ import {
     type CliCommonOptions,
     type ClientCliProblem,
 } from "./cli-connection.ts";
+import { usageError } from "./cli-options.ts";
 import {
     createCliElicitationHandler,
     createCliPermissionHandler,
@@ -119,6 +120,12 @@ export const runCliPrompt = async (
     options: CliCommonOptions,
     customStreams?: Partial<ClientStreams>,
 ): Promise<number> => {
+    if (options.outputSchema !== undefined && promptText.trimStart().startsWith("!")) {
+        throw usageError(
+            "Incompatible flags",
+            "--output-schema cannot be used with `! <command>` shell execution.",
+        );
+    }
     const streams = openProcessStreams(customStreams);
     const isQuestionPrompt = promptText.trimStart().startsWith("?");
     const effectiveYolo = isQuestionPrompt ? false : options.yolo;
@@ -381,6 +388,7 @@ export const runCliPrompt = async (
                     control: true,
                     ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
                     ...(options.auto ? { envelope: { auto: true } } : {}),
+                    ...(options.outputSchema !== undefined ? { outputSchema: options.outputSchema } : {}),
                     ...(isQuestionPrompt
                         ? { proposalPolicy: "review" }
                         : options.yolo
@@ -428,9 +436,10 @@ export const runCliPrompt = async (
 
             const stopReason = turnSettled ? (session.stopReason ?? "end_turn") : "error";
             const turnItems = session.items.slice(replayCount);
-            const agentMessages = turnItems
-                .filter((item): item is AcpMessageItem => item.kind === "agent_message")
-                .map((item) => item.text);
+            const agentMessageItems = turnItems.filter(
+                (item): item is AcpMessageItem => item.kind === "agent_message",
+            );
+            const agentMessages = agentMessageItems.map((item) => item.text);
             const finalAnswer = agentMessages.at(-1) ?? "";
 
             const plurnkSessionMeta = (session.meta?.plurnk ?? {}) as Record<string, unknown>;
@@ -580,6 +589,54 @@ export const runCliPrompt = async (
                         }));
 
             if (options.json) {
+                let hasStructuredOutput = false;
+                let structuredOutput: unknown;
+                for (let idx = agentMessageItems.length - 1; idx >= 0; idx -= 1) {
+                    const msgPlurnk = (agentMessageItems[idx]?.meta?.plurnk ?? undefined) as
+                        | Record<string, unknown>
+                        | undefined;
+                    if (
+                        msgPlurnk !== undefined &&
+                        Object.hasOwn(msgPlurnk, "data") &&
+                        msgPlurnk.data !== undefined
+                    ) {
+                        structuredOutput = msgPlurnk.data;
+                        hasStructuredOutput = true;
+                        break;
+                    }
+                }
+                if (!hasStructuredOutput) {
+                    if (Object.hasOwn(terminalMeta, "data") && terminalMeta.data !== undefined) {
+                        structuredOutput = terminalMeta.data;
+                        hasStructuredOutput = true;
+                    } else if (
+                        typeof terminalMeta.result === "object" &&
+                        terminalMeta.result !== null &&
+                        !Array.isArray(terminalMeta.result) &&
+                        Object.hasOwn(terminalMeta.result, "data") &&
+                        (terminalMeta.result as Record<string, unknown>).data !== undefined
+                    ) {
+                        structuredOutput = (terminalMeta.result as Record<string, unknown>).data;
+                        hasStructuredOutput = true;
+                    }
+                }
+                if (
+                    !hasStructuredOutput &&
+                    options.outputSchema !== undefined &&
+                    turnSettled &&
+                    finalStatus === 200
+                ) {
+                    const trimmedAnswer = finalAnswer.trim();
+                    if (trimmedAnswer.length > 0) {
+                        try {
+                            structuredOutput = JSON.parse(trimmedAnswer);
+                            hasStructuredOutput = true;
+                        } catch {
+                            // keep structuredOutput absent when response is not valid JSON
+                        }
+                    }
+                }
+
                 const payload = {
                     schemaVersion: 6,
                     sessionId: session.sessionId,
@@ -596,6 +653,7 @@ export const runCliPrompt = async (
                     turns,
                     notices,
                     response: finalAnswer,
+                    ...(finalStatus < 400 && hasStructuredOutput ? { structuredOutput } : {}),
                     usage: mergedUsage,
                     problem: problemRecord,
                     configOptions: session.configOptions,

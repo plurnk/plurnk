@@ -31,8 +31,17 @@ import {
     collectSessionEnv,
     detectInitialJsonMode,
     main,
+    parseOutputSchemaInput,
     parseSwitchValue,
 } from "./dispatcher.ts";
+import { runCliPrompt } from "./cli-runner.ts";
+import {
+    executeFamilyCommand,
+    formatFamilyRows,
+    formatPersonasRows,
+    resolvePersonasFamilyCommand,
+} from "./repl-commands.ts";
+import { completeInput } from "./term-completion.ts";
 import {
     buildChromiumAppArgs,
     findChromiumAppBrowser,
@@ -1535,6 +1544,509 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk acp bridges stdio NDJSON 1:
         unixServer.closeAllConnections();
         await new Promise<void>((r) => tcpServer.close(() => r()));
         await new Promise<void>((r) => unixServer.close(() => r()));
+        rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source} {§cli-interactive-command-discovery}: --output-schema validation/refusal matrix, wire forwarding, --json structuredOutput, and personas --output-schema", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-output-schema-unit-"));
+    try {
+        const schemaFile = join(tmpDir, "answer.schema.json");
+        const expectedSchema = {
+            type: "object",
+            additionalProperties: false,
+            required: ["answer"],
+            properties: { answer: { type: "number" } },
+        };
+        writeFileSync(schemaFile, JSON.stringify(expectedSchema), "utf8");
+
+        // 1. parseOutputSchemaInput & assembleCliCommonOptions inline JSON + @file + exit 64 validation matrix
+        assert.deepEqual(parseOutputSchemaInput(JSON.stringify(expectedSchema), tmpDir), expectedSchema);
+        assert.deepEqual(parseOutputSchemaInput("@answer.schema.json", tmpDir), expectedSchema);
+        assert.deepEqual(parseOutputSchemaInput(`@${schemaFile}`, "/"), expectedSchema);
+
+        const assembledInline = assembleCliCommonOptions(
+            { "output-schema": '{"type":"object"}' },
+            { HOME: tmpDir, XDG_CONFIG_HOME: join(tmpDir, "cfg") },
+            tmpDir,
+        );
+        assert.deepEqual(assembledInline.outputSchema, { type: "object" });
+
+        const assembledFile = assembleCliCommonOptions(
+            { "output-schema": "@answer.schema.json" },
+            { HOME: tmpDir, XDG_CONFIG_HOME: join(tmpDir, "cfg") },
+            tmpDir,
+        );
+        assert.deepEqual(assembledFile.outputSchema, expectedSchema);
+
+        for (const badRaw of ["", "@", "@   ", "@missing.json", "{bad-json", "[]", "[1,2]", "null", '"text"', "42", "true"]) {
+            assert.throws(
+                () => parseOutputSchemaInput(badRaw, tmpDir),
+                (err: { exitCode?: number; problem?: { type?: string; status?: number } }) =>
+                    err.exitCode === 64 &&
+                    err.problem?.type === "https://problems.plurnk.xyz/client/usage" &&
+                    err.problem?.status === 400,
+                `expected exit 64 usage error for --output-schema=${JSON.stringify(badRaw)}`,
+            );
+        }
+
+        // 2. Pre-daemon exit 64 refusals across Term mode, acp, ! <command>, and subcommands
+        const prevAcpUrl = process.env.PLURNK_ACP_URL;
+        const prevAutostart = process.env.PLURNK_CLIENT_AUTOSTART;
+        process.env.PLURNK_ACP_URL = "http://127.0.0.1:1/acp";
+        process.env.PLURNK_CLIENT_AUTOSTART = "0";
+        const origStdin = Object.getOwnPropertyDescriptor(process, "stdin");
+        try {
+            // TTY stdin with empty prompt (Term mode) refused with 64 before daemon contact
+            const ttyIn = Object.assign(new PassThrough(), { isTTY: true });
+            Object.defineProperty(process, "stdin", { value: ttyIn, configurable: true });
+            const termRefusal = await captureProcessOutput(() =>
+                main(["node", "plurnk", "--output-schema", '{"type":"object"}']),
+            );
+            assert.equal(termRefusal.exitCode, 64);
+            assert.match(termRefusal.stderr, /cannot be used in Term mode/u);
+
+            // Piped empty stdin with --output-schema refused with 64
+            const emptyPiped = new PassThrough();
+            Object.defineProperty(process, "stdin", { value: emptyPiped, configurable: true });
+            emptyPiped.end("");
+            const emptyRefusal = await captureProcessOutput(() =>
+                main(["node", "plurnk", "--output-schema", '{"type":"object"}']),
+            );
+            assert.equal(emptyRefusal.exitCode, 64);
+
+            // plurnk acp --output-schema refused with 64 and empty stdout even under PLURNK_CLIENT_JSON=1
+            const prevJson = process.env.PLURNK_CLIENT_JSON;
+            process.env.PLURNK_CLIENT_JSON = "1";
+            try {
+                const acpRefusal = await captureProcessOutput(() =>
+                    main(["node", "plurnk", "acp", "--output-schema", '{"type":"object"}']),
+                );
+                assert.equal(acpRefusal.exitCode, 64);
+                assert.equal(acpRefusal.stdout, "");
+                assert.match(acpRefusal.stderr, /--output-schema cannot be used with `plurnk acp`/u);
+            } finally {
+                if (prevJson === undefined) delete process.env.PLURNK_CLIENT_JSON;
+                else process.env.PLURNK_CLIENT_JSON = prevJson;
+            }
+
+            // ! <command> and subcommands refused with 64 before daemon contact
+            for (const argv of [
+                ["node", "plurnk", "--output-schema", '{"type":"object"}', "! echo hi"],
+                ["node", "plurnk", "models", "--output-schema", '{"type":"object"}'],
+                ["node", "plurnk", "render", "--output-schema", '{"type":"object"}'],
+                ["node", "plurnk", "completion", "bash", "--output-schema", '{"type":"object"}'],
+                ["node", "plurnk", "--output-schema", '{"type":"object"}', "daemon", "status"],
+                ["node", "plurnk", "--output-schema", '{"type":"object"}', "personas", "list"],
+                ["node", "plurnk", "--output-schema", "not-json", "hello"],
+                ["node", "plurnk", "--output-schema", "[1,2]", "hello"],
+            ]) {
+                const pipe = new PassThrough();
+                Object.defineProperty(process, "stdin", { value: pipe, configurable: true });
+                pipe.end("");
+                const out = await captureProcessOutput(() => main(argv));
+                assert.equal(out.exitCode, 64, `expected exit 64 for ${argv.join(" ")}, got ${String(out.exitCode)}: ${out.stderr}`);
+            }
+
+            // --json pre-admission output-schema validation emits schemaVersion 6 problem on stdout
+            const jsonPipe = new PassThrough();
+            Object.defineProperty(process, "stdin", { value: jsonPipe, configurable: true });
+            jsonPipe.end("");
+            const badJsonMode = await captureProcessOutput(() =>
+                main(["node", "plurnk", "--json", "--output-schema", "[1,2]", "hello"]),
+            );
+            assert.equal(badJsonMode.exitCode, 64);
+            const badJsonDoc = JSON.parse(badJsonMode.stdout) as { schemaVersion: number; problem: { status: number; type: string } };
+            assert.equal(badJsonDoc.schemaVersion, 6);
+            assert.equal(badJsonDoc.problem.status, 400);
+            assert.equal(badJsonDoc.problem.type, "https://problems.plurnk.xyz/client/usage");
+        } finally {
+            if (origStdin) Object.defineProperty(process, "stdin", origStdin);
+            if (prevAcpUrl === undefined) delete process.env.PLURNK_ACP_URL;
+            else process.env.PLURNK_ACP_URL = prevAcpUrl;
+            if (prevAutostart === undefined) delete process.env.PLURNK_CLIENT_AUTOSTART;
+            else process.env.PLURNK_CLIENT_AUTOSTART = prevAutostart;
+        }
+
+        // 3. Wire forwarding of _meta.plurnk.outputSchema on session/prompt & --json structuredOutput
+        const observedPromptMetas: Array<Record<string, unknown> | undefined> = [];
+        let responseMode: "meta-data" | "fallback-parse" | "plain" | "failed" = "meta-data";
+        const schemaAgent = createAcpAgent({ name: "schema-prompt-agent" })
+            .onRequest(methods.agent.initialize, async () => ({
+                protocolVersion: PROTOCOL_VERSION,
+                info: { name: "mock", version: "1.0.0" },
+                capabilities: { session: {} },
+            }))
+            .onRequest(methods.agent.session.new, async () => ({
+                sessionId: "1#session1",
+                configOptions: [],
+            }))
+            .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+                observedPromptMetas.push(params._meta as Record<string, unknown> | undefined);
+                if (responseMode === "meta-data") {
+                    await client.notify(methods.client.session.update, {
+                        sessionId: params.sessionId,
+                        update: {
+                            sessionUpdate: "agent_message_chunk",
+                            messageId: "1/1/2",
+                            content: { type: "text", text: '{"answer":42}' },
+                            _meta: { plurnk: { id: 2, op: "done", status: 200, data: { answer: 42 } } },
+                        },
+                    });
+                } else if (responseMode === "fallback-parse") {
+                    await client.notify(methods.client.session.update, {
+                        sessionId: params.sessionId,
+                        update: {
+                            sessionUpdate: "agent_message_chunk",
+                            messageId: "1/1/2",
+                            content: { type: "text", text: '{"answer":99}' },
+                        },
+                    });
+                } else if (responseMode === "plain") {
+                    await client.notify(methods.client.session.update, {
+                        sessionId: params.sessionId,
+                        update: {
+                            sessionUpdate: "agent_message_chunk",
+                            messageId: "1/1/2",
+                            content: { type: "text", text: "plain prose" },
+                        },
+                    });
+                }
+                const failed = responseMode === "failed";
+                const terminalMeta = {
+                    plurnk: {
+                        terminal: {
+                            status: failed ? 422 : 200,
+                            turnCount: 1,
+                            ...(failed
+                                ? {
+                                      problem: {
+                                          type: "https://problems.plurnk.xyz/engine/rail/output-schema-invalid",
+                                          title: "Output schema validation failed",
+                                          status: 422,
+                                          detail: "Missing required property 'answer'.",
+                                      },
+                                  }
+                                : {}),
+                        },
+                    },
+                };
+                await client.notify(
+                    methods.client.session.update,
+                    failed
+                        ? {
+                              sessionId: params.sessionId,
+                              update: {
+                                  sessionUpdate: "state_update",
+                                  state: "idle",
+                                  stopReason: "refusal",
+                                  _meta: terminalMeta,
+                              },
+                          }
+                        : {
+                              sessionId: params.sessionId,
+                              update: {
+                                  sessionUpdate: "state_update",
+                                  state: "idle",
+                                  stopReason: "end_turn",
+                                  _meta: terminalMeta,
+                              },
+                          },
+                );
+                return { messageId: "m-schema" };
+            });
+
+        const acpServer = new AcpServer({ agent: schemaAgent });
+        const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+        await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
+        const port = (httpServer.address() as AddressInfo).port;
+        const url = `http://127.0.0.1:${String(port)}/acp`;
+        const promptBaseOpts: CliCommonOptions = {
+            url,
+            explicitAcpUrl: true,
+            host: "127.0.0.1",
+            port,
+            credential: new Credential({ HOME: tmpDir, XDG_STATE_HOME: tmpDir }),
+            env: { HOME: tmpDir, XDG_STATE_HOME: tmpDir, PLURNK_ACP_URL: url },
+            cwd: tmpDir,
+            workspace: "ws1",
+            sessionId: "session1",
+            termSession: "session1",
+            autostart: false,
+            daemonTimeoutMs: 2000,
+            oauthTimeoutMs: 2000,
+            cancelGraceMs: 500,
+            yolo: false,
+            auto: false,
+            bell: false,
+            json: false,
+            previewLines: 3,
+            historyEntries: 10,
+            mermaidTimeoutMs: 1000,
+            color: "never",
+        };
+
+        try {
+            // Direct ! refusal in runCliPrompt without network contact
+            await assert.rejects(
+                () => runCliPrompt("! ls", { ...promptBaseOpts, outputSchema: expectedSchema }),
+                (err: { exitCode?: number }) => err.exitCode === 64,
+            );
+            assert.equal(observedPromptMetas.length, 0);
+
+            // Plain text mode forwards _meta.plurnk.outputSchema and prints canonical JSON verbatim
+            const plainOut = new PassThrough();
+            let plainBuf = "";
+            plainOut.on("data", (c) => {
+                plainBuf += String(c);
+            });
+            const plainCode = await runCliPrompt(
+                "Compute answer",
+                { ...promptBaseOpts, outputSchema: expectedSchema },
+                { stdout: plainOut, stderr: new PassThrough(), events: new PassThrough(), reasoning: new PassThrough() },
+            );
+            assert.equal(plainCode, 0);
+            assert.deepEqual(JSON.parse(plainBuf), { answer: 42 });
+            assert.deepEqual(
+                (observedPromptMetas[0]?.plurnk as Record<string, unknown> | undefined)?.outputSchema,
+                expectedSchema,
+            );
+
+            // --json mode reads _meta.plurnk.data into structuredOutput
+            const jsonOut1 = new PassThrough();
+            let jsonBuf1 = "";
+            jsonOut1.on("data", (c) => {
+                jsonBuf1 += String(c);
+            });
+            const jsonCode1 = await runCliPrompt(
+                "Compute answer",
+                { ...promptBaseOpts, json: true, outputSchema: expectedSchema },
+                { stdout: jsonOut1, stderr: new PassThrough(), events: new PassThrough(), reasoning: new PassThrough() },
+            );
+            assert.equal(jsonCode1, 0);
+            const doc1 = JSON.parse(jsonBuf1) as Record<string, unknown>;
+            assert.equal(doc1.response, '{"answer":42}');
+            assert.deepEqual(doc1.structuredOutput, { answer: 42 });
+
+            // --json mode falls back to JSON.parse(response) when --output-schema settled 200
+            responseMode = "fallback-parse";
+            const jsonOut2 = new PassThrough();
+            let jsonBuf2 = "";
+            jsonOut2.on("data", (c) => {
+                jsonBuf2 += String(c);
+            });
+            const jsonCode2 = await runCliPrompt(
+                "Compute fallback",
+                { ...promptBaseOpts, json: true, outputSchema: expectedSchema },
+                { stdout: jsonOut2, stderr: new PassThrough(), events: new PassThrough(), reasoning: new PassThrough() },
+            );
+            assert.equal(jsonCode2, 0);
+            const doc2 = JSON.parse(jsonBuf2) as Record<string, unknown>;
+            assert.deepEqual(doc2.structuredOutput, { answer: 99 });
+
+            // --json mode omits structuredOutput on ordinary non-schema prompt and on failed (>=400) loop
+            responseMode = "plain";
+            const jsonOut3 = new PassThrough();
+            let jsonBuf3 = "";
+            jsonOut3.on("data", (c) => {
+                jsonBuf3 += String(c);
+            });
+            const jsonCode3 = await runCliPrompt(
+                "Plain question",
+                { ...promptBaseOpts, json: true },
+                { stdout: jsonOut3, stderr: new PassThrough(), events: new PassThrough(), reasoning: new PassThrough() },
+            );
+            assert.equal(jsonCode3, 0);
+            assert.equal("structuredOutput" in (JSON.parse(jsonBuf3) as Record<string, unknown>), false);
+
+            responseMode = "failed";
+            const jsonOut4 = new PassThrough();
+            let jsonBuf4 = "";
+            jsonOut4.on("data", (c) => {
+                jsonBuf4 += String(c);
+            });
+            const jsonCode4 = await runCliPrompt(
+                "Failing schema prompt",
+                { ...promptBaseOpts, json: true, outputSchema: expectedSchema },
+                { stdout: jsonOut4, stderr: new PassThrough(), events: new PassThrough(), reasoning: new PassThrough() },
+            );
+            assert.equal(jsonCode4, 4);
+            const doc4 = JSON.parse(jsonBuf4) as Record<string, unknown>;
+            assert.equal("structuredOutput" in doc4, false);
+            assert.equal((doc4.problem as { status?: number })?.status, 422);
+        } finally {
+            await acpServer.close();
+            httpServer.closeAllConnections();
+            await new Promise<void>((r) => httpServer.close(() => r()));
+        }
+
+        // 4. Personas --output-schema parsing, formatting, executeFamilyCommand, runCliFamily, and completion
+        const addInline = resolvePersonasFamilyCommand(
+            ["add", "extractor", "--description", "Extract JSON", "--body", "Return JSON.", "--output-schema", '{"type":"object"}'],
+            tmpDir,
+        );
+        assert.equal(addInline.actionName, "workspace.personas.add");
+        assert.deepEqual(addInline.params, {
+            alias: "extractor",
+            description: "Extract JSON",
+            body: "Return JSON.",
+            outputSchema: { type: "object" },
+        });
+
+        const addServiceFile = resolvePersonasFamilyCommand(
+            ["--scope", "service", "add", "extractor", "--source", "./extractor.md", "--output-schema=@answer.schema.json"],
+            tmpDir,
+        );
+        assert.equal(addServiceFile.actionName, "service.personas.add");
+        assert.deepEqual(addServiceFile.params, {
+            alias: "extractor",
+            source: "./extractor.md",
+            outputSchema: expectedSchema,
+        });
+
+        const replaceClear = resolvePersonasFamilyCommand(
+            ["replace", "extractor", "--description", "Extract JSON", "--body", "Return prose.", "--output-schema", "none"],
+            tmpDir,
+        );
+        assert.equal(replaceClear.actionName, "workspace.personas.replace");
+        assert.deepEqual(replaceClear.params, {
+            alias: "extractor",
+            description: "Extract JSON",
+            body: "Return prose.",
+        });
+        assert.equal("outputSchema" in replaceClear.params, false);
+
+        for (const badPersonaArgs of [
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema"],
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema", "none"],
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema", "not-json"],
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema", "[1]"],
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema", "@"],
+            ["add", "extractor", "--description", "d", "--body", "b", "--output-schema", "@missing.json"],
+            ["list", "--output-schema", '{"type":"object"}'],
+        ]) {
+            assert.throws(
+                () => resolvePersonasFamilyCommand(badPersonaArgs, tmpDir),
+                (err: { exitCode?: number }) => err.exitCode === 64,
+                `expected 64 for personas ${badPersonaArgs.join(" ")}`,
+            );
+        }
+
+        // runCliFamily exits 64 before daemon contact on invalid personas --output-schema
+        const offlineOpts: CliCommonOptions = {
+            ...promptBaseOpts,
+            url: "http://127.0.0.1:1/acp",
+            port: 1,
+        };
+        const badCliFam = await captureProcessOutput(() =>
+            runCliFamily("personas", ["add", "p1", "--description", "d", "--body", "b", "--output-schema", "none"], offlineOpts),
+        );
+        assert.equal(badCliFam.result, 64);
+        assert.match(badCliFam.stderr, /only supported on `plurnk personas replace`/u);
+
+        // formatPersonasRows & formatFamilyRows render outputSchema indicator alongside model=/effort=
+        const formattedRows = formatFamilyRows("personas", {
+            definitions: [
+                {
+                    alias: "extractor",
+                    state: "active",
+                    definition: { description: "Extract JSON", body: "Return JSON.", model: "fast", effort: "low" },
+                    detail: {
+                        description: "Extract JSON",
+                        body: "Return JSON.",
+                        model: "fast",
+                        effort: "low",
+                        outputSchema: expectedSchema,
+                    },
+                    provenance: { source: "workspace" },
+                },
+                {
+                    alias: "plain-role",
+                    state: "active",
+                    definition: { description: "Plain role", body: "Plain." },
+                    detail: { description: "Plain role", body: "Plain." },
+                },
+            ],
+        });
+        assert.equal(
+            formattedRows,
+            [
+                "extractor  active  Extract JSON  model=fast  effort=low  outputSchema  source=workspace",
+                "plain-role  active  Plain role",
+                "",
+            ].join("\n"),
+        );
+        assert.equal(formatPersonasRows({ definitions: [] }), "personas: none\n");
+
+        // executeFamilyCommand dispatches personas add/replace/list and surfaces usage errors cleanly
+        const actionCalls: Array<{ kind: string; params: Record<string, unknown> }> = [];
+        const fakeClient = {
+            action: async (kind: string, params: Record<string, unknown>) => {
+                actionCalls.push({ kind, params });
+                return {
+                    definition: {
+                        alias: String(params.alias ?? "extractor"),
+                        state: "active",
+                        definition: params,
+                        detail: {
+                            description: String(params.description ?? "Extract"),
+                            body: String(params.body ?? "Body"),
+                            ...(params.outputSchema !== undefined ? { outputSchema: params.outputSchema } : {}),
+                        },
+                    },
+                };
+            },
+        } as unknown as AcpClient;
+        let execOut = "";
+        const execErrors: Array<Record<string, unknown>> = [];
+        const execStream = new Writable({
+            write(chunk, _enc, cb) {
+                execOut += String(chunk);
+                cb();
+            },
+        });
+        await executeFamilyCommand(
+            fakeClient,
+            "personas",
+            ["add", "extractor", "--description", "Extract", "--body", "Body", "--output-schema", "@answer.schema.json"],
+            { workspace: "ws1" },
+            tmpDir,
+            { surface: "repl", stdout: execStream, onError: (p) => execErrors.push(p) },
+        );
+        assert.equal(execErrors.length, 0);
+        assert.deepEqual(actionCalls[0]?.params.outputSchema, expectedSchema);
+        assert.match(execOut, /extractor\s+active\s+Extract\s+outputSchema/u);
+
+        await executeFamilyCommand(
+            fakeClient,
+            "personas",
+            ["add", "extractor", "--description", "Extract", "--body", "Body", "--output-schema", "{bad"],
+            { workspace: "ws1" },
+            tmpDir,
+            { surface: "repl", stdout: execStream, onError: (p) => execErrors.push(p) },
+        );
+        assert.equal(execErrors.length, 1);
+        assert.equal(execErrors[0]?.type, "https://problems.plurnk.xyz/client/usage");
+
+        // Term tab completion for /personas add|replace --output-schema (@file against cwd, flags, and none)
+        const flagComp = await completeInput("/personas add extractor --out", {
+            cwd: tmpDir,
+            getProjectRoot: () => null,
+        });
+        assert.deepEqual(flagComp.suggestions.map((s) => s.value), ["--output-schema"]);
+
+        const fileComp = await completeInput("/personas add extractor --output-schema @ans", {
+            cwd: tmpDir,
+            getProjectRoot: () => null,
+        });
+        assert.deepEqual(fileComp.suggestions.map((s) => s.value), ["answer.schema.json"]);
+
+        const noneComp = await completeInput("/personas replace extractor --output-schema n", {
+            cwd: tmpDir,
+            getProjectRoot: () => null,
+        });
+        assert.deepEqual(noneComp.suggestions.map((s) => s.value), ["none"]);
+    } finally {
         rmSync(tmpDir, { recursive: true, force: true });
     }
 });

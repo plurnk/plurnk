@@ -11,6 +11,7 @@ import { AvailableCommand, type ContentBlock } from "@agentclientprotocol/sdk/ex
 import * as Contracts from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
+import { parseOutputSchemaInput, usageError } from "./cli-options.ts";
 import { createOAuthTimeoutSignal, receiveAuthorization } from "./oauth.ts";
 import {
     extractActionProblem,
@@ -245,8 +246,156 @@ export const extractPromptHistory = (targetSession: AcpSession, maxEntries?: num
     return prompts;
 };
 
+export const resolvePersonasFamilyCommand = (
+    args: readonly string[],
+    cwd: string,
+    cmdLead = "plurnk personas",
+): Contracts.ParsedFamilyCommand => {
+    let rawOutputSchema: string | undefined;
+    const forwardedArgs: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+        const tok = args[i] ?? "";
+        if (tok === "--output-schema") {
+            const next = args[i + 1];
+            if (next === undefined) {
+                throw usageError(
+                    "Missing --output-schema value",
+                    "--output-schema requires a <json|@file> value.",
+                );
+            }
+            rawOutputSchema = next;
+            i += 1;
+        } else if (tok.startsWith("--output-schema=")) {
+            rawOutputSchema = tok.slice("--output-schema=".length);
+        } else {
+            forwardedArgs.push(tok);
+        }
+    }
+    const base = Contracts.parseFamilyCommand("personas", forwardedArgs);
+    if (rawOutputSchema === undefined) {
+        return base;
+    }
+    if (base.sub !== "add" && base.sub !== "replace") {
+        throw usageError(
+            "Invalid personas option",
+            `--output-schema is only supported on \`${cmdLead} add\` and \`${cmdLead} replace\`.`,
+        );
+    }
+    if (rawOutputSchema === "none") {
+        if (base.sub !== "replace") {
+            throw usageError(
+                "Invalid --output-schema",
+                `--output-schema none is only supported on \`${cmdLead} replace\`.`,
+            );
+        }
+        const { outputSchema: _omitted, ...withoutSchema } = base.params;
+        return {
+            ...base,
+            rest: args,
+            params: withoutSchema,
+        };
+    }
+    const parsedSchema = parseOutputSchemaInput(rawOutputSchema, cwd);
+    return {
+        ...base,
+        rest: args,
+        params: {
+            ...base.params,
+            outputSchema: parsedSchema,
+        },
+    };
+};
+
+export const formatPersonasRows = (result: Record<string, unknown>): string => {
+    const definitions = Array.isArray(result.definitions) ? result.definitions : [];
+    const emptyWithFooter = Contracts.formatFamilyRows("personas", {
+        ...result,
+        definitions: [],
+    });
+    if (definitions.length === 0) {
+        return emptyWithFooter;
+    }
+    const footerLines = emptyWithFooter
+        .trimEnd()
+        .split("\n")
+        .slice(1)
+        .filter((line) => line.length > 0);
+    const lines: string[] = [];
+    for (const item of definitions) {
+        if (!Contracts.isRecord(item)) {
+            lines.push(String(item));
+            continue;
+        }
+        const alias = typeof item.alias === "string" ? item.alias : "";
+        const state = typeof item.state === "string" ? item.state : "active";
+        const def = Contracts.isRecord(item.definition) ? item.definition : {};
+        const detail = Contracts.isRecord(item.detail) ? item.detail : {};
+        const type = typeof def.type === "string" ? def.type : "";
+        const target =
+            typeof def.command === "string"
+                ? def.command
+                : typeof def.url === "string"
+                  ? def.url
+                  : typeof def.source === "string"
+                    ? def.source
+                    : typeof def.value === "string"
+                      ? def.value
+                      : typeof def.description === "string"
+                        ? def.description
+                        : typeof detail.description === "string"
+                          ? detail.description
+                          : "";
+        const modelVal =
+            typeof def.model === "string" && def.model.length > 0
+                ? def.model
+                : typeof detail.model === "string" && detail.model.length > 0
+                  ? detail.model
+                  : "";
+        const effortVal =
+            typeof def.effort === "string" && def.effort.length > 0
+                ? def.effort
+                : typeof detail.effort === "string" && detail.effort.length > 0
+                  ? detail.effort
+                  : "";
+        const hasOutputSchema =
+            Contracts.isRecord(detail.outputSchema) || Contracts.isRecord(def.outputSchema);
+        const extra = [
+            modelVal.length > 0 ? `model=${modelVal}` : "",
+            effortVal.length > 0 ? `effort=${effortVal}` : "",
+            hasOutputSchema ? "outputSchema" : "",
+        ]
+            .filter((p) => p.length > 0)
+            .join("  ");
+        const rawProblem = state === "unavailable" && Contracts.isRecord(item.problem) ? item.problem : null;
+        const probHead =
+            typeof rawProblem?.detail === "string" && rawProblem.detail.trim().length > 0
+                ? rawProblem.detail.trim()
+                : typeof rawProblem?.title === "string"
+                  ? rawProblem.title.trim()
+                  : "";
+        const probDiag =
+            typeof rawProblem?.diagnostic === "string"
+                ? rawProblem.diagnostic.replace(/\s+/gu, " ").trim()
+                : "";
+        const distinctDiag =
+            probDiag.length > 0 &&
+            probDiag.toLowerCase() !==
+                (typeof rawProblem?.title === "string" ? rawProblem.title.trim().toLowerCase() : "") &&
+            !probHead.toLowerCase().includes(probDiag.toLowerCase())
+                ? ` (${probDiag})`
+                : "";
+        const problemNote = probHead.length > 0 ? `— ${probHead}${distinctDiag}` : "";
+        const prov = Contracts.isRecord(item.provenance) ? item.provenance : {};
+        const source = typeof prov.source === "string" && prov.source.length > 0 ? `source=${prov.source}` : "";
+        const rowParts = [alias, state, type, target, extra, problemNote, source].filter((p) => p.length > 0);
+        lines.push(rowParts.join("  "));
+    }
+    lines.push(...footerLines);
+    return `${lines.join("\n")}\n`;
+};
+
 export const formatFamilyRows = (family: string, result: Record<string, unknown>): string =>
-    Contracts.formatFamilyRows(family, result);
+    family === "personas" ? formatPersonasRows(result) : Contracts.formatFamilyRows(family, result);
 
 export const formatExecResultLine = (r: {
     readonly status?: number;
@@ -398,7 +547,10 @@ export const executeFamilyCommand = async (
 
     let parsed: Contracts.ParsedFamilyCommand;
     try {
-        parsed = Contracts.parseFamilyCommand(family, args);
+        parsed =
+            family === "personas"
+                ? resolvePersonasFamilyCommand(args, cwd, cmdLead)
+                : Contracts.parseFamilyCommand(family, args);
     } catch (err) {
         const prob =
             Contracts.isRecord(err) && Contracts.isRecord(err.problem) ? err.problem : null;
@@ -701,6 +853,16 @@ export const executeFamilyCommand = async (
         actionName === "workspace.schedule.run" ||
         actionName === "workspace.schedule.status";
     if (hasStructuredFamilyPayload) {
+        if (family === "personas") {
+            if (Contracts.isRecord(result.definition) && typeof result.definition.alias === "string") {
+                io.stdout.write(formatPersonasRows({ definitions: [result.definition] }));
+                return;
+            }
+            if (Array.isArray(result.definitions)) {
+                io.stdout.write(formatPersonasRows(result));
+                return;
+            }
+        }
         const formatted = Contracts.formatFamilyResult(family, actionName, params, result).trimEnd();
         io.stdout.write(`${formatted}\n`);
         return;

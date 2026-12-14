@@ -22,6 +22,7 @@ export const CLIENT_OPTIONS = {
     effort: { type: "string" },
     persona: { type: "string" },
     "system-prompt": { type: "string" },
+    "output-schema": { type: "string" },
     env: { type: "string", multiple: true },
     "env-inherit": { type: "string" },
     "env-exclude": { type: "string" },
@@ -142,6 +143,10 @@ options:
                           seed session://<session>/AGENTS.md with <text> (or @<file>
                           relative to cwd) on session open. Overrides ambient
                           PLURNK_CLIENT_PERSONA / PLURNK_PERSONA; conflicts with --persona.
+      --output-schema <json|@file>
+                          require structured JSON output matching this JSON Schema
+                          object (inline JSON or @<file> relative to cwd; one-shot
+                          prompts only).
       --env <NAME>[=<value>]
                           persistently set <NAME> on the session before the first loop;
                           without =, carry <NAME> from this environment when set.
@@ -279,6 +284,42 @@ export const usageError = (title: string, detail: string): ClientCliError =>
         },
         64,
     );
+
+export const parseOutputSchemaInput = (
+    rawSchema: string,
+    cwd: string = process.cwd(),
+): Record<string, unknown> => {
+    let rawJson = rawSchema;
+    if (rawSchema.startsWith("@")) {
+        const filePath = rawSchema.slice(1);
+        if (filePath.trim().length === 0) {
+            throw usageError(
+                "Invalid --output-schema file",
+                "--output-schema @<file> requires a non-empty file path.",
+            );
+        }
+        try {
+            rawJson = readFileSync(resolve(cwd, filePath), "utf8");
+        } catch (err) {
+            const detail = `Failed to read --output-schema file ${filePath}: ${err instanceof Error ? err.message : String(err)}`;
+            throw usageError("Invalid --output-schema file", detail);
+        }
+    }
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(rawJson);
+    } catch (err) {
+        const detail = `Invalid --output-schema JSON: ${err instanceof Error ? err.message : String(err)}`;
+        throw usageError("Invalid --output-schema JSON", detail);
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw usageError(
+            "Invalid --output-schema",
+            "--output-schema root value must be a JSON object.",
+        );
+    }
+    return parsed as Record<string, unknown>;
+};
 
 export const parseSwitchValue = (name: string, raw: string | undefined, defaultValue = false): boolean => {
     if (raw === undefined || raw === "") {
@@ -472,6 +513,10 @@ export const assembleCliCommonOptions = (
             : systemPrompt === undefined
               ? (env.PLURNK_CLIENT_PERSONA || env.PLURNK_PERSONA)
               : undefined;
+    const outputSchema =
+        typeof parsedValues["output-schema"] === "string"
+            ? parseOutputSchemaInput(parsedValues["output-schema"], cwd)
+            : undefined;
     const projectRoot = typeof parsedValues["project-root"] === "string"
         ? parsedValues["project-root"]
         : env.PLURNK_CLIENT_PROJECT_ROOT;
@@ -641,6 +686,7 @@ export const assembleCliCommonOptions = (
         ...(effort !== undefined && effort.length > 0 ? { effort } : {}),
         ...(persona !== undefined && persona.length > 0 ? { persona } : {}),
         ...(systemPrompt !== undefined && systemPrompt.length > 0 ? { systemPrompt } : {}),
+        ...(outputSchema !== undefined ? { outputSchema } : {}),
         ...(projectRoot !== undefined ? { projectRoot } : {}),
         ...(Object.keys(workspaceConfig).length > 0 ? { workspaceConfig } : {}),
         ...(Object.keys(sessionEnv).length > 0 ? { sessionEnv } : {}),

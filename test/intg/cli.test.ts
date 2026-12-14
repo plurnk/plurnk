@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import * as readline from "node:readline";
@@ -75,6 +77,8 @@ const runCli = (
 const createMockAcpServer = async () => {
     const sessions = new Map<string, { cwd: string; model: string; effort: string; persona: string; systemPrompt?: string }>();
     const schedules = new Map<string, { alias: string; state: string; definition: Record<string, unknown> }>();
+    const personas = new Map<string, { alias: string; state: string; definition: Record<string, unknown>; detail: Record<string, unknown> }>();
+    const observedOutputSchemas: Array<Record<string, unknown> | undefined> = [];
     const agentApp = createAcpAgent({ name: "mock-plurnk-service" })
         .onRequest(methods.agent.initialize, async () => ({
             protocolVersion: PROTOCOL_VERSION,
@@ -305,6 +309,40 @@ const createMockAcpServer = async () => {
                             status: 200,
                             preview: `${step.server}.${step.tool} ok`,
                         })),
+                    };
+                }
+                if (
+                    params.kind === "workspace.personas.add" ||
+                    params.kind === "workspace.personas.replace" ||
+                    params.kind === "service.personas.add" ||
+                    params.kind === "service.personas.replace"
+                ) {
+                    const alias = String(params.params?.alias ?? "");
+                    const definition: Record<string, unknown> = {
+                        ...(params.params?.source !== undefined ? { source: params.params.source } : {}),
+                        ...(params.params?.description !== undefined ? { description: params.params.description } : {}),
+                        ...(params.params?.body !== undefined ? { body: params.params.body } : {}),
+                        ...(params.params?.model !== undefined ? { model: params.params.model } : {}),
+                        ...(params.params?.effort !== undefined ? { effort: params.params.effort } : {}),
+                        ...(params.params?.outputSchema !== undefined ? { outputSchema: params.params.outputSchema } : {}),
+                    };
+                    const detail: Record<string, unknown> = {
+                        description: String(params.params?.description ?? params.params?.source ?? alias),
+                        body: String(params.params?.body ?? "persona body"),
+                        ...(params.params?.model !== undefined ? { model: params.params.model } : {}),
+                        ...(params.params?.effort !== undefined ? { effort: params.params.effort } : {}),
+                        ...(params.params?.outputSchema !== undefined ? { outputSchema: params.params.outputSchema } : {}),
+                    };
+                    const entry = { alias, state: "active", definition, detail };
+                    personas.set(`${params.kind.startsWith("service.") ? "service" : "workspace"}:${alias}`, entry);
+                    return { definition: entry };
+                }
+                if (params.kind === "workspace.personas.list" || params.kind === "service.personas.list") {
+                    const prefix = params.kind.startsWith("service.") ? "service:" : "workspace:";
+                    return {
+                        definitions: [...personas.entries()]
+                            .filter(([k]) => k.startsWith(prefix))
+                            .map(([, v]) => v),
                     };
                 }
                 return { ok: true };
@@ -649,14 +687,37 @@ const createMockAcpServer = async () => {
                     },
                 });
             } else {
-                await client.notify(methods.client.session.update, {
-                    sessionId: params.sessionId,
-                    update: {
-                        sessionUpdate: "agent_message_chunk",
-                        messageId: "m-1",
-                        content: { type: "text", text: `Answered: ${text.replace(/\r?\n/gu, "\\n")}` },
-                    },
-                });
+                const reqOutputSchema = (params._meta as { plurnk?: { outputSchema?: Record<string, unknown> } } | undefined)
+                    ?.plurnk?.outputSchema;
+                observedOutputSchemas.push(reqOutputSchema);
+                if (reqOutputSchema !== undefined) {
+                    const structured = { summary: text, ok: true };
+                    await client.notify(methods.client.session.update, {
+                        sessionId: params.sessionId,
+                        update: {
+                            sessionUpdate: "agent_message_chunk",
+                            messageId: "m-1",
+                            content: { type: "text", text: JSON.stringify(structured) },
+                            _meta: {
+                                plurnk: {
+                                    id: 2,
+                                    op: "done",
+                                    status: 200,
+                                    data: structured,
+                                },
+                            },
+                        },
+                    });
+                } else {
+                    await client.notify(methods.client.session.update, {
+                        sessionId: params.sessionId,
+                        update: {
+                            sessionUpdate: "agent_message_chunk",
+                            messageId: "m-1",
+                            content: { type: "text", text: `Answered: ${text.replace(/\r?\n/gu, "\\n")}` },
+                        },
+                    });
+                }
             }
             await client.notify(methods.client.session.update, {
                 sessionId: params.sessionId,
@@ -700,6 +761,7 @@ const createMockAcpServer = async () => {
     return {
         url: `http://127.0.0.1:${address.port}/acp`,
         port: address.port,
+        observedOutputSchemas,
         async close() {
             await acpServer.close();
             server.closeAllConnections();
@@ -1304,6 +1366,173 @@ test("{§cli-term-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
             xterm.dispose();
         }
     } finally {
+        await server.close();
+    }
+});
+
+test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source}: one-shot --output-schema (inline, @file, exit 64 refusals, --json structuredOutput) and CLI + interactive /personas --output-schema", async () => {
+    const server = await createMockAcpServer();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-intg-output-schema-"));
+    try {
+        const schemaObj = {
+            type: "object",
+            additionalProperties: false,
+            required: ["summary", "ok"],
+            properties: {
+                summary: { type: "string" },
+                ok: { type: "boolean" },
+            },
+        };
+        const schemaPath = path.join(tmpDir, "out.schema.json");
+        fs.writeFileSync(schemaPath, JSON.stringify(schemaObj), "utf8");
+        const baseEnv = {
+            ...process.env,
+            PLURNK_ACP_URL: server.url,
+            PLURNK_CLIENT_AUTOSTART: "0",
+        };
+
+        // 1. Plain text one-shot with inline --output-schema emits canonical JSON on stdout
+        const inlineRes = await runCli(
+            ["--output-schema", JSON.stringify(schemaObj), "Summarize release"],
+            baseEnv,
+        );
+        assert.equal(inlineRes.status, 0, `stderr was: ${inlineRes.stderr}`);
+        assert.equal(inlineRes.stderr, "");
+        assert.deepEqual(JSON.parse(inlineRes.stdout), { summary: "Summarize release", ok: true });
+        assert.deepEqual(server.observedOutputSchemas[0], schemaObj);
+
+        // 2. --json one-shot with @file --output-schema populates structuredOutput
+        const fileJsonRes = await runCli(
+            ["--json", "--output-schema", `@${schemaPath}`, "Check status"],
+            baseEnv,
+        );
+        assert.equal(fileJsonRes.status, 0, `stderr was: ${fileJsonRes.stderr}`);
+        const jsonDoc = JSON.parse(fileJsonRes.stdout) as {
+            schemaVersion: number;
+            response: string;
+            structuredOutput?: Record<string, unknown>;
+        };
+        assert.equal(jsonDoc.schemaVersion, 6);
+        assert.deepEqual(jsonDoc.structuredOutput, { summary: "Check status", ok: true });
+        assert.deepEqual(JSON.parse(jsonDoc.response), { summary: "Check status", ok: true });
+        assert.deepEqual(server.observedOutputSchemas[1], schemaObj);
+
+        // 3. Invalid JSON, non-object root, unreadable @file, acp, ! <command>, and subcommands exit 64
+        const offlineEnv = {
+            ...process.env,
+            PLURNK_ACP_URL: "http://127.0.0.1:1/acp",
+            PLURNK_CLIENT_AUTOSTART: "0",
+        };
+        for (const badArgs of [
+            ["--output-schema", "not-json", "hello"],
+            ["--output-schema", "[1,2,3]", "hello"],
+            ["--output-schema", "@", "hello"],
+            ["--output-schema", `@${path.join(tmpDir, "missing.json")}`, "hello"],
+            ["acp", "--output-schema", '{"type":"object"}'],
+            ["--output-schema", '{"type":"object"}', "! echo hi"],
+            ["models", "--output-schema", '{"type":"object"}'],
+        ]) {
+            const badRes = await runCli(badArgs, offlineEnv);
+            assert.equal(badRes.status, 64, `expected exit 64 for ${badArgs.join(" ")}, got ${String(badRes.status)}: ${badRes.stderr}`);
+        }
+
+        // 4. CLI personas add / list / replace --output-schema (inline, @file, and none)
+        const addRes = await runCli(
+            [
+                "personas",
+                "add",
+                "structured-reviewer",
+                "--model",
+                "mocktest/mock-v1",
+                "--effort",
+                "high",
+                "--description",
+                "Structured code reviewer",
+                "--body",
+                "Emit structured review JSON.",
+                "--output-schema",
+                `@${schemaPath}`,
+            ],
+            baseEnv,
+        );
+        assert.equal(addRes.status, 0, `stderr was: ${addRes.stderr}`);
+        assert.match(addRes.stdout, /structured-reviewer\s+active\s+Structured code reviewer\s+model=mocktest\/mock-v1\s+effort=high\s+outputSchema/u);
+
+        const listWithSchema = await runCli(["personas", "list"], baseEnv);
+        assert.equal(listWithSchema.status, 0);
+        assert.match(listWithSchema.stdout, /structured-reviewer\s+active\s+Structured code reviewer\s+model=mocktest\/mock-v1\s+effort=high\s+outputSchema/u);
+
+        const replaceNoneRes = await runCli(
+            [
+                "personas",
+                "replace",
+                "structured-reviewer",
+                "--description",
+                "Structured code reviewer",
+                "--body",
+                "Emit prose.",
+                "--output-schema",
+                "none",
+            ],
+            baseEnv,
+        );
+        assert.equal(replaceNoneRes.status, 0, `stderr was: ${replaceNoneRes.stderr}`);
+        assert.doesNotMatch(replaceNoneRes.stdout, /outputSchema/u);
+
+        const listCleared = await runCli(["personas", "list"], baseEnv);
+        assert.equal(listCleared.status, 0);
+        assert.match(listCleared.stdout, /structured-reviewer\s+active\s+Structured code reviewer/u);
+        assert.doesNotMatch(listCleared.stdout, /outputSchema/u);
+
+        // 5. Interactive Term /personas add|replace|list resolves @<file> relative to client launch directory
+        const sessionIn = new PassThrough();
+        const sessionOut = new PassThrough();
+        const sessionErr = new PassThrough();
+        const sessionEvents = new PassThrough();
+        const reasoningStream = new PassThrough();
+        const replOpts = assembleCliCommonOptions(
+            { session: "persona-schema-repl" },
+            {
+                ...baseEnv,
+                PLURNK_CLIENT_YOLO: "0",
+            },
+            tmpDir,
+        );
+        const outLines: string[] = [];
+        const outRl = readline.createInterface({ input: sessionOut, terminal: false });
+        const outWaiters: Array<{ pred: (l: string) => boolean; resolve: (l: string) => void }> = [];
+        outRl.on("line", (line) => {
+            outLines.push(line);
+            for (let i = outWaiters.length - 1; i >= 0; i -= 1) {
+                if (outWaiters[i]!.pred(line)) {
+                    const w = outWaiters.splice(i, 1)[0]!;
+                    w.resolve(line);
+                }
+            }
+        });
+        const waitLine = (pred: (l: string) => boolean): Promise<string> => {
+            const found = outLines.find(pred);
+            if (found !== undefined) return Promise.resolve(found);
+            return new Promise((r) => outWaiters.push({ pred, resolve: r }));
+        };
+
+        const replPromise = runReplSession(replOpts, {
+            stdin: sessionIn,
+            stdout: sessionOut,
+            stderr: sessionErr,
+            events: sessionEvents,
+            reasoning: reasoningStream,
+        });
+        await waitLine((l) => l === "workspace: test-ws");
+        sessionIn.write('/personas add repl-extractor --description "Extractor" --body "Extract." --output-schema @out.schema.json\n');
+        await waitLine((l) => l.includes("repl-extractor") && l.includes("outputSchema"));
+        sessionIn.write('/personas replace repl-extractor --description "Extractor" --body "Extract." --output-schema none\n');
+        await waitLine((l) => l.includes("repl-extractor") && !l.includes("outputSchema"));
+        sessionIn.write("/quit\n");
+        assert.equal(await replPromise, 0);
+        outRl.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
         await server.close();
     }
 });

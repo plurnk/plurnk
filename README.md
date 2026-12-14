@@ -1,6 +1,6 @@
 # Plurnk
 
-> An agentic virtual machine for persistent workspaces and workflows.
+> The SQLite of Agent Runtimes: A self-hosted, model-agnostic Agentic VM daemon that exposes persistent, non-compacted workspaces to any application, terminal, or peer agent over standard /mcp and /acp.
 
 - **Perpetual Context.** Like a "perpetual stew" for your tokens, Plurnk
   discards compaction entirely in favor of ongoing, model-owned context
@@ -97,6 +97,10 @@ plurnk daemon config set DEEPSEEK_API_KEY
 
 > [!WARNING]
 > The daemon, not the terminal client, needs to receive the provider keys.
+
+## Performance
+
+- [Internal benchmark results](https://github.com/plurnk/plurnk-bench/releases)
 
 ## Documentation
 

@@ -4,7 +4,6 @@ import { readdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
 import {
-    INTERACTIVE_COMMANDS as CONTRACTS_COMMANDS,
     PLURNK_OPS,
     completeInteractiveCommand,
     longestCommonPrefix as contractsLongestCommonPrefix,
@@ -169,13 +168,6 @@ export interface CompletionContext {
     readonly getCursors?: () => readonly string[];
 }
 
-const CONTRACTS_HAS_REWIND = CONTRACTS_COMMANDS.some((c) => c.name === "rewind");
-const CONTRACTS_HAS_STORAGE = CONTRACTS_COMMANDS.some((c) => c.name === "storage");
-const CONTRACTS_HAS_THEME = CONTRACTS_COMMANDS.some((c) => c.name === "theme");
-
-const REWIND_SUMMARY =
-    "Rewind this session to a cursor or log coordinate, stopping later work and reversing file mutations when rooted.";
-
 export const completeInput = async (
     line: string,
     ctx: CompletionContext,
@@ -194,72 +186,11 @@ export const completeInput = async (
         }
     }
 
-    const storageSubMatch = /^\/storage\s+(\S*)$/u.exec(line);
-    if (!CONTRACTS_HAS_STORAGE && storageSubMatch !== null) {
-        const frag = storageSubMatch[1]!.toLowerCase();
-        return namespace(
-            ["status", "reclaim"],
-            frag,
-            (v) => (v === "reclaim" ? "reclaim disposable caches and vacuum space" : "inspect storage footprint and quota"),
-            options,
-        );
-    }
-
-    const themeSubMatch = /^\/theme\s+(\S*)$/u.exec(line);
-    if (!CONTRACTS_HAS_THEME && themeSubMatch !== null) {
-        const frag = themeSubMatch[1]!.toLowerCase();
-        return namespace(
-            ["auto", "dark", "light"],
-            frag,
-            (v) =>
-                v === "dark"
-                    ? "dark-ground accent palette"
-                    : v === "light"
-                      ? "light-ground accent palette"
-                      : "follow terminal light/dark ground",
-            options,
-        );
-    }
-
     const rewindSubMatch = /^\/rewind\s+(\S*)$/u.exec(line);
     if (rewindSubMatch !== null) {
         const frag = rewindSubMatch[1]!;
         const cursors = ctx.getCursors?.() ?? [];
         return namespace(cursors, frag, () => "session cursor", options);
-    }
-
-    if (!CONTRACTS_HAS_REWIND && /^\/rollback(?:\s|$)/u.test(line)) {
-        return { suggestions: [], prefix: "" };
-    }
-
-    const helpVerbMatch = /^\/help\s+(\w*)$/u.exec(line);
-    if ((!CONTRACTS_HAS_THEME || !CONTRACTS_HAS_REWIND) && helpVerbMatch !== null) {
-        const frag = helpVerbMatch[1]!;
-        const visible = CONTRACTS_COMMANDS.filter(
-            (c) => c.clientOnly !== "web" && (CONTRACTS_HAS_REWIND || c.name !== "rollback"),
-        );
-        const summaryByName = new Map<string, string>();
-        for (const c of visible) {
-            summaryByName.set(c.name, c.summary);
-            if (!CONTRACTS_HAS_REWIND && c.name === "share") {
-                summaryByName.set("rewind", REWIND_SUMMARY);
-            }
-        }
-        if (!CONTRACTS_HAS_REWIND && !summaryByName.has("rewind")) {
-            summaryByName.set("rewind", REWIND_SUMMARY);
-        }
-        if (!CONTRACTS_HAS_STORAGE) {
-            summaryByName.set("storage", "Inspect storage usage or reclaim unused space.");
-        }
-        if (!CONTRACTS_HAS_THEME) {
-            summaryByName.set("theme", "Inspect or select the terminal color theme.");
-        }
-        return namespace(
-            [...summaryByName.keys()],
-            frag,
-            (v) => summaryByName.get(v) ?? "command",
-            options,
-        );
     }
 
     const implicitListFlagMatch = /^\/(mcp|skills|personas|members|env|schedule)\s+(?:--scope(?:=|\s+)(?:service|session|workspace)\s+)?(?!--scope\b)--(?:query|state|origin|offset|limit)\b[\s\S]*\s+(--[-\w]*)$/u.exec(line);
@@ -397,24 +328,12 @@ export const completeInput = async (
                   schedule: ctx.getFamilyAliases("schedule"),
               }
             : undefined;
-    const rawAdv = (ctx.getAvailableCommands?.() ?? []).map((adv) => ({
+    const advertisedCommands = (ctx.getAvailableCommands?.() ?? []).map((adv) => ({
         name: adv.name.replace(/^\/+/u, ""),
         description: adv.description,
     }));
-    const advertisedCommands = [
-        ...(CONTRACTS_HAS_REWIND
-            ? []
-            : [{ name: "rewind", description: REWIND_SUMMARY }]),
-        ...(CONTRACTS_HAS_STORAGE
-            ? []
-            : [{ name: "storage", description: "Inspect storage usage or reclaim unused space." }]),
-        ...(CONTRACTS_HAS_THEME
-            ? []
-            : [{ name: "theme", description: "Inspect or select the terminal color theme." }]),
-        ...rawAdv,
-    ];
 
-    const rawContractResult = completeInteractiveCommand(normalizedLine, {
+    const contractResult = completeInteractiveCommand(normalizedLine, {
         surface: "term",
         projectRoot: ctx.getProjectRoot(),
         models: ctx.getModels?.() ?? [],
@@ -426,14 +345,6 @@ export const completeInput = async (
         pendingGateIds: ctx.getPendingGateIds?.() ?? [],
         advertisedCommands,
     });
-    const contractResult = CONTRACTS_HAS_REWIND
-        ? rawContractResult
-        : {
-              ...rawContractResult,
-              suggestions: rawContractResult.suggestions.filter(
-                  (s) => s.value !== "/rollback" && s.value !== "rollback",
-              ),
-          };
 
     if (contractResult.suggestions.length === 0) {
         return { suggestions: [], prefix: contractResult.prefix };

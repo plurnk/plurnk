@@ -76,10 +76,7 @@ export interface ServiceUsageStatusWire {
     }>;
 }
 
-export type ClientPlurnkActionMap = Omit<
-    PlurnkActionMap,
-    "service.usage.status" | "session.rollback" | "workspace.files.untrack"
-> & {
+export type ClientPlurnkActionMap = Omit<PlurnkActionMap, "service.usage.status"> & {
     readonly "service.usage.status": {
         readonly params: {
             readonly workspaceId?: number;
@@ -105,9 +102,7 @@ export type {
     SkillActionInput,
 };
 
-export type PlurnkActionKind =
-    | Exclude<PlurnkActionName, "session.rollback" | "workspace.files.untrack">
-    | "service.usage.status";
+export type PlurnkActionKind = PlurnkActionName | "service.usage.status";
 
 export type SessionUpdateHandler = (notification: UpdateSessionNotification) => void | Promise<void>;
 

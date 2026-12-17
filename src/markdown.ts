@@ -293,14 +293,19 @@ export const renderNoteBlock = (opts: {
     return `${lead}\n${dimmedBody}`;
 };
 
-const truncateToColumns = (line: string, maxCols: number): string => {
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export const truncateToColumns = (line: string, maxCols: number): string => {
+    if (maxCols <= 0) return "";
     if (stringWidth(line) <= maxCols) return line;
+    const ellipsisWidth = stringWidth("…");
+    if (maxCols <= ellipsisWidth) return "…";
     let out = "";
     let width = 0;
-    for (const ch of line) {
-        const w = stringWidth(ch);
-        if (width + w + 1 > maxCols) break;
-        out += ch;
+    for (const { segment } of graphemeSegmenter.segment(line)) {
+        const w = stringWidth(segment);
+        if (width + w + ellipsisWidth > maxCols) break;
+        out += segment;
         width += w;
     }
     return `${out}…`;

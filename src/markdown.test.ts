@@ -6,7 +6,15 @@ import { test } from "node:test";
 import { Script } from "node:vm";
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { withColorOutput } from "./color.ts";
-import { displayWidth, renderMarkdownDocument, renderMermaid, renderModelReply } from "./markdown.ts";
+import {
+    displayWidth,
+    previewLines,
+    renderActiveLiveLine,
+    renderMarkdownDocument,
+    renderMermaid,
+    renderModelReply,
+    truncateToColumns,
+} from "./markdown.ts";
 
 const withUnstyledEnv = <T>(fn: () => T): T => {
     const prevColor = process.env.PLURNK_CLIENT_COLOR;
@@ -437,4 +445,46 @@ test("{§cli-markdown-projection} invalid, overwide, and misconfigured Mermaid d
             assert.match(result, /After\./u);
             assert.match(result, /│ A-->B/u);
         }
+    }));
+
+test("{§cli-invocation} {§cli-rendering} truncateToColumns preserves grapheme clusters and CJK column budgets while CLI help stays canonical English under non-English locales", () =>
+    withUnstyledEnv(() => {
+        // ZWJ family emoji cluster (7 code points, 2 display columns each): at maxCols=5, two whole clusters + "…" fit intact without splitting ZWJ sequences.
+        const family = "👨‍👩‍👧‍👦";
+        assert.equal(displayWidth(family), 2);
+        assert.equal(truncateToColumns(`${family}${family}${family}`, 5), `${family}${family}…`);
+        assert.equal(displayWidth(truncateToColumns(`${family}${family}${family}`, 5)), 5);
+
+        // Skin-tone modifier, regional indicator flag, and combining acute accent remain indivisible grapheme clusters.
+        assert.equal(truncateToColumns("👍🏽👍🏽👍🏽", 5), "👍🏽👍🏽…");
+        assert.equal(truncateToColumns("🇺🇸🇯🇵🇩🇪", 5), "🇺🇸🇯🇵…");
+        assert.equal(truncateToColumns("cafe\u0301-latte", 5), "cafe\u0301…");
+
+        // East Asian fullwidth CJK characters (2 columns each) never exceed maxCols.
+        const cjk = truncateToColumns("日本語のテスト文字列", 9);
+        assert.equal(cjk, "日本語の…");
+        assert.ok(displayWidth(cjk) <= 9);
+
+        // previewLines and renderActiveLiveLine enforce column bounds over CJK + ZWJ grapheme labels.
+        const preview = previewLines(`👨‍👩‍👧‍👦日本語の長いプレビュー行テスト文字列です`, 1, 26, "1/1/1", "work");
+        assert.equal(preview.length, 1);
+        assert.ok(displayWidth(preview[0]!) <= 26);
+        assert.doesNotMatch(preview[0]!, /\u200D…/u);
+
+        const active = renderActiveLiveLine(
+            [{ kind: "stream", key: "sh:1", op: "sh", glyph: "⚙️", target: "sh:///1", aside: "👨‍👩‍👧‍👦日本語ビルド実行中テスト", startedAt: 1_000 }],
+            28,
+            5_000,
+        );
+        assert.ok(displayWidth(active) <= 28);
+        assert.doesNotMatch(active, /\u200D…/u);
+
+        // Non-English POSIX locale variables never alter canonical English CLI usage chrome.
+        const help = spawnSync(process.execPath, ["bin/plurnk.js", "--help"], {
+            cwd: new URL("..", import.meta.url),
+            encoding: "utf8",
+            env: { ...process.env, LANG: "ja_JP.UTF-8", LC_ALL: "ja_JP.UTF-8", LC_MESSAGES: "ja_JP.UTF-8" },
+        });
+        assert.equal(help.status, 0);
+        assert.match(help.stdout, /Usage:\s+plurnk/iu);
     }));

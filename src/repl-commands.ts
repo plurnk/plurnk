@@ -8,7 +8,8 @@ import { relative, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { parseEnv } from "node:util";
 import { AvailableCommand, type ContentBlock } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import * as Contracts from "@plurnk/plurnk-contracts";
+import * as ClientKit from "@plurnk/plurnk-client-kit";
+import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
 import { parseOutputSchemaInput, usageError } from "./cli-options.ts";
@@ -250,7 +251,7 @@ export const resolvePersonasFamilyCommand = (
     args: readonly string[],
     cwd: string,
     cmdLead = "plurnk personas",
-): Contracts.ParsedFamilyCommand => {
+): ClientKit.ParsedFamilyCommand => {
     let rawOutputSchema: string | undefined;
     const forwardedArgs: string[] = [];
     for (let i = 0; i < args.length; i += 1) {
@@ -271,7 +272,7 @@ export const resolvePersonasFamilyCommand = (
             forwardedArgs.push(tok);
         }
     }
-    const base = Contracts.parseFamilyCommand("personas", forwardedArgs);
+    const base = ClientKit.parseFamilyCommand("personas", forwardedArgs);
     if (rawOutputSchema === undefined) {
         return base;
     }
@@ -308,7 +309,7 @@ export const resolvePersonasFamilyCommand = (
 
 export const formatPersonasRows = (result: Record<string, unknown>): string => {
     const definitions = Array.isArray(result.definitions) ? result.definitions : [];
-    const emptyWithFooter = Contracts.formatFamilyRows("personas", {
+    const emptyWithFooter = ClientKit.formatFamilyRows("personas", {
         ...result,
         definitions: [],
     });
@@ -322,14 +323,14 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
         .filter((line) => line.length > 0);
     const lines: string[] = [];
     for (const item of definitions) {
-        if (!Contracts.isRecord(item)) {
+        if (!isRecord(item)) {
             lines.push(String(item));
             continue;
         }
         const alias = typeof item.alias === "string" ? item.alias : "";
         const state = typeof item.state === "string" ? item.state : "active";
-        const def = Contracts.isRecord(item.definition) ? item.definition : {};
-        const detail = Contracts.isRecord(item.detail) ? item.detail : {};
+        const def = isRecord(item.definition) ? item.definition : {};
+        const detail = isRecord(item.detail) ? item.detail : {};
         const type = typeof def.type === "string" ? def.type : "";
         const target =
             typeof def.command === "string"
@@ -358,7 +359,7 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
                   ? detail.effort
                   : "";
         const hasOutputSchema =
-            Contracts.isRecord(detail.outputSchema) || Contracts.isRecord(def.outputSchema);
+            isRecord(detail.outputSchema) || isRecord(def.outputSchema);
         const extra = [
             modelVal.length > 0 ? `model=${modelVal}` : "",
             effortVal.length > 0 ? `effort=${effortVal}` : "",
@@ -366,7 +367,7 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
         ]
             .filter((p) => p.length > 0)
             .join("  ");
-        const rawProblem = state === "unavailable" && Contracts.isRecord(item.problem) ? item.problem : null;
+        const rawProblem = state === "unavailable" && isRecord(item.problem) ? item.problem : null;
         const probHead =
             typeof rawProblem?.detail === "string" && rawProblem.detail.trim().length > 0
                 ? rawProblem.detail.trim()
@@ -385,7 +386,7 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
                 ? ` (${probDiag})`
                 : "";
         const problemNote = probHead.length > 0 ? `— ${probHead}${distinctDiag}` : "";
-        const prov = Contracts.isRecord(item.provenance) ? item.provenance : {};
+        const prov = isRecord(item.provenance) ? item.provenance : {};
         const source = typeof prov.source === "string" && prov.source.length > 0 ? `source=${prov.source}` : "";
         const rowParts = [alias, state, type, target, extra, problemNote, source].filter((p) => p.length > 0);
         lines.push(rowParts.join("  "));
@@ -395,7 +396,7 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
 };
 
 export const formatFamilyRows = (family: string, result: Record<string, unknown>): string =>
-    family === "personas" ? formatPersonasRows(result) : Contracts.formatFamilyRows(family, result);
+    family === "personas" ? formatPersonasRows(result) : ClientKit.formatFamilyRows(family, result);
 
 export const formatExecResultLine = (r: {
     readonly status?: number;
@@ -540,20 +541,20 @@ export const executeFamilyCommand = async (
     if (family === "schedule") {
         const firstTok = args.find((t) => t.length > 0);
         if (firstTok === "help" || firstTok === "--help" || firstTok === "-h") {
-            io.stdout.write(normalizeCliScheduleUsage(Contracts.SCHEDULE_USAGE));
+            io.stdout.write(normalizeCliScheduleUsage(ClientKit.SCHEDULE_USAGE));
             return;
         }
     }
 
-    let parsed: Contracts.ParsedFamilyCommand;
+    let parsed: ClientKit.ParsedFamilyCommand;
     try {
         parsed =
             family === "personas"
                 ? resolvePersonasFamilyCommand(args, cwd, cmdLead)
-                : Contracts.parseFamilyCommand(family, args);
+                : ClientKit.parseFamilyCommand(family, args);
     } catch (err) {
         const prob =
-            Contracts.isRecord(err) && Contracts.isRecord(err.problem) ? err.problem : null;
+            isRecord(err) && isRecord(err.problem) ? err.problem : null;
         if (
             prob !== null &&
             typeof prob.type === "string" &&
@@ -592,7 +593,7 @@ export const executeFamilyCommand = async (
         const defs = Array.isArray(listed.definitions) ? listed.definitions : [];
         const found = defs.find(
             (item): item is Record<string, unknown> =>
-                Contracts.isRecord(item) && item.alias === inspectAlias,
+                isRecord(item) && item.alias === inspectAlias,
         );
         if (found === undefined) {
             io.onError({
@@ -603,13 +604,13 @@ export const executeFamilyCommand = async (
             });
             return;
         }
-        io.stdout.write(io.json ? `${JSON.stringify(found, null, 2)}\n` : Contracts.formatScheduleInspect(found));
+        io.stdout.write(io.json ? `${JSON.stringify(found, null, 2)}\n` : ClientKit.formatScheduleInspect(found));
         return;
     }
 
     if (family === "mcp" && sub === "secrets.set") {
         const alias = typeof params.alias === "string" ? params.alias : "";
-        const secrets = Contracts.isRecord(params.secrets) ? params.secrets : {};
+        const secrets = isRecord(params.secrets) ? params.secrets : {};
         const pairArgs = rest[0] === "set" ? rest.slice(2) : rest.slice(1);
         const invalidPair = pairArgs.some((pair) => pair.indexOf("=") <= 0);
         if (alias.length === 0 || invalidPair || Object.keys(secrets).length === 0) {
@@ -792,11 +793,11 @@ export const executeFamilyCommand = async (
     } catch (err) {
         if (family === "schedule") {
             const alias = typeof params.alias === "string" ? params.alias : undefined;
-            const extracted = Contracts.extractScheduleProblem(err, alias);
+            const extracted = ClientKit.extractScheduleProblem(err, alias);
             if (extracted !== null) {
-                const errData = Contracts.isRecord(err) && Contracts.isRecord(err.data) ? err.data : null;
+                const errData = isRecord(err) && isRecord(err.data) ? err.data : null;
                 if (!io.json && errData !== null && Array.isArray(errData.results)) {
-                    const receiptLines = Contracts.formatScheduleStepReceipts(errData.results);
+                    const receiptLines = ClientKit.formatScheduleStepReceipts(errData.results);
                     if (receiptLines.length > 0) {
                         io.stdout.write(`${receiptLines.join("\n")}\n`);
                     }
@@ -845,16 +846,16 @@ export const executeFamilyCommand = async (
         Array.isArray(result.definitions) ||
         Array.isArray(result.candidates) ||
         Array.isArray(result.skills) ||
-        Contracts.isRecord(result.definition) ||
-        Contracts.isRecord(result.skill) ||
-        Contracts.isRecord(result.completion) ||
+        isRecord(result.definition) ||
+        isRecord(result.skill) ||
+        isRecord(result.completion) ||
         result.removed === true ||
         actionName.includes(".mcp.secrets.") ||
         actionName === "workspace.schedule.run" ||
         actionName === "workspace.schedule.status";
     if (hasStructuredFamilyPayload) {
         if (family === "personas") {
-            if (Contracts.isRecord(result.definition) && typeof result.definition.alias === "string") {
+            if (isRecord(result.definition) && typeof result.definition.alias === "string") {
                 io.stdout.write(formatPersonasRows({ definitions: [result.definition] }));
                 return;
             }
@@ -863,7 +864,7 @@ export const executeFamilyCommand = async (
                 return;
             }
         }
-        const formatted = Contracts.formatFamilyResult(family, actionName, params, result).trimEnd();
+        const formatted = ClientKit.formatFamilyResult(family, actionName, params, result).trimEnd();
         io.stdout.write(`${formatted}\n`);
         return;
     }

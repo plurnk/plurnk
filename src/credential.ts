@@ -397,7 +397,7 @@ export default class Credential {
         const origin = toHttpOrigin(acpUrl);
         const endpoints = await discoverEndpoints(origin, options.signal);
         const [{ generatePkcePair }, { receiveAuthorization }] = await Promise.all([
-            import("@plurnk/plurnk-contracts"),
+            import("@plurnk/plurnk-client-kit"),
             import("./oauth.ts"),
         ]);
         const { codeVerifier, codeChallenge } = await generatePkcePair();

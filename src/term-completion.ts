@@ -4,9 +4,11 @@ import { readdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
 import {
-    PLURNK_OPS,
     completeInteractiveCommand,
     longestCommonPrefix as contractsLongestCommonPrefix,
+} from "@plurnk/plurnk-client-kit";
+import {
+    PLURNK_OPS,
 } from "@plurnk/plurnk-contracts";
 
 export const longestCommonPrefix = contractsLongestCommonPrefix;

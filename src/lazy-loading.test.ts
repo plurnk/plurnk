@@ -135,6 +135,7 @@ test("{§cli-rendering} {§cli-markdown-projection}: plurnk render loads Markdow
     for (const forbidden of [
         "@agentclientprotocol/sdk",
         "@plurnk/plurnk-acp",
+        "@plurnk/plurnk-client-kit",
         "@plurnk/plurnk-contracts",
         "open",
     ]) {

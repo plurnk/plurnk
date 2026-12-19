@@ -2,7 +2,7 @@
 // ({§cli-subcommands}, {§cli-problems-and-notices}).
 
 import { spawn } from "node:child_process";
-import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-client-kit";
 import { AcpClient } from "./acp-client.ts";
 import {
     ClientCliError,

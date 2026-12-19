@@ -5,7 +5,7 @@ import {
     formatFamilyResult,
     formatFamilyRows,
     parseFamilyCommand,
-} from "@plurnk/plurnk-contracts";
+} from "@plurnk/plurnk-client-kit";
 import type { AcpClient } from "./acp-client.ts";
 import { COLLECTION_PAGE_SIZE, parseModelsArgs } from "./cli-subcommands.ts";
 import { executeFamilyCommand, formatModelsRows } from "./repl-commands.ts";

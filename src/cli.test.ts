@@ -15,7 +15,7 @@ import {
     PROTOCOL_VERSION,
     RequestError,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-client-kit";
 import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
 import { assembleClientEnv } from "./envdefaults.ts";

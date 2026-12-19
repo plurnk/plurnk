@@ -22,7 +22,7 @@ import {
     SessionUpdate,
     type SessionConfigOption,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { formatServiceUpdateReport } from "@plurnk/plurnk-contracts";
+import { formatServiceUpdateReport } from "@plurnk/plurnk-client-kit";
 import { packTarGzDirectory } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";

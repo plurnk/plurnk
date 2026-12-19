@@ -87,6 +87,7 @@
         "@agentclientprotocol/sdk": "^2.15.0",
         "@earendil-works/pi-tui": "1.10.0",
         "@plurnk/plurnk-acp": "^13.0.0",
+        "@plurnk/plurnk-client-kit": "^13.0.0",
         "@plurnk/plurnk-contracts": "^13.0.0",
         "beautiful-mermaid": "^1.1.3",
         "open": "^11.0.4",

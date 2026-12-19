@@ -11,8 +11,10 @@ import type {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
     formatServiceUpdateReport,
-    isRecord,
     tokenizeSlashArgs,
+} from "@plurnk/plurnk-client-kit";
+import {
+    isRecord,
     validateWorkspaceName,
 } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";

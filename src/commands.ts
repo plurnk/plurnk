@@ -4,7 +4,7 @@ import {
     INTERACTIVE_COMMANDS as CONTRACTS_COMMANDS,
     expandLearnCommand as expandContractsLearnCommand,
     type LearnCommandExpansion,
-} from "@plurnk/plurnk-contracts";
+} from "@plurnk/plurnk-client-kit";
 
 export const INTERACTIVE_COMMANDS: readonly { readonly usage: string; readonly summary: string }[] =
     CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");

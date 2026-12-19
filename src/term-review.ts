@@ -4,8 +4,10 @@
 import { Container, decodeKittyPrintable, Editor, SelectList, Text, type Focusable } from "@earendil-works/pi-tui";
 import {
     extractPrimaryType,
-    isRecord,
     resolveLocalSchemaRef,
+} from "@plurnk/plurnk-client-kit";
+import {
+    isRecord,
     Validator,
 } from "@plurnk/plurnk-contracts";
 import TermSurface, { ModelText, editorTheme, paint } from "./term-surface.ts";

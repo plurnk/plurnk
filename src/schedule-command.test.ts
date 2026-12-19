@@ -5,9 +5,11 @@ import {
     formatFamilyResult,
     formatFamilyRows,
     formatScheduleInspect,
-    isRecord,
     parseFamilyCommand,
     tokenizeSlashArgs,
+} from "@plurnk/plurnk-client-kit";
+import {
+    isRecord,
 } from "@plurnk/plurnk-contracts";
 import type { AcpClient, ScheduleActionInput, ScheduleRunResult } from "./acp-client.ts";
 import { executeFamilyCommand } from "./repl-commands.ts";

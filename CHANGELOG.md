@@ -1,5 +1,13 @@
 # @plurnk/plurnk
 
+## 14.0.0
+
+### Upgrade
+
+Upgrade this client, `@plurnk/plurnk-service` (`14.0.0`), and `@plurnk/plurnk-web` (`14.0.0`) together.
+
+- **Lockstep `v14.0.0` & `@plurnk/plurnk-client-kit` Adoption:** Import shared interactive slash, schedule, and family command helpers, browser OAuth 2.1 PKCE helpers, SSE watch/notification stores, and session UI projections from `@plurnk/plurnk-client-kit` instead of `@plurnk/plurnk-contracts`, and align `@plurnk/plurnk-acp`, `@plurnk/plurnk-client-kit`, `@plurnk/plurnk-contracts`, and optional `@plurnk/plurnk-service` to `^14.0.0` (`#155`).
+
 ## 13.0.0
 
 > Bare `#N` issue citations reference our development forge rather than GitHub issues; open bug reports and questions on [GitHub issues](https://github.com/plurnk/plurnk/issues).

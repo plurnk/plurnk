@@ -21,6 +21,7 @@ const FOREIGN = new Map([
     ["PLURNK_SERVICE_FILES_ITEMS", "@plurnk/plurnk-service — workspace config key sent by --files-items"],
     ["PLURNK_SERVICE_GIT_ALLOWED", "@plurnk/plurnk-service — workspace config key sent by --no-git"],
     ["PLURNK_SERVICE_MAX_COMMANDS", "@plurnk/plurnk-service — workspace config key sent by --max-commands and named in usage"],
+    ["PLURNK_SERVICE_STATE_ROOT", "@plurnk/plurnk-service — daemon state root resolving local workload-signing-key.json (#156)"],
     ["PLURNK_PERSONA", "ambient persona selector shorthand alongside PLURNK_CLIENT_PERSONA (#228)"],
 ]);
 

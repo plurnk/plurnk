@@ -129,7 +129,7 @@ export class NodeWebSocket extends globalThis.WebSocket {
 
 export const fetchWithCredentialRetry = async (
     credential: Credential | null,
-    resolveHeaders: () => Promise<Record<string, string>>,
+    resolveHeaders: (options?: { readonly onUnauthorized?: boolean }) => Promise<Record<string, string>>,
     input: Parameters<typeof globalThis.fetch>[0],
     init?: Parameters<typeof globalThis.fetch>[1],
     fetchImpl: typeof globalThis.fetch = globalThis.fetch,
@@ -142,7 +142,7 @@ export const fetchWithCredentialRetry = async (
     const res = await fetchImpl(input, { ...init, headers: merged });
     if (res.status === 401 && credential !== null) {
         credential.invalidate();
-        const refreshedHeaders = await resolveHeaders();
+        const refreshedHeaders = await resolveHeaders({ onUnauthorized: true });
         if (
             refreshedHeaders.authorization !== undefined &&
             refreshedHeaders.authorization !== currentHeaders.authorization

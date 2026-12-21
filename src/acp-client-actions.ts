@@ -76,7 +76,51 @@ export interface ServiceUsageStatusWire {
     }>;
 }
 
-export type ClientPlurnkActionMap = Omit<PlurnkActionMap, "service.usage.status"> & {
+export interface WorkspaceActorWire {
+    readonly schemas: readonly string[];
+    readonly id: string;
+    readonly userName: string;
+    readonly displayName?: string;
+    readonly active?: boolean;
+    readonly roles?: ReadonlyArray<{
+        readonly value: string;
+        readonly display?: string;
+        readonly primary?: boolean;
+    }>;
+    readonly [key: string]: unknown;
+}
+
+export interface ClientEntryDeleteResultWire {
+    readonly target: string;
+    readonly channel: string | null;
+    readonly deleted: boolean;
+    readonly reclaimedBytes: number;
+}
+
+export interface DeclaredMcpSkillWire {
+    readonly alias: string;
+    readonly server: string;
+    readonly source: string;
+    readonly sha256?: string;
+    readonly origin: "host" | "service" | "workspace" | "session";
+    readonly provenance: {
+        readonly kind: string;
+        readonly source: string;
+        readonly reference?: string;
+    };
+}
+
+type ForwardCompatibleActionNames =
+    | "service.usage.status"
+    | "workspace.actors.list"
+    | "workspace.actors.set"
+    | "workspace.actors.remove"
+    | "session.capability.attenuate"
+    | "entry.delete"
+    | "workspace.mcp.declaredSkills"
+    | "workspace.mcp.events.watch";
+
+export type ClientPlurnkActionMap = Omit<PlurnkActionMap, ForwardCompatibleActionNames> & {
     readonly "service.usage.status": {
         readonly params: {
             readonly workspaceId?: number;
@@ -85,6 +129,63 @@ export type ClientPlurnkActionMap = Omit<PlurnkActionMap, "service.usage.status"
             readonly timeZone?: string;
         };
         readonly result: ServiceUsageStatusWire;
+    };
+    readonly "workspace.actors.list": {
+        readonly params: AcpActionTargetParams & {
+            readonly includeInactive?: boolean;
+        };
+        readonly result: {
+            readonly policy: "open" | "closed";
+            readonly actors: readonly WorkspaceActorWire[];
+        };
+    };
+    readonly "workspace.actors.set": {
+        readonly params: AcpActionTargetParams & {
+            readonly actor: Readonly<Record<string, unknown>>;
+        };
+        readonly result: { readonly actor: WorkspaceActorWire };
+    };
+    readonly "workspace.actors.remove": {
+        readonly params: AcpActionTargetParams & {
+            readonly id: string;
+        };
+        readonly result: { readonly id: string; readonly removed: boolean };
+    };
+    readonly "session.capability.attenuate": {
+        readonly params: AcpActionTargetParams & {
+            readonly scopes: readonly string[];
+        };
+        readonly result: {
+            readonly workspaceId: number;
+            readonly sessionId: number;
+            readonly capabilityScope: readonly string[] | null;
+        };
+    };
+    readonly "entry.delete": {
+        readonly params: AcpActionTargetParams & {
+            readonly target: string;
+            readonly channel?: string;
+            readonly expectedRevision?: string | null;
+        };
+        readonly result: ClientEntryDeleteResultWire;
+    };
+    readonly "workspace.mcp.declaredSkills": {
+        readonly params: AcpActionTargetParams;
+        readonly result: {
+            readonly skills: readonly DeclaredMcpSkillWire[];
+        };
+    };
+    readonly "workspace.mcp.events.watch": {
+        readonly params: AcpActionTargetParams & {
+            readonly server: string;
+            readonly event: string;
+            readonly query?: Readonly<Record<string, unknown>>;
+            readonly unwatch?: boolean;
+        };
+        readonly result: {
+            readonly watching: boolean;
+            readonly target: string;
+        };
     };
 };
 
@@ -102,7 +203,7 @@ export type {
     SkillActionInput,
 };
 
-export type PlurnkActionKind = PlurnkActionName | "service.usage.status";
+export type PlurnkActionKind = PlurnkActionName | ForwardCompatibleActionNames;
 
 export type SessionUpdateHandler = (notification: UpdateSessionNotification) => void | Promise<void>;
 
@@ -184,6 +285,10 @@ export const ACP_ACTION_KINDS = [
     "workspace.sessions",
     "log.read",
     "workspace.prompts",
+    "workspace.actors.list",
+    "workspace.actors.set",
+    "workspace.actors.remove",
+    "session.capability.attenuate",
     "session.loops",
     "workspace.share",
     "workspace.rename",
@@ -196,6 +301,7 @@ export const ACP_ACTION_KINDS = [
     "workspace.files.delete",
     "entry.read",
     "entry.write",
+    "entry.delete",
     "entry.find",
     "stream.append",
     "stream.close",
@@ -261,6 +367,8 @@ export const ACP_ACTION_KINDS = [
     "workspace.mcp.secrets.unset",
     "workspace.mcp.complete",
     "workspace.mcp.skills",
+    "workspace.mcp.declaredSkills",
+    "workspace.mcp.events.watch",
     "service.skills.list",
     "service.skills.discover",
     "service.skills.add",

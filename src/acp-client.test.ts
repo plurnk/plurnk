@@ -527,6 +527,61 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                             changed: true,
                             bytes: 16,
                         };
+                    case "entry.delete":
+                        return {
+                            target: "session://room/chat.jsonl",
+                            channel: null,
+                            deleted: true,
+                            reclaimedBytes: 16,
+                        };
+                    case "workspace.actors.list":
+                        return {
+                            policy: "closed",
+                            actors: [
+                                {
+                                    schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                                    id: "kid-1",
+                                    userName: "kid1",
+                                    displayName: "Kid One",
+                                    active: true,
+                                },
+                            ],
+                        };
+                    case "workspace.actors.set":
+                        return {
+                            actor: {
+                                schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                                id: "kid-1",
+                                userName: "kid1",
+                                displayName: "Kid One",
+                                active: true,
+                            },
+                        };
+                    case "workspace.actors.remove":
+                        return { id: "kid-1", removed: true };
+                    case "session.capability.attenuate":
+                        return {
+                            workspaceId: 1,
+                            sessionId: 2,
+                            capabilityScope: ["plurnk.session.prompt"],
+                        };
+                    case "workspace.mcp.declaredSkills":
+                        return {
+                            skills: [
+                                {
+                                    alias: "planner-guide",
+                                    server: "planner",
+                                    source: "https://example.test/skill.tgz",
+                                    origin: "workspace",
+                                    provenance: { kind: "database", source: "workspace" },
+                                },
+                            ],
+                        };
+                    case "workspace.mcp.events.watch":
+                        return {
+                            watching: true,
+                            target: "mcp://planner/events/quest-submitted",
+                        };
                     case "entry.find":
                         return {
                             total: 1,
@@ -641,6 +696,37 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
         assert.equal(refEnsured.canonicalSessionId, "1#main");
         const refUnbound = await client.action("session.reference.unbind", { namespace: "telegram", reference: "chat:100" });
         assert.equal(refUnbound.unbound, true);
+        const entryDeleted = await client.action(
+            "entry.delete",
+            { target: "session://room/chat.jsonl" },
+            { workspaceId: 1 },
+        );
+        assert.equal(entryDeleted.deleted, true);
+        const actorSet = await client.action(
+            "workspace.actors.set",
+            { actor: { id: "kid-1", userName: "kid1", displayName: "Kid One", active: true } },
+            { workspaceId: 1 },
+        );
+        assert.equal(actorSet.actor.id, "kid-1");
+        const actorsListed = await client.action("workspace.actors.list", { includeInactive: true }, { workspaceId: 1 });
+        assert.equal(actorsListed.policy, "closed");
+        assert.equal(actorsListed.actors.length, 1);
+        const actorRemoved = await client.action("workspace.actors.remove", { id: "kid-1" }, { workspaceId: 1 });
+        assert.equal(actorRemoved.removed, true);
+        const attenuated = await client.action(
+            "session.capability.attenuate",
+            { scopes: ["plurnk.session.prompt"] },
+            { workspaceId: 1, session: "kid-room" },
+        );
+        assert.deepEqual(attenuated.capabilityScope, ["plurnk.session.prompt"]);
+        const declaredSkills = await client.action("workspace.mcp.declaredSkills", {}, { workspaceId: 1 });
+        assert.equal(declaredSkills.skills[0]?.alias, "planner-guide");
+        const watching = await client.action(
+            "workspace.mcp.events.watch",
+            { server: "planner", event: "quest-submitted" },
+            { workspaceId: 1 },
+        );
+        assert.equal(watching.watching, true);
         assert.deepEqual(
             received.map((r) => r.kind),
             [
@@ -657,6 +743,13 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "session.reference.read",
                 "session.reference.ensure",
                 "session.reference.unbind",
+                "entry.delete",
+                "workspace.actors.set",
+                "workspace.actors.list",
+                "workspace.actors.remove",
+                "session.capability.attenuate",
+                "workspace.mcp.declaredSkills",
+                "workspace.mcp.events.watch",
             ],
         );
     } finally {

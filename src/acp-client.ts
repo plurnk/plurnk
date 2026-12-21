@@ -249,8 +249,14 @@ export class AcpClient {
         this.#elicitationHandler = handler;
     }
 
-    async #resolveHeaders(): Promise<Record<string, string>> {
-        const credHeaders = this.#credential !== null ? await this.#credential.headers(this.#url) : {};
+    async #resolveHeaders(options?: { readonly onUnauthorized?: boolean }): Promise<Record<string, string>> {
+        const credHeaders =
+            this.#credential !== null
+                ? await this.#credential.headers(this.#url, {
+                      fetch: this.#fetchImpl,
+                      ...(options?.onUnauthorized === true ? { onUnauthorized: true } : {}),
+                  })
+                : {};
         return {
             ...credHeaders,
             ...this.#staticHeaders,
@@ -263,7 +269,7 @@ export class AcpClient {
     ): Promise<Response> {
         return await fetchWithCredentialRetry(
             this.#credential,
-            () => this.#resolveHeaders(),
+            (opts) => this.#resolveHeaders(opts),
             input,
             init,
             this.#fetchImpl,

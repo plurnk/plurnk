@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import { test } from "node:test";
+import { createNodeHttpHandler } from "@agentclientprotocol/sdk/experimental/node";
+import { AcpServer } from "@agentclientprotocol/sdk/experimental/server";
+import {
+    agent as createAcpAgent,
+    methods,
+    PROTOCOL_VERSION,
+} from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { McpOAuthCompletionResult } from "@plurnk/plurnk-contracts";
-import type { AcpClient } from "./acp-client.ts";
-import Credential from "./credential.ts";
+import { AcpClient } from "./acp-client.ts";
+import Credential, { resolveWorkloadSigningKeyPath, toHttpOrigin } from "./credential.ts";
 import { receiveAuthorization as beginAndReceive } from "./oauth.ts";
 import { executeFamilyCommand } from "./repl-commands.ts";
 
@@ -1142,4 +1149,296 @@ test("{§cli-configuration-source} {§cli-problems-and-notices} /mcp oauth timeo
             return true;
         },
     );
+});
+
+test("{§cli-problems-and-notices} {§cli-invocation} Credential resolves HostPaths workload-signing-key.json and automatically exchanges ES256 local operator WAG assertions over loopback TCP and http+unix://", async (t) => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "plurnk-local-wag-cli-"));
+    t.after(() => rmSync(tmpRoot, { recursive: true, force: true }));
+
+    // 1. Exact HostPaths + WorkspaceStorage path resolution law
+    assert.equal(
+        resolveWorkloadSigningKeyPath({
+            HOME: "/home/alice",
+            PLURNK_SERVICE_STATE_ROOT: "~/tenant-a",
+            XDG_STATE_HOME: "/ignored-when-state-root-set",
+        }),
+        "/home/alice/tenant-a/state/plurnk/service/%40plurnk%2Fplurnk-auth/workload-signing-key.json",
+    );
+    assert.equal(
+        resolveWorkloadSigningKeyPath({
+            HOME: "/home/alice",
+            PLURNK_SERVICE_STATE_ROOT: "relative/not-allowed",
+        }),
+        null,
+    );
+    assert.equal(
+        resolveWorkloadSigningKeyPath({
+            HOME: "/home/alice",
+            XDG_STATE_HOME: "/var/lib/alice-state",
+        }),
+        "/var/lib/alice-state/plurnk/service/%40plurnk%2Fplurnk-auth/workload-signing-key.json",
+    );
+    assert.equal(
+        resolveWorkloadSigningKeyPath({
+            HOME: "/home/alice",
+            XDG_STATE_HOME: "relative-xdg-ignored",
+        }),
+        "/home/alice/.local/state/plurnk/service/%40plurnk%2Fplurnk-auth/workload-signing-key.json",
+    );
+    assert.equal(toHttpOrigin("http+unix://%2Ftmp%2Fplurnk.sock/acp"), "http://localhost");
+
+    const makeSigningKeyRecord = (kid: string) => {
+        const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+        return {
+            alg: "ES256" as const,
+            kid,
+            privateJwk: pair.privateKey.export({ format: "jwk" }),
+            publicJwk: pair.publicKey.export({ format: "jwk" }),
+            publicKey: pair.publicKey,
+        };
+    };
+
+    let activeKey = makeSigningKeyRecord("kid-1");
+    const stateRoot = join(tmpRoot, "daemon-root");
+    const env = {
+        HOME: tmpRoot,
+        XDG_STATE_HOME: join(tmpRoot, "xdg-state"),
+        PLURNK_SERVICE_STATE_ROOT: stateRoot,
+    };
+    const cred = new Credential(env);
+    const keyFile = cred.workloadSigningKeyPath()!;
+    const writeKeyRecord = (rec: ReturnType<typeof makeSigningKeyRecord>) => {
+        mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
+        writeFileSync(
+            keyFile,
+            JSON.stringify({
+                alg: rec.alg,
+                kid: rec.kid,
+                privateJwk: rec.privateJwk,
+                publicJwk: rec.publicJwk,
+            }),
+            { mode: 0o600 },
+        );
+    };
+    writeKeyRecord(activeKey);
+
+    let mintedCounter = 0;
+    let activeBearer = "";
+    const seenJtis = new Set<string>();
+
+    const agentApp = createAcpAgent({ name: "mock-wag-daemon" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "mock-wag-daemon", version: "14.0.0" },
+            capabilities: {},
+        }))
+        .onRequest(methods.agent.session.new, async () => ({
+            sessionId: "1#session1",
+            configOptions: [],
+        }));
+    const acpServer = new AcpServer({ agent: agentApp });
+    const acpHandler = createNodeHttpHandler(acpServer);
+
+    const handleDaemonRequest = (
+        req: import("node:http").IncomingMessage,
+        res: import("node:http").ServerResponse,
+    ) => {
+        const host = req.headers.host ?? "localhost";
+        const origin = `http://${host}`;
+        const url = new URL(req.url ?? "/", origin);
+
+        if (req.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    resource: origin,
+                    authorization_servers: [origin],
+                    scopes_supported: ["acp"],
+                }),
+            );
+            return;
+        }
+        if (req.method === "GET" && url.pathname === "/.well-known/oauth-authorization-server") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    issuer: origin,
+                    token_endpoint: `${origin}/auth/token`,
+                    jwks_uri: `${origin}/.well-known/jwks.json`,
+                    response_types_supported: [],
+                    grant_types_supported: ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+                }),
+            );
+            return;
+        }
+        if (req.method === "GET" && url.pathname === "/.well-known/jwks.json") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ keys: [{ ...activeKey.publicJwk, kid: activeKey.kid }] }));
+            return;
+        }
+        if (req.method === "POST" && url.pathname === "/auth/token") {
+            let raw = "";
+            req.on("data", (c) => {
+                raw += String(c);
+            });
+            req.on("end", () => {
+                const form = new URLSearchParams(raw);
+                assert.equal(form.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
+                assert.equal(form.get("resource"), origin);
+                assert.equal(form.get("scope"), "acp");
+                const assertion = form.get("assertion") ?? "";
+                const parts = assertion.split(".");
+                assert.equal(parts.length, 3);
+                const header = JSON.parse(Buffer.from(parts[0]!, "base64url").toString("utf8")) as {
+                    alg: string;
+                    typ: string;
+                    kid: string;
+                };
+                const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as {
+                    iss: string;
+                    sub: string;
+                    aud: string;
+                    iat: number;
+                    exp: number;
+                    jti: string;
+                    scope: string;
+                };
+                if (header.alg !== "ES256" || header.typ !== "oauth-wag+jwt" || header.kid !== activeKey.kid) {
+                    res.writeHead(400, { "content-type": "application/json" });
+                    res.end(JSON.stringify({ error: "invalid_grant" }));
+                    return;
+                }
+                const validSig = verify(
+                    "sha256",
+                    Buffer.from(`${parts[0]}.${parts[1]}`, "utf8"),
+                    { key: createPublicKey({ key: activeKey.publicJwk, format: "jwk" }), dsaEncoding: "ieee-p1363" },
+                    Buffer.from(parts[2]!, "base64url"),
+                );
+                if (
+                    !validSig ||
+                    payload.iss !== origin ||
+                    payload.sub !== "operator" ||
+                    payload.aud !== origin ||
+                    payload.exp !== payload.iat + 60 ||
+                    payload.scope !== "acp" ||
+                    !payload.jti ||
+                    seenJtis.has(payload.jti)
+                ) {
+                    res.writeHead(400, { "content-type": "application/json" });
+                    res.end(JSON.stringify({ error: "invalid_grant" }));
+                    return;
+                }
+                seenJtis.add(payload.jti);
+                mintedCounter += 1;
+                const exp = Math.floor(Date.now() / 1000) + 300;
+                const atPayload = Buffer.from(
+                    JSON.stringify({ iss: origin, sub: "operator", aud: origin, scope: "acp", exp, n: mintedCounter }),
+                    "utf8",
+                ).toString("base64url");
+                activeBearer = `eyJhbGciOiJFUzI1NiIsInR5cCI6ImF0K2p3dCJ9.${atPayload}.c2ln`;
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        access_token: activeBearer,
+                        token_type: "Bearer",
+                        expires_in: 300,
+                        scope: "acp",
+                    }),
+                );
+            });
+            return;
+        }
+
+        if (req.headers.authorization !== `Bearer ${activeBearer}` || activeBearer.length === 0) {
+            res.writeHead(401, {
+                "content-type": "application/problem+json",
+                "www-authenticate": `Bearer realm="plurnk", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+            });
+            res.end(
+                JSON.stringify({
+                    type: "https://problems.plurnk.xyz/acp/http/bearer-token-required",
+                    title: "Bearer token required",
+                    status: 401,
+                }),
+            );
+            return;
+        }
+        acpHandler(req, res);
+    };
+
+    const tcpServer = createServer(handleDaemonRequest);
+    const sockPath = join(tmpRoot, "wag.sock");
+    const unixServer = createServer(handleDaemonRequest);
+    await new Promise<void>((r) => tcpServer.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => unixServer.listen(sockPath, r));
+    t.after(async () => {
+        await acpServer.close();
+        tcpServer.closeAllConnections();
+        unixServer.closeAllConnections();
+        await new Promise<void>((r) => tcpServer.close(() => r()));
+        await new Promise<void>((r) => unixServer.close(() => r()));
+    });
+
+    const { port } = tcpServer.address() as AddressInfo;
+    const tcpAcpUrl = `http://127.0.0.1:${port}/acp`;
+
+    // 2. Proactive local WAG exchange over TCP loopback + in-memory cache reuse
+    const tcpClient = new AcpClient({ url: tcpAcpUrl, credential: cred, env });
+    try {
+        await tcpClient.connect();
+        assert.equal(mintedCounter, 1);
+        const s1 = await tcpClient.newSession(tmpRoot);
+        assert.equal(s1.sessionId, "1#session1");
+        assert.equal(mintedCounter, 1, "cached at+jwt reused without redundant /auth/token calls");
+
+        // 3. Simulate daemon restart / key rotation + 401 invalidation -> automatic re-exchange
+        activeKey = makeSigningKeyRecord("kid-2");
+        writeKeyRecord(activeKey);
+        activeBearer = "rotated-on-daemon-restart";
+        const s2 = await tcpClient.newSession(tmpRoot);
+        assert.equal(s2.sessionId, "1#session1");
+        assert.equal(mintedCounter, 2, "401 triggered automatic local WAG re-exchange with rotated key");
+    } finally {
+        tcpClient.close();
+    }
+
+    // 4. Explicit `plurnk login` (`Credential.login`) against WAG-only local daemon succeeds with zero browser ceremony
+    const loginGrant = await cred.login(tcpAcpUrl, {
+        signal: AbortSignal.timeout(3_000),
+        openBrowser: async () => assert.fail("must not open browser for local WAG-only daemon"),
+    });
+    assert.equal(loginGrant.clientId, "operator");
+    assert.equal(loginGrant.issuer, `http://127.0.0.1:${port}`);
+    assert.equal(mintedCounter, 3);
+
+    // 5. Unix domain socket (`http+unix://`) local WAG exchange
+    const unixAcpUrl = `http+unix://${encodeURIComponent(sockPath)}/acp`;
+    const unixCred = new Credential(env);
+    const unixClient = new AcpClient({ url: unixAcpUrl, credential: unixCred, env });
+    try {
+        await unixClient.connect();
+        const sUnix = await unixClient.newSession(tmpRoot);
+        assert.equal(sUnix.sessionId, "1#session1");
+        assert.equal(mintedCounter, 4);
+    } finally {
+        unixClient.close();
+    }
+
+    // 6. Missing/unreadable workload-signing-key.json (e.g. another OS UID) makes zero proactive probes and fails closed on login
+    const unprivilegedCred = new Credential({
+        HOME: tmpRoot,
+        PLURNK_SERVICE_STATE_ROOT: join(tmpRoot, "other-uid-root"),
+    });
+    assert.equal(await unprivilegedCred.token(tcpAcpUrl), null);
+    await assert.rejects(
+        () =>
+            unprivilegedCred.login(tcpAcpUrl, {
+                signal: AbortSignal.timeout(3_000),
+                openBrowser: async () => assert.fail("must not open browser"),
+            }),
+        /Local WAG token exchange.*workload-signing-key\.json/u,
+    );
+
+    // 7. Non-loopback remote URLs never exchange local workload-signing-key.json
+    assert.equal(await cred.token("https://remote-plurnk.example.com/acp"), null);
 });

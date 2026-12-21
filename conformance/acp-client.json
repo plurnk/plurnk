@@ -130,6 +130,26 @@
       "evidence": ["src/cli.test.ts — prompt history"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation"]
     },
+    "workspace.actors.list": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace SCIM actor roster inspection"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "workspace.actors.set": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace SCIM actor roster provisioning"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "workspace.actors.remove": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — workspace SCIM actor roster deprovisioning"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.capability.attenuate": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — monotonic session capability scope attenuation"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
     "session.loops": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — session loops"],
@@ -188,6 +208,11 @@
     "entry.write": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/acp-client.test.ts — virtual entry write and append"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "entry.delete": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — virtual entry and channel deletion"],
       "dimensions": ["admission", "projection", "success", "failure", "durability"]
     },
     "entry.find": {
@@ -529,6 +554,16 @@
       "posture": "generic",
       "evidence": ["src/cli.test.ts — arbitrary action round-trip"],
       "dimensions": ["projection", "success", "failure"]
+    },
+    "workspace.mcp.declaredSkills": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — MCP-declared Agent Skills inspection"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "workspace.mcp.events.watch": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — MCP background event stream subscription"],
+      "dimensions": ["admission", "projection", "success", "failure", "lifecycle"]
     },
     "service.skills.list": {
       "posture": "vm-workspace-bridge",

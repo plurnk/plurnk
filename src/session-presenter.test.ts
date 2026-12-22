@@ -1128,16 +1128,37 @@ test("{§cli-invocation} {§cli-session-status} {§cli-rendering}: SessionPresen
     });
     assert.equal(replyFrames.find((f) => f.kind === "reply_chunk")?.text, "All done.");
 
-    // 4. Idle state_update without _meta.plurnk.terminal reads standard update.usage and preserves multi-turn count
-    const idleFrames = presenter.apply({
-        sessionUpdate: "state_update",
-        state: "idle",
-        stopReason: "end_turn",
+    // 4. Live token_usage and usage_update.cumulativeUsage report standard token counts without _meta.plurnk, and idle state_update preserves multi-turn count
+    const tokenFrames = presenter.apply({
+        sessionUpdate: "token_usage",
+        model: "claude-sonnet-4-6",
         usage: {
+            inputTokens: 200,
+            outputTokens: 40,
+            totalTokens: 240,
+        },
+    });
+    assert.equal(tokenFrames.find((f) => f.kind === "status_update")?.status.inputTokens, 200);
+    assert.equal(presenter.inputTokens, 200);
+    assert.equal(presenter.outputTokens, 40);
+
+    presenter.apply({
+        sessionUpdate: "usage_update",
+        used: 3800,
+        size: 10000,
+        cumulativeUsage: {
             inputTokens: 450,
             outputTokens: 90,
             totalTokens: 540,
         },
+    });
+    assert.equal(presenter.inputTokens, 450);
+    assert.equal(presenter.outputTokens, 90);
+
+    const idleFrames = presenter.apply({
+        sessionUpdate: "state_update",
+        state: "idle",
+        stopReason: "end_turn",
     });
     const bar = idleFrames.find((f) => f.kind === "status_bar");
     assert.ok(bar && bar.kind === "status_bar");

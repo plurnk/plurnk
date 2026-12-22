@@ -1103,14 +1103,35 @@ test("{§cli-invocation} {§cli-conformance}: pure-ACPv2 _meta-scrubbed transpor
             await client.notify(methods.client.session.update, {
                 sessionId: params.sessionId,
                 update: {
-                    sessionUpdate: "state_update",
-                    state: "idle",
-                    stopReason: "end_turn",
+                    sessionUpdate: "token_usage",
+                    model: "claude-sonnet-4-6",
                     usage: {
                         inputTokens: 120,
                         outputTokens: 30,
                         totalTokens: 150,
                     },
+                    _meta: { plurnk: { turnId: 1 } },
+                },
+            });
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "usage_update",
+                    used: 150,
+                    size: 10000,
+                    cumulativeUsage: {
+                        inputTokens: 120,
+                        outputTokens: 30,
+                        totalTokens: 150,
+                    },
+                },
+            });
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "state_update",
+                    state: "idle",
+                    stopReason: "end_turn",
                     _meta: { plurnk: { terminal: { status: 200, turnCount: 1 } } },
                 },
             });
@@ -1162,6 +1183,8 @@ test("{§cli-invocation} {§cli-conformance}: pure-ACPv2 _meta-scrubbed transpor
         assert.equal(session.usage?.inputTokens, 120);
         assert.equal(session.usage?.outputTokens, 30);
         assert.equal(session.usage?.totalTokens, 150);
+        assert.equal(session.lastTokenUsage?.model, "claude-sonnet-4-6");
+        assert.equal(session.lastTokenUsage?.meta, undefined, "inbound token_usage _meta must be scrubbed");
     } finally {
         client.close();
         await acpServer.close();

@@ -10,6 +10,7 @@ import {
     type AvailableCommand,
     type CursorAnchor,
     type CursorCapabilities,
+    type ModelUsage,
     type NoticeSeverity,
     type PlanUpdateContent,
     type PromptSuggestion,
@@ -21,6 +22,7 @@ import {
     type ToolCallStatus,
     type ToolKind,
     type UpdateSessionNotification,
+    type Usage,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 
 export type MetaRecord = Record<string, unknown>;
@@ -147,6 +149,16 @@ export interface AcpUsageSnapshot {
     readonly inputTokens?: number;
     readonly outputTokens?: number;
     readonly totalTokens?: number;
+    readonly thoughtTokens?: number;
+    readonly cachedReadTokens?: number;
+    readonly cachedWriteTokens?: number;
+    readonly models?: readonly ModelUsage[];
+    readonly meta?: MetaRecord;
+}
+
+export interface AcpTokenUsageEvent {
+    readonly usage: Usage;
+    readonly model?: string | null;
     readonly meta?: MetaRecord;
 }
 
@@ -172,6 +184,7 @@ export class AcpSession {
     interactive: boolean | undefined = undefined;
     window: boolean | undefined = undefined;
     usage: AcpUsageSnapshot | null = null;
+    lastTokenUsage: AcpTokenUsageEvent | null = null;
     meta: MetaRecord | undefined = undefined;
     lastStateMeta: MetaRecord | undefined = undefined;
     readonly items: AcpTranscriptItem[] = [];
@@ -179,6 +192,7 @@ export class AcpSession {
     readonly terminals = new Map<string, AcpTerminalState>();
     readonly subagents = new Map<string, AcpSubagentState>();
     readonly cursors = new Map<string, AcpCursorState>();
+    #hasCumulativeUsage = false;
     #activeStreamMessage: AcpMessageItem | null = null;
     #replaying = false;
     #replayedMessagePrefix = new WeakMap<AcpMessageItem, string>();
@@ -638,13 +652,60 @@ export class AcpSession {
         } else if (SessionUpdate.isUsageUpdate(update)) {
             const prevUsed = this.usage?.used ?? 0;
             const prevSize = this.usage?.size ?? 0;
-            this.usage = {
-                ...(this.usage ?? {}),
-                used: update.used === undefined ? prevUsed : (update.used ?? 0),
-                size: update.size === undefined ? prevSize : (update.size ?? 0),
-                ...(update.cost !== undefined ? { cost: update.cost } : {}),
-                meta: patchMeta(this.usage?.meta, update._meta),
+            const nextMeta = patchMeta(this.usage?.meta, update._meta);
+            const nextCost = update.cost !== undefined ? update.cost : this.usage?.cost;
+            if (update.cumulativeUsage === null) {
+                this.#hasCumulativeUsage = false;
+                this.usage = {
+                    used: update.used === undefined ? prevUsed : (update.used ?? 0),
+                    size: update.size === undefined ? prevSize : (update.size ?? 0),
+                    ...(nextCost !== undefined ? { cost: nextCost } : {}),
+                    meta: nextMeta,
+                };
+            } else if (update.cumulativeUsage && typeof update.cumulativeUsage === "object") {
+                this.#hasCumulativeUsage = true;
+                const cum = update.cumulativeUsage;
+                this.usage = {
+                    used: update.used === undefined ? prevUsed : (update.used ?? 0),
+                    size: update.size === undefined ? prevSize : (update.size ?? 0),
+                    ...(nextCost !== undefined ? { cost: nextCost } : {}),
+                    totalTokens: cum.totalTokens,
+                    ...(typeof cum.inputTokens === "number" ? { inputTokens: cum.inputTokens } : {}),
+                    ...(typeof cum.outputTokens === "number" ? { outputTokens: cum.outputTokens } : {}),
+                    ...(typeof cum.thoughtTokens === "number" ? { thoughtTokens: cum.thoughtTokens } : {}),
+                    ...(typeof cum.cachedReadTokens === "number" ? { cachedReadTokens: cum.cachedReadTokens } : {}),
+                    ...(typeof cum.cachedWriteTokens === "number" ? { cachedWriteTokens: cum.cachedWriteTokens } : {}),
+                    ...(Array.isArray(cum.models) ? { models: cum.models } : {}),
+                    meta: nextMeta,
+                };
+            } else {
+                this.usage = {
+                    ...(this.usage ?? {}),
+                    used: update.used === undefined ? prevUsed : (update.used ?? 0),
+                    size: update.size === undefined ? prevSize : (update.size ?? 0),
+                    ...(update.cost !== undefined ? { cost: update.cost } : {}),
+                    meta: nextMeta,
+                };
+            }
+        } else if (SessionUpdate.isTokenUsage(update)) {
+            this.lastTokenUsage = {
+                usage: update.usage,
+                ...(update.model !== undefined ? { model: update.model } : {}),
+                meta: patchMeta(undefined, update._meta),
             };
+            if (!this.#hasCumulativeUsage) {
+                const prevIn = this.usage?.inputTokens;
+                const prevOut = this.usage?.outputTokens;
+                const prevTotal = this.usage?.totalTokens ?? 0;
+                const deltaIn = typeof update.usage.inputTokens === "number" ? update.usage.inputTokens : undefined;
+                const deltaOut = typeof update.usage.outputTokens === "number" ? update.usage.outputTokens : undefined;
+                this.usage = {
+                    ...(this.usage ?? { used: 0, size: 0 }),
+                    totalTokens: prevTotal + update.usage.totalTokens,
+                    ...(deltaIn !== undefined ? { inputTokens: (prevIn ?? 0) + deltaIn } : prevIn !== undefined ? { inputTokens: prevIn } : {}),
+                    ...(deltaOut !== undefined ? { outputTokens: (prevOut ?? 0) + deltaOut } : prevOut !== undefined ? { outputTokens: prevOut } : {}),
+                };
+            }
         } else if (SessionUpdate.isNotice(update)) {
             this.#activeStreamMessage = null;
             const incomingMeta = patchMeta(undefined, update._meta);
@@ -788,23 +849,6 @@ export class AcpSession {
                 this.stopReason = typeof update.stopReason === "string"
                     ? update.stopReason
                     : undefined;
-                if (update.usage && typeof update.usage === "object") {
-                    this.usage = {
-                        used: this.usage?.used ?? 0,
-                        size: this.usage?.size ?? 0,
-                        ...(this.usage?.cost !== undefined ? { cost: this.usage.cost } : {}),
-                        ...(typeof update.usage.inputTokens === "number"
-                            ? { inputTokens: update.usage.inputTokens }
-                            : {}),
-                        ...(typeof update.usage.outputTokens === "number"
-                            ? { outputTokens: update.usage.outputTokens }
-                            : {}),
-                        ...(typeof update.usage.totalTokens === "number"
-                            ? { totalTokens: update.usage.totalTokens }
-                            : {}),
-                        meta: this.usage?.meta,
-                    };
-                }
             } else {
                 this.stopReason = undefined;
                 if (update.state === "running") {

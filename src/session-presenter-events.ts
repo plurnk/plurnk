@@ -87,7 +87,7 @@ export const applyEngineNoticeMeta = (
     frames: PresentationFrame[],
 ): boolean => {
     const plurnkMeta = (
-        meta as { plurnk?: { notice?: Record<string, unknown> } } | undefined
+        meta as { plurnk?: { notice?: Record<string, unknown>; tokenUsageEmitted?: boolean } } | undefined
     )?.plurnk;
     const rawNotice = plurnkMeta?.notice;
 
@@ -171,8 +171,10 @@ export const applyEngineNoticeMeta = (
                         : typeof acc?.knownUsage?.outputTokens === "number"
                           ? acc.knownUsage.outputTokens
                           : 0;
-            state.inputTokens += inTok;
-            state.outputTokens += outTok;
+            if (plurnkMeta?.tokenUsageEmitted !== true) {
+                state.inputTokens += inTok;
+                state.outputTokens += outTok;
+            }
             const turnCost =
                 typeof acc?.costUsd === "string"
                     ? acc.costUsd
@@ -362,15 +364,49 @@ export const projectUsageUpdate = (
         typeof (update._meta as { plurnk?: { status?: { spend?: unknown } } } | undefined)?.plurnk?.status
             ?.spend === "object" &&
         (update._meta as { plurnk?: { status?: { spend?: unknown } } }).plurnk?.status?.spend !== null;
-    if (
-        !hasMetaSpend &&
-        update.cost &&
-        typeof update.cost.amount === "number" &&
-        Number.isFinite(update.cost.amount)
-    ) {
-        state.costUsd = String(update.cost.amount);
+    if (!hasMetaSpend) {
+        if (
+            update.cost &&
+            typeof update.cost.amount === "number" &&
+            Number.isFinite(update.cost.amount)
+        ) {
+            state.costUsd = String(update.cost.amount);
+        }
+        if (update.cumulativeUsage === null) {
+            state.inputTokens = 0;
+            state.outputTokens = 0;
+        } else if (update.cumulativeUsage && typeof update.cumulativeUsage === "object") {
+            if (typeof update.cumulativeUsage.inputTokens === "number") {
+                state.inputTokens = update.cumulativeUsage.inputTokens;
+            }
+            if (typeof update.cumulativeUsage.outputTokens === "number") {
+                state.outputTokens = update.cumulativeUsage.outputTokens;
+            }
+        }
     }
     flushPendingHistoryLost(internals, frames);
+};
+
+export const projectTokenUsageUpdate = (
+    state: PresenterState,
+    internals: PresenterInternals,
+    update: Extract<SessionUpdate, { readonly sessionUpdate: "token_usage" }>,
+    frames: PresentationFrame[],
+): void => {
+    if (internals.replayingHistory) {
+        return;
+    }
+    if (typeof update.usage.inputTokens === "number") {
+        state.inputTokens += update.usage.inputTokens;
+    }
+    if (typeof update.usage.outputTokens === "number") {
+        state.outputTokens += update.usage.outputTokens;
+    }
+    flushPendingHistoryLost(internals, frames);
+    frames.push({
+        kind: "status_update",
+        status: buildPresenterStatusBar(state, internals),
+    });
 };
 
 export const projectThoughtUpdate = (
@@ -669,21 +705,10 @@ export const projectStateUpdate = (
         const hasAuthoritativeSpend =
             ((update._meta as { plurnk?: { status?: { spend?: unknown } } } | undefined)?.plurnk?.status
                 ?.spend ?? null) !== null;
-        const stdUsage = (update as { usage?: { inputTokens?: unknown; outputTokens?: unknown } }).usage;
         const acc = termMeta?.usage?.accounting;
         const usage = acc?.usage ?? acc?.knownUsage;
-        const loopIn =
-            typeof usage?.inputTokens === "number"
-                ? usage.inputTokens
-                : typeof stdUsage?.inputTokens === "number"
-                  ? stdUsage.inputTokens
-                  : undefined;
-        const loopOut =
-            typeof usage?.outputTokens === "number"
-                ? usage.outputTokens
-                : typeof stdUsage?.outputTokens === "number"
-                  ? stdUsage.outputTokens
-                  : undefined;
+        const loopIn = typeof usage?.inputTokens === "number" ? usage.inputTokens : undefined;
+        const loopOut = typeof usage?.outputTokens === "number" ? usage.outputTokens : undefined;
         const costStr = acc?.costUsd ?? acc?.knownCostUsd;
         if (!hasAuthoritativeSpend) {
             if (loopIn !== undefined) {

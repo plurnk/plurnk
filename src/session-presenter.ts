@@ -36,6 +36,7 @@ import {
     projectSessionInfoUpdate,
     projectStateUpdate,
     projectThoughtUpdate,
+    projectTokenUsageUpdate,
     projectUsageUpdate,
 } from "./session-presenter-events.ts";
 import {
@@ -322,6 +323,11 @@ export class SessionPresenter {
 
         if (SessionUpdate.isUsageUpdate(update)) {
             projectUsageUpdate(this, this.#internals, update, frames);
+            return frames;
+        }
+
+        if (SessionUpdate.isTokenUsage(update)) {
+            projectTokenUsageUpdate(this, this.#internals, update, frames);
             return frames;
         }
 

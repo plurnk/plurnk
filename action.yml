@@ -1,0 +1,202 @@
+name: "Plurnk"
+description: "Install the Plurnk agentic operating environment, isolate provider credentials in plurnk-service, and run optional capability-scoped checks."
+author: "Plurnk"
+branding:
+  icon: "terminal"
+  color: "blue"
+
+inputs:
+  version:
+    description: "Published @plurnk/plurnk version or dist-tag to install."
+    required: false
+    default: "latest"
+  provider-env:
+    description: "Optional newline-separated KEY=VALUE provider secrets or daemon settings stored via plurnk daemon config set without exporting them into later workflow steps."
+    required: false
+    default: ""
+  prompt:
+    description: "Optional one-shot prompt to execute after installing and configuring Plurnk."
+    required: false
+    default: ""
+  scopes:
+    description: "Capability scope ceiling for the prompt session (comma-separated tokens such as 'files:read', or 'none' / '' for a zero-I/O pure-reasoning ceiling; default 'inherit' leaves the session unattenuated)."
+    required: false
+    default: "inherit"
+  model:
+    description: "Optional model selector (--model)."
+    required: false
+    default: ""
+  effort:
+    description: "Optional reasoning effort (--effort)."
+    required: false
+    default: ""
+  persona:
+    description: "Optional persona role (--persona)."
+    required: false
+    default: ""
+  yolo:
+    description: "Auto-accept proposals during the one-shot prompt ('1' or 'true' passes --yolo)."
+    required: false
+    default: "0"
+  json:
+    description: "Emit structured JSON output ('1' or 'true' passes --json)."
+    required: false
+    default: "0"
+  output-schema:
+    description: "Optional JSON Schema object or @file path (--output-schema)."
+    required: false
+    default: ""
+  max-turns:
+    description: "Optional model-call budget (--max-turns)."
+    required: false
+    default: ""
+  timeout-ms:
+    description: "Optional prompt timeout in milliseconds (--timeout-ms)."
+    required: false
+    default: ""
+  working-directory:
+    description: "Working directory for the one-shot prompt."
+    required: false
+    default: "."
+  share-on-failure:
+    description: "Optional directory or archive path where an unredacted forensic share is exported if the prompt exits non-zero."
+    required: false
+    default: ""
+
+outputs:
+  response:
+    description: "Stdout captured from the one-shot plurnk prompt."
+    value: ${{ steps.run.outputs.response }}
+  exit-code:
+    description: "Numeric exit status of the one-shot plurnk prompt ('0' when no prompt was requested)."
+    value: ${{ steps.run.outputs.exit-code }}
+  share-path:
+    description: "Resolved path of the exported forensic digest when share-on-failure triggered."
+    value: ${{ steps.run.outputs.share-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: install
+      name: "Install Plurnk"
+      shell: sh
+      env:
+        PLURNK_ACTION_PATH: ${{ github.action_path }}
+        PLURNK_ACTION_VERSION: ${{ inputs.version }}
+      run: |
+        set -eu
+        PLURNK_BIN_DIR="${PLURNK_BIN_DIR:-$HOME/.local/bin}"
+        PLURNK_NPM_PACKAGE="@plurnk/plurnk@${PLURNK_ACTION_VERSION:-latest}"
+        PLURNK_INSTALL_DESKTOP=0
+        PLURNK_INSTALL_SYSTEMD=0
+        export PLURNK_BIN_DIR PLURNK_NPM_PACKAGE PLURNK_INSTALL_DESKTOP PLURNK_INSTALL_SYSTEMD
+        sh "$PLURNK_ACTION_PATH/install.sh"
+        printf '%s\n' "$PLURNK_BIN_DIR" >> "$GITHUB_PATH"
+
+    - id: configure
+      name: "Configure daemon credentials"
+      shell: sh
+      env:
+        PLURNK_ACTION_PROVIDER_ENV: ${{ inputs.provider-env }}
+      run: |
+        set -eu
+        export PATH="${PLURNK_BIN_DIR:-$HOME/.local/bin}:$PATH"
+        if [ -n "${PLURNK_ACTION_PROVIDER_ENV:-}" ]; then
+            printf '%s\n' "$PLURNK_ACTION_PROVIDER_ENV" | while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in
+                    ""|\#*) continue ;;
+                    *=*)
+                        key="${line%%=*}"
+                        val="${line#*=}"
+                        key="$(printf '%s' "$key" | tr -d ' \t\r')"
+                        cr="$(printf '\r')"
+                        val="${val%"$cr"}"
+                        if [ -z "$key" ]; then
+                            printf 'plurnk action: provider-env entry has empty key before =\n' >&2
+                            exit 1
+                        fi
+                        printf '%s' "$val" | plurnk daemon config set "$key"
+                        ;;
+                    *)
+                        printf 'plurnk action: invalid provider-env line (expected KEY=VALUE)\n' >&2
+                        exit 1
+                        ;;
+                esac
+            done
+        fi
+
+    - id: run
+      name: "Run Plurnk prompt"
+      shell: sh
+      env:
+        PLURNK_ACTION_PROMPT: ${{ inputs.prompt }}
+        PLURNK_ACTION_SCOPES: ${{ inputs.scopes }}
+        PLURNK_ACTION_MODEL: ${{ inputs.model }}
+        PLURNK_ACTION_EFFORT: ${{ inputs.effort }}
+        PLURNK_ACTION_PERSONA: ${{ inputs.persona }}
+        PLURNK_ACTION_YOLO: ${{ inputs.yolo }}
+        PLURNK_ACTION_JSON: ${{ inputs.json }}
+        PLURNK_ACTION_OUTPUT_SCHEMA: ${{ inputs.output-schema }}
+        PLURNK_ACTION_MAX_TURNS: ${{ inputs.max-turns }}
+        PLURNK_ACTION_TIMEOUT_MS: ${{ inputs.timeout-ms }}
+        PLURNK_ACTION_WORKDIR: ${{ inputs.working-directory }}
+        PLURNK_ACTION_SHARE_ON_FAILURE: ${{ inputs.share-on-failure }}
+      run: |
+        set -eu
+        export PATH="${PLURNK_BIN_DIR:-$HOME/.local/bin}:$PATH"
+        if [ -z "${PLURNK_ACTION_PROMPT:-}" ]; then
+            printf 'exit-code=0\n' >> "$GITHUB_OUTPUT"
+            exit 0
+        fi
+        cd "${PLURNK_ACTION_WORKDIR:-.}"
+        set -- --auto
+        case "${PLURNK_ACTION_SCOPES:-inherit}" in
+            inherit) ;;
+            none|"") set -- "$@" --scopes "" ;;
+            *) set -- "$@" --scopes "$PLURNK_ACTION_SCOPES" ;;
+        esac
+        if [ -n "${PLURNK_ACTION_MODEL:-}" ]; then
+            set -- "$@" --model "$PLURNK_ACTION_MODEL"
+        fi
+        if [ -n "${PLURNK_ACTION_EFFORT:-}" ]; then
+            set -- "$@" --effort "$PLURNK_ACTION_EFFORT"
+        fi
+        if [ -n "${PLURNK_ACTION_PERSONA:-}" ]; then
+            set -- "$@" --persona "$PLURNK_ACTION_PERSONA"
+        fi
+        case "${PLURNK_ACTION_YOLO:-0}" in
+            1|true|TRUE) set -- "$@" --yolo ;;
+        esac
+        case "${PLURNK_ACTION_JSON:-0}" in
+            1|true|TRUE) set -- "$@" --json ;;
+        esac
+        if [ -n "${PLURNK_ACTION_OUTPUT_SCHEMA:-}" ]; then
+            set -- "$@" --output-schema "$PLURNK_ACTION_OUTPUT_SCHEMA"
+        fi
+        if [ -n "${PLURNK_ACTION_MAX_TURNS:-}" ]; then
+            set -- "$@" --max-turns "$PLURNK_ACTION_MAX_TURNS"
+        fi
+        if [ -n "${PLURNK_ACTION_TIMEOUT_MS:-}" ]; then
+            set -- "$@" --timeout-ms "$PLURNK_ACTION_TIMEOUT_MS"
+        fi
+        out_file="$(mktemp "${TMPDIR:-/tmp}/plurnk-action-out.XXXXXX")"
+        trap 'rm -f "$out_file"' EXIT INT TERM
+        set +e
+        plurnk "$@" "$PLURNK_ACTION_PROMPT" > "$out_file"
+        rc=$?
+        set -e
+        cat "$out_file"
+        printf 'exit-code=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+        eof_delim="PLURNK_EOF_$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' || date +%s)"
+        {
+            printf 'response<<%s\n' "$eof_delim"
+            cat "$out_file"
+            printf '\n%s\n' "$eof_delim"
+        } >> "$GITHUB_OUTPUT"
+        if [ "$rc" -ne 0 ] && [ -n "${PLURNK_ACTION_SHARE_ON_FAILURE:-}" ]; then
+            share_out="$(plurnk share "$PLURNK_ACTION_SHARE_ON_FAILURE" 2>/dev/null || true)"
+            if [ -n "$share_out" ]; then
+                printf 'share-path=%s\n' "$share_out" >> "$GITHUB_OUTPUT"
+            fi
+        fi
+        exit "$rc"

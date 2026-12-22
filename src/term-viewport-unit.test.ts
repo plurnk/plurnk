@@ -516,6 +516,18 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-term-mode}: term-viewpo
         const plainErr = new PassThrough();
         let plainText = "";
         plainOut.on("data", (c) => (plainText += String(c)));
+        const waitForPlainOut = (pattern: RegExp): Promise<void> => {
+            if (pattern.test(plainText)) return Promise.resolve();
+            return new Promise<void>((resolve) => {
+                const onData = (): void => {
+                    if (pattern.test(plainText)) {
+                        plainOut.off("data", onData);
+                        resolve();
+                    }
+                };
+                plainOut.on("data", onData);
+            });
+        };
 
         const vpPromise = runTermViewport(
             {
@@ -545,8 +557,9 @@ test("{§cli-rendering} {§cli-sessions-topology} {§cli-term-mode}: term-viewpo
             { stdin: plainIn, stdout: plainOut, stderr: plainErr },
         );
 
+        await waitForPlainOut(/\[\/~\/ws1#session1\]/u);
         plainIn.write("hello plain\n");
-        await new Promise((r) => setTimeout(r, 80));
+        await waitForPlainOut(/Plain reply/u);
         plainIn.end("/quit\n");
 
         assert.equal(await vpPromise, 0);

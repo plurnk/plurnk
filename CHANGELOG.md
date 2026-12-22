@@ -1,5 +1,13 @@
 # @plurnk/plurnk
 
+## 14.1.0
+
+### Minor Changes
+
+- **Agentic Operating Environment CLI, `--scopes` Attenuation & `daemon backup`:** Add `--scopes` / `PLURNK_CLIENT_SCOPES` monotonic session capability attenuation, `plurnk daemon backup [<source.db>] <dest.db> [--force] [--json]` online snapshots, IdP-free local operator WAG token auto-exchange, and AOE action map / conformance alignment (`#156`, `#157`).
+- **CI Composite Action, Dev Container Feature & Positioning:** Add portable composite GitHub Action (`action.yml`), update `devcontainer/plurnk`, and align `README.md` with Agentic Operating Environment positioning (`#157`).
+- **ACPv2 `2.16.0` Token Usage RFD & Dependencies:** Adopt `@agentclientprotocol/sdk` `^2.16.0` (`schema-v2.0.0-beta.9`) `usage_update.cumulativeUsage` and live per-call `token_usage` across `AcpSession`, `SessionPresenter`, and `fd 3` telemetry (retiring `IdleStateUpdate.usage`, `#158`), upgrade `@earendil-works/pi-tui` (`1.11.0`, `#156`), and align `@plurnk/plurnk-acp`, `@plurnk/plurnk-client-kit`, `@plurnk/plurnk-contracts`, and optional `@plurnk/plurnk-service` to `^14.1.0` (`#157`, `#158`).
+
 ## 14.0.0
 
 ### Upgrade

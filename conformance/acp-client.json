@@ -912,7 +912,7 @@
       "isStateUpdate": {
         "posture": "native",
         "evidence": [
-          "src/acp-session.ts — AcpSession.applyUpdate state, stopReason, usage, and background sync",
+          "src/acp-session.ts — AcpSession.applyUpdate state, stopReason, and background sync",
           "src/session-presenter.ts — running/requires_action/idle lifecycle, background work, and status_bar"
         ]
       },
@@ -958,7 +958,10 @@
       },
       "isUsageUpdate": {
         "posture": "native",
-        "evidence": ["src/session-presenter.ts — context/curation usage gauge update"]
+        "evidence": [
+          "src/acp-session.ts — AcpSession.applyUpdate context/curation gauge, cost, and cumulativeUsage sync",
+          "src/session-presenter.ts — context/curation usage gauge and cumulativeUsage token update"
+        ]
       },
       "isNotice": {
         "posture": "native",
@@ -1012,6 +1015,13 @@
           "src/acp-session.ts — AcpSession.applyUpdate session_rewound history and cursor truncation",
           "src/session-presenter.ts — SessionPresenter.apply session_rewound history reset",
           "src/term-viewport-events.ts — Term viewport session_rewound slot reset and divider"
+        ]
+      },
+      "isTokenUsage": {
+        "posture": "native",
+        "evidence": [
+          "src/acp-session.ts — AcpSession.applyUpdate per-call token_usage capture and non-cumulative fallback",
+          "src/session-presenter.ts — SessionPresenter.apply live per-call token_usage status-bar accrual"
         ]
       },
       "isCustom": {

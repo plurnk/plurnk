@@ -684,6 +684,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
     }
     if (
         event.sessionUpdate === "usage_update" ||
+        event.sessionUpdate === "token_usage" ||
         event.sessionUpdate === "config_option_update" ||
         event.sessionUpdate === "terminal_update"
     ) {

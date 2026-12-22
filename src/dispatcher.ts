@@ -10,6 +10,7 @@ import {
     detectInitialJsonMode,
     FAMILY_COMMANDS,
     parseOutputSchemaInput,
+    parseScopesInput,
     parseSwitchValue,
     readVersion,
     runCliCompletion,
@@ -25,6 +26,7 @@ export {
     collectSessionEnv,
     detectInitialJsonMode,
     parseOutputSchemaInput,
+    parseScopesInput,
     parseSwitchValue,
     USAGE,
 };
@@ -150,6 +152,10 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
 
         const common = assembleCliCommonOptions(parsed.values as Record<string, unknown>);
         jsonOutput = first === "acp" ? false : common.json;
+        if (common.scopes !== undefined && common.scopes.length > 0) {
+            const { assertValidClientScopes } = await import("./cli-connection.ts");
+            assertValidClientScopes(common.scopes);
+        }
 
         const isSubcommandInvocation =
             daemonPassthrough ||

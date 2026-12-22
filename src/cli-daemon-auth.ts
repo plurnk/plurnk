@@ -162,11 +162,15 @@ export const runCliDaemon = async (
         }
         return 0;
     }
-    const normalizedArgs =
+    const baseArgs =
         daemonArgs.length === 0
             ? ["config"]
             : sub === "status"
               ? ["config", ...daemonArgs.slice(1)]
-              : daemonArgs;
-    return await spawnServiceForeground(normalizedArgs, options);
+              : [...daemonArgs];
+    const jsonForwardable = new Set(["backup", "config", "host-cache", "usage"]);
+    if (options.json && jsonForwardable.has(baseArgs[0] ?? "") && !baseArgs.includes("--json")) {
+        baseArgs.push("--json");
+    }
+    return await spawnServiceForeground(baseArgs, options);
 };

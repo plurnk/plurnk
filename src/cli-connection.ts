@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { isLoopbackHost } from "@plurnk/plurnk-contracts";
+import { isLoopbackHost, isMalformedCapabilityScope } from "@plurnk/plurnk-contracts";
 import { AcpClient, type PrincipalCapabilities } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import Credential from "./credential.ts";
@@ -31,6 +31,7 @@ export interface CliCommonOptions {
     readonly model?: string;
     readonly effort?: string;
     readonly persona?: string;
+    readonly scopes?: readonly string[];
     readonly systemPrompt?: string;
     readonly outputSchema?: Readonly<Record<string, unknown>>;
     readonly projectRoot?: string;
@@ -131,6 +132,23 @@ export const createNoSessionAuthorityProblem = (
  * before dispatching any session RPC when the connected principal's reflected policy reports
  * `capabilities.acp === false`. Absent `capabilities` or `acp !== false` is a no-op.
  */
+export const assertValidClientScopes = (scopes: readonly string[] | undefined): void => {
+    if (scopes === undefined) return;
+    for (const token of scopes) {
+        if (!/^[\x21-\x7e]+$/u.test(token) || isMalformedCapabilityScope(token)) {
+            throw new ClientCliError(
+                {
+                    type: "https://problems.plurnk.xyz/client/usage",
+                    title: "Invalid --scopes",
+                    status: 400,
+                    detail: `Invalid capability scope token ${JSON.stringify(token)} in --scopes / PLURNK_CLIENT_SCOPES.`,
+                },
+                64,
+            );
+        }
+    }
+};
+
 export const assertSessionAuthority = (client: Pick<AcpClient, "principalCapabilities">): void => {
     const capabilities = client.principalCapabilities;
     if (capabilities?.acp === false) {
@@ -465,6 +483,7 @@ export const openCliSession = async (
     onLiveUpdate?: (update: SessionUpdate, session: AcpSession) => void,
     replayHistory = false,
 ): Promise<AcpSession> => {
+    assertValidClientScopes(options.scopes);
     assertSessionAuthority(client);
     let session: AcpSession | null = null;
     const bufferedNotifications: { readonly sessionId: string; readonly update: SessionUpdate }[] = [];
@@ -594,6 +613,7 @@ export const openCliSession = async (
                   : {}),
             ...(options.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
             ...(options.workspaceConfig !== undefined ? { config: options.workspaceConfig } : {}),
+            ...(options.scopes !== undefined ? { scopes: options.scopes, attenuate: true } : {}),
         });
         let plurnkMeta = buildPlurnkMeta();
 
@@ -643,9 +663,10 @@ export const openCliSession = async (
             offDisconnect();
         });
         if (replayHistory) {
+            const { attenuate: _attenuate, scopes: _scopes, ...replayMeta } = plurnkMeta;
             const resumed = await client.resumeSession(nextSession.sessionId, options.cwd, {
                 replayFrom: { type: "start" },
-                _meta: { plurnk: { ...plurnkMeta, window: true, bodies: "link" } },
+                _meta: { plurnk: { ...replayMeta, window: true, bodies: "link" } },
             });
             if (resumed.configOptions && resumed.configOptions.length > 0) {
                 nextSession.configOptions = [...resumed.configOptions];

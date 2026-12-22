@@ -1,6 +1,6 @@
 # Plurnk
 
-> The SQLite of Agent Runtimes: A self-hosted, model-agnostic Agentic VM daemon that exposes persistent, non-compacted workspaces to any application, terminal, or peer agent over standard /mcp and /acp.
+> An open-standards, self-hosted agentic operating environment: a model-agnostic virtual machine daemon exposing persistent, non-compacted workspaces to any application, terminal, or peer agent over standard `/acp`, `/mcp`, and `/notifications`.
 
 - **Perpetual Context.** Like a "perpetual stew" for your tokens, Plurnk
   discards compaction entirely in favor of ongoing, model-owned context
@@ -8,8 +8,9 @@
 - **Universal Patterns.** Your entire repo gets indexed on entry, letting the
   model bulk explore and bulk edit the project by regex, XPath, JSONPath, full
   text, and tree-sitter symbols.
-- **Agentic Runtime.** Plurnk provides a unified agentic VM from ephemeral chats
-  through enterprise pipelines.
+- **Agentic Operating Environment.** One durable, multi-principal environment
+  from ephemeral terminal runs and collaborative applications through
+  unattended pipelines.
 
 ![A Plurnk session across the Unix CLI, Plurnk Term, and Plurnk Web](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
 
@@ -42,9 +43,30 @@ brew services start plurnk
 plurnk
 ```
 
-### Docker
+### Docker and Dev Containers
 
-For self-hosted servers and homelabs, run [`docker compose up -d`](https://github.com/plurnk/plurnk-service/blob/main/docker-compose.yml) from [`plurnk-service`](https://github.com/plurnk/plurnk-service); for Dev Containers and GitHub Codespaces, reference [`devcontainer/plurnk`](devcontainer/plurnk/devcontainer-feature.json).
+For self-hosted servers and homelabs, run [`docker compose up -d`](https://github.com/plurnk/plurnk-service/blob/main/docker-compose.yml) from [`plurnk-service`](https://github.com/plurnk/plurnk-service); for Dev Containers and GitHub Codespaces, add the published OCI feature to `.devcontainer/devcontainer.json`:
+
+```json
+{
+    "features": {
+        "ghcr.io/plurnk/devcontainer-features/plurnk:14": {}
+    }
+}
+```
+
+### GitHub and Forgejo Actions
+
+```yaml
+- uses: plurnk/plurnk@v14
+  with:
+    provider-env: |
+      DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}
+      PLURNK_MODEL=deepseek/deepseek-chat
+    scopes: files:read
+    prompt: Review this change for correctness and regressions.
+    share-on-failure: artifacts/plurnk-share
+```
 
 ## Plurnk Clients
 
@@ -65,7 +87,8 @@ plurnk --help
 plurnk models
 plurnk "Explain how this project's request handling works"
 plurnk "Summarize this repository" > overview.md
-git diff | plurnk "Review this patch for correctness"
+git diff | plurnk --scopes="files:read" "Review this patch for correctness"
+journalctl -u nginx -n 200 | plurnk --scopes="" "Summarize failure causes"
 plurnk --json "Explain the test layout" | jq -r .response
 ```
 

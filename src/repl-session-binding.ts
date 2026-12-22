@@ -343,6 +343,7 @@ export const bindReplSession = async (
             model: bindOpts?.initial ? options.model : undefined,
             effort: bindOpts?.initial ? options.effort : undefined,
             persona: bindOpts?.initial ? options.persona : undefined,
+            scopes: bindOpts?.initial ? options.scopes : undefined,
             systemPrompt: bindOpts?.initial ? options.systemPrompt : undefined,
             sessionEnv: bindOpts?.isChild ? undefined : options.sessionEnv,
         },

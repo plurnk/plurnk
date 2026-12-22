@@ -21,6 +21,7 @@ export const CLIENT_OPTIONS = {
     model: { type: "string" },
     effort: { type: "string" },
     persona: { type: "string" },
+    scopes: { type: "string" },
     "system-prompt": { type: "string" },
     "output-schema": { type: "string" },
     env: { type: "string", multiple: true },
@@ -69,7 +70,7 @@ export const CLIENT_OPTIONS = {
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
-       plurnk daemon [start|stop|restart|reload|status|config|...]
+       plurnk daemon [start|stop|restart|reload|status|backup|config|...]
        plurnk acp [options]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
        plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
@@ -139,6 +140,10 @@ options:
       --persona <name|none>
                           persistently select or clear the session's persona role
                           before the first loop. Overrides PLURNK_CLIENT_PERSONA and PLURNK_PERSONA.
+      --scopes <list>     monotonically attenuate the session's capability ceiling
+                          before the first loop (comma-separated tokens such as
+                          files:read,net:read, or "" for zero-I/O pure reasoning).
+                          Overrides PLURNK_CLIENT_SCOPES.
       --system-prompt <text|@file>
                           seed session://<session>/AGENTS.md with <text> (or @<file>
                           relative to cwd) on session open. Overrides ambient
@@ -228,7 +233,7 @@ options:
       --tz <iana>         (usage) IANA time zone or UTC for daily bucketing
 
 subcommands:
-  daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, config, ...)
+  daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, backup, config, ...)
   acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
   share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
@@ -284,6 +289,36 @@ export const usageError = (title: string, detail: string): ClientCliError =>
         },
         64,
     );
+
+export const parseScopesInput = (rawScopes: string): readonly string[] => {
+    const trimmed = rawScopes.trim();
+    if (trimmed.length === 0) {
+        return [];
+    }
+    const parts = rawScopes.split(",");
+    const tokens: string[] = [];
+    const seen = new Set<string>();
+    for (const part of parts) {
+        const token = part.trim();
+        if (token.length === 0) {
+            throw usageError(
+                "Invalid --scopes",
+                `--scopes / PLURNK_CLIENT_SCOPES contains an empty comma-separated entry (${JSON.stringify(rawScopes)}). Use --scopes="" for a zero-I/O ceiling.`,
+            );
+        }
+        if (!/^[\x21-\x7e]+$/u.test(token)) {
+            throw usageError(
+                "Invalid --scopes",
+                `Invalid capability scope token ${JSON.stringify(token)} in --scopes / PLURNK_CLIENT_SCOPES.`,
+            );
+        }
+        if (!seen.has(token)) {
+            seen.add(token);
+            tokens.push(token);
+        }
+    }
+    return tokens;
+};
 
 export const parseOutputSchemaInput = (
     rawSchema: string,
@@ -513,6 +548,12 @@ export const assembleCliCommonOptions = (
             : systemPrompt === undefined
               ? (env.PLURNK_CLIENT_PERSONA || env.PLURNK_PERSONA)
               : undefined;
+    const scopes =
+        typeof parsedValues.scopes === "string"
+            ? parseScopesInput(parsedValues.scopes)
+            : Object.hasOwn(env, "PLURNK_CLIENT_SCOPES")
+              ? parseScopesInput(env.PLURNK_CLIENT_SCOPES!)
+              : undefined;
     const outputSchema =
         typeof parsedValues["output-schema"] === "string"
             ? parseOutputSchemaInput(parsedValues["output-schema"], cwd)
@@ -685,6 +726,7 @@ export const assembleCliCommonOptions = (
         ...(model !== undefined && model.length > 0 ? { model } : {}),
         ...(effort !== undefined && effort.length > 0 ? { effort } : {}),
         ...(persona !== undefined && persona.length > 0 ? { persona } : {}),
+        ...(scopes !== undefined ? { scopes } : {}),
         ...(systemPrompt !== undefined && systemPrompt.length > 0 ? { systemPrompt } : {}),
         ...(outputSchema !== undefined ? { outputSchema } : {}),
         ...(projectRoot !== undefined ? { projectRoot } : {}),

@@ -169,6 +169,18 @@ process.exit(0);
         assert.equal(configCode, 0);
         assert.deepEqual(JSON.parse(readFileSync(outLog, "utf8")), ["config", "defaults"]);
 
+        const backupCode = await runCliDaemon(
+            ["backup", "/tmp/plurnk-backup.db", "--force"],
+            makeCommon({ serviceBin: fakeService, json: true }),
+        );
+        assert.equal(backupCode, 0);
+        assert.deepEqual(JSON.parse(readFileSync(outLog, "utf8")), [
+            "backup",
+            "/tmp/plurnk-backup.db",
+            "--force",
+            "--json",
+        ]);
+
         await assert.rejects(
             () =>
                 runCliDaemon(

@@ -318,5 +318,5 @@ test("{§cli-configuration-source} {§cli-interactive-command-discovery} execute
     const replaceAliasComp = await completeInput("/schedule replace st", compCtx);
     assert.deepEqual(replaceAliasComp.suggestions.map((s) => s.value), ["standup"]);
     const flagComp = await completeInput("/schedule add smoke --st", compCtx);
-    assert.deepEqual(flagComp.suggestions.map((s) => s.value), ["--step"]);
+    assert.deepEqual(flagComp.suggestions.map((s) => s.value), ["--sticky", "--step"]);
 });

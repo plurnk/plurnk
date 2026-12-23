@@ -11,7 +11,7 @@ import { CONVENTIONAL_TYPES, validateBranchName, validateCommitMessage } from ".
 const HOOK_PATH = fileURLToPath(new URL("../.githooks/pre-push", import.meta.url));
 
 const runHookWithStdin = (stdinText, env) => new Promise((resolve, reject) => {
-    const child = spawn("/bin/sh", [HOOK_PATH, "origin", "git@github.com:plurnk/plurnk.git"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", [HOOK_PATH, "origin", "ssh://ssh.possumtech.com/plurnk/plurnk.git"], { env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });

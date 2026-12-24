@@ -13,9 +13,9 @@
         {
             "name": "@agentclientprotocol/sdk",
             "requirement": "caret",
-            "resolved": "2.16.0",
-            "verifiedLatest": "2.16.0",
-            "verifiedAt": "2026-12-22",
+            "resolved": "2.16.1",
+            "verifiedLatest": "2.16.1",
+            "verifiedAt": "2026-12-24",
             "maxLag": "any version",
             "budgetDays": 14,
             "why": "ACP v2 draft; wire/API may change incompatibly in any release"

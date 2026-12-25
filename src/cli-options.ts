@@ -66,6 +66,10 @@ export const CLIENT_OPTIONS = {
     format: { type: "string" },
     days: { type: "string" },
     tz: { type: "string" },
+    scope: { type: "string" },
+    secret: { type: "boolean" },
+    channel: { type: "string" },
+    pattern: { type: "string" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
@@ -84,9 +88,11 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk workspace delete <name> [--delete-files|--keep-files] [--json]
        plurnk session [list|new|resume <id>|fork <id>|delete <id>] [--workspace <name>] [--json]
        plurnk config [<id> [<value>]] [--workspace <name>] [--session <name>] [--json]
+       plurnk config [--scope session|workspace|service] [list|get|set|unset] [--secret] [--all] [<KEY>[=<VALUE>]] [<VALUE>] [--json]
        plurnk log read --workspace <name> [--session <name>]
                        [--loop <id>] [--turn <id>] [--since <id>] [--limit <n>] [--json]
-       plurnk read <loop>/<turn>/<seq> --workspace <name> [--session <name>] [--json]
+       plurnk read <uri|path|L/T/S> [--channel <name>] [--offset <n>] [--workspace <name>] [--session <name>] [--json]
+       plurnk find <uri-glob|path> [pattern] [--pattern <pat>] [--limit <n>] [--workspace <name>] [--session <name>] [--json]
        plurnk effort [level] --workspace <name> [--session <name>] [--json]
        plurnk persona [name|none] --workspace <name> [--session <name>] [--json]
        plurnk script <file> [options]
@@ -95,9 +101,10 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk mcp [subcommand]
        plurnk skills [subcommand]
        plurnk members [subcommand]
-       plurnk env [--scope session|workspace] [subcommand]
+       plurnk env [--scope session|workspace|service] [subcommand]
        plurnk schedule [subcommand]
        plurnk personas [subcommand]
+       plurnk actors [list|set|remove|policy] [options]
        plurnk login [--json]
        plurnk logout [--json]
 
@@ -231,6 +238,10 @@ options:
       --format <fmt>      (share) export format: sqlite (whole DB) or digest-tar (digest folder/.tar.gz)
       --days <n>          (usage) calendar window in days (1..366)
       --tz <iana>         (usage) IANA time zone or UTC for daily bucketing
+      --scope <tier>      (config) select session, workspace, or service configuration tier
+      --secret            (config set) store value encrypted in ServiceSecretStore
+      --channel <name>    (read) select entry channel (e.g. body, stdout, json)
+      --pattern <pat>     (find) filter matching entry bodies or file lines
 
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, backup, config, ...)
@@ -247,9 +258,10 @@ subcommands:
                           handles; sessions are immutable)
   workspace delete <name>   permanently delete quiescent workspace <name> and reclaim space
   session [subcommand]      list, create, resume, fork, or delete sessions in the workspace
-  config [<id> [<value>]]   inspect or set ACP session config options
+  config [<id>|list|set|..] inspect or set ACP session options or remote Stage-2 configuration
   log read --workspace ...  read log entries from the named workspace's session
-  read <loop>/<turn>/<seq>  inspect one log row in the selected workspace/session
+  read <uri|path|L/T/S>     read a workspace URI, project file, or log row at zero tokens
+  find <uri-glob|path>      search workspace URIs or project files at zero tokens
   effort [level]          inspect or set a session's effort
   persona [name|none]     inspect, select, or clear a session's persona role
   render                  project Markdown stdin as width-bounded plain Unicode;
@@ -265,13 +277,14 @@ subcommands:
   env ...                   Manage session, workspace, or service environment defaults.
   schedule ...              List or manage this workspace's schedules and macros.
   personas ...              List or manage workspace or service persona roles.
+  actors ...                List or manage the workspace actor roster and admission policy.
                           For family commands, put client options before the family name;
                           everything after it belongs to the family, including server flags.
   script <file>           run an MCP statement file, render the trace, and exit by worst
                           operation status. Honors --workspace, --yolo, and --project-root.
 `;
 
-export const FAMILY_COMMANDS = new Set(["mcp", "skills", "members", "env", "schedule", "personas"]);
+export const FAMILY_COMMANDS = new Set(["mcp", "skills", "members", "env", "schedule", "personas", "actors"]);
 
 export const STRING_LONG_FLAGS = new Set(
     Object.entries(CLIENT_OPTIONS)

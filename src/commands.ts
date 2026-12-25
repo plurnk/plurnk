@@ -1,13 +1,13 @@
 // Interactive command reference for the terminal client ({§cli-interactive-command-discovery}).
 
 import {
-    INTERACTIVE_COMMANDS as CONTRACTS_COMMANDS,
     expandLearnCommand as expandContractsLearnCommand,
     type LearnCommandExpansion,
 } from "@plurnk/plurnk-client-kit";
+import { INTERACTIVE_COMMANDS_COMPAT } from "./client-kit-bridge.ts";
 
 export const INTERACTIVE_COMMANDS: readonly { readonly usage: string; readonly summary: string }[] =
-    CONTRACTS_COMMANDS.filter((c) => c.clientOnly !== "web");
+    INTERACTIVE_COMMANDS_COMPAT.filter((c) => c.clientOnly !== "web");
 
 export type LearnResolution = LearnCommandExpansion;
 

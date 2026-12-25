@@ -172,6 +172,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             first === "workspace" ||
             (first === "log" && positionals[1] === "read") ||
             first === "read" ||
+            first === "find" ||
             first === "effort" ||
             first === "persona" ||
             first === "login" ||
@@ -253,11 +254,23 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     throw usageError("Unknown subcommand", `Unknown session subcommand: ${sub}`);
             }
         } else if (first === "config") {
-            if (positionals.length > 3) {
-                throw usageError("Invalid arguments", "plurnk config accepts at most [<id> [<value>]].");
+            const stage2Args: string[] = [
+                ...(typeof parsed.values.scope === "string" ? ["--scope", parsed.values.scope] : []),
+                ...(parsed.values.secret === true ? ["--secret"] : []),
+                ...(parsed.values.all === true ? ["--all"] : []),
+                ...positionals.slice(1),
+            ];
+            const { isStage2ConfigInvocationCompat } = await import("./client-kit-bridge.ts");
+            if (isStage2ConfigInvocationCompat(stage2Args)) {
+                const { runCliStage2Config } = await import("./cli-subcommands.ts");
+                exitCode = await runCliStage2Config(stage2Args, common);
+            } else {
+                if (positionals.length > 3) {
+                    throw usageError("Invalid arguments", "plurnk config accepts at most [<id> [<value>]].");
+                }
+                const { runCliConfig } = await import("./cli-subcommands.ts");
+                exitCode = await runCliConfig(positionals[1], positionals[2], common);
             }
-            const { runCliConfig } = await import("./cli-subcommands.ts");
-            exitCode = await runCliConfig(positionals[1], positionals[2], common);
         } else if (first === "update") {
             const { runCliUpdate } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliUpdate(common);
@@ -379,10 +392,32 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             );
         } else if (first === "read") {
             if (!positionals[1]) {
-                throw usageError("Missing coordinate", "plurnk read requires a <loop>/<turn>/<seq> coordinate.");
+                throw usageError(
+                    "Missing target",
+                    "plurnk read requires a <uri|path|L/T/S> target.",
+                );
             }
-            const { runCliReadCoord } = await import("./cli-subcommands.ts");
-            exitCode = await runCliReadCoord(positionals[1], common);
+            const readArgs: string[] = [
+                ...positionals.slice(1),
+                ...(typeof parsed.values.channel === "string" ? ["--channel", parsed.values.channel] : []),
+                ...(typeof parsed.values.offset === "string" ? ["--offset", parsed.values.offset] : []),
+            ];
+            const { runCliReadEntry } = await import("./cli-subcommands.ts");
+            exitCode = await runCliReadEntry(readArgs, common);
+        } else if (first === "find") {
+            if (!positionals[1]) {
+                throw usageError(
+                    "Missing search path",
+                    "plurnk find requires a <uri-glob|path> target.",
+                );
+            }
+            const findArgs: string[] = [
+                ...positionals.slice(1),
+                ...(typeof parsed.values.pattern === "string" ? ["--pattern", parsed.values.pattern] : []),
+                ...(typeof parsed.values.limit === "string" ? ["--limit", parsed.values.limit] : []),
+            ];
+            const { runCliFind } = await import("./cli-subcommands.ts");
+            exitCode = await runCliFind(findArgs, common);
         } else if (first === "effort") {
             const { runCliConfig } = await import("./cli-subcommands.ts");
             exitCode = await runCliConfig("thought_level", positionals[1], common);

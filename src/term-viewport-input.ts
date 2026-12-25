@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import type { PassThrough } from "node:stream";
 import { matchesKey } from "@earendil-works/pi-tui";
 import type { CliCommonOptions } from "./cli-connection.ts";
+import { extractDirectMcpExpressionCompat } from "./client-kit-bridge.ts";
 import { expandLearnCommand } from "./commands.ts";
 import type { PresentationFrame, SessionPresenter } from "./session-presenter.ts";
 import { makeAutocompleteProvider } from "./term-completion.ts";
@@ -71,6 +72,8 @@ export interface TermViewportState {
     modelSearchFetcher: ((query: string) => Promise<readonly string[]>) | null;
     modelEffortsFetcher: ((selector: string) => Promise<readonly string[] | null>) | null;
     readonly cachedFamilyAliases: Map<string, string[]>;
+    cachedEnabledMcpServers?: string[];
+    readonly cachedMcpTools?: Map<string, readonly string[]>;
     currentTurns: number;
     cancelArmed: boolean;
     activeLocalOAuth: boolean;
@@ -204,6 +207,24 @@ export const applyConfigOptionsToCache = (
                 if (!existing.includes(alias)) {
                     state.cachedFamilyAliases.set(family, [...existing, alias]);
                 }
+                if (family === "mcp") {
+                    const enabled = (opt as { currentValue?: unknown }).currentValue === true;
+                    const prevServers = state.cachedEnabledMcpServers ?? [];
+                    state.cachedEnabledMcpServers = enabled
+                        ? (prevServers.includes(alias) ? prevServers : [...prevServers, alias])
+                        : prevServers.filter((s) => s !== alias);
+                    if (state.cachedMcpTools !== undefined) {
+                        const rawMeta = (opt as { _meta?: { plurnk?: { tools?: unknown } } })._meta?.plurnk;
+                        const tools = Array.isArray(rawMeta?.tools)
+                            ? rawMeta.tools.filter((t): t is string => typeof t === "string" && t.length > 0)
+                            : [];
+                        if (enabled && tools.length > 0) {
+                            state.cachedMcpTools.set(alias, tools);
+                        } else if (!enabled) {
+                            state.cachedMcpTools.delete(alias);
+                        }
+                    }
+                }
             }
         }
     }
@@ -260,11 +281,16 @@ export const routeAndSendLine = (state: TermViewportState, rawSubmission: string
     const isAdvertisedPromptCmd =
         slashVerb.includes(":") &&
         state.cachedAvailableCommands.some((c) => c.name.toLowerCase() === slashVerb.toLowerCase());
+    const isDirectMcpExpr =
+        extractDirectMcpExpressionCompat(rawSubmission, {
+            mcpServers: state.cachedEnabledMcpServers ?? [],
+        }) !== null;
     if (
         ((!trimmed.startsWith("/") && trimmed !== "?" && leadingTrimmed !== ":" && !/^:\s+$/u.test(leadingTrimmed)) ||
             expandLearnCommand(trimmed, { projectRoot: state.boundProjectRoot }) !== null ||
             isAdvertisedPromptCmd) &&
         !trimmed.startsWith("!") &&
+        !isDirectMcpExpr &&
         !isLoopOrGateActive(state)
     ) {
         state.retireLiveReasoning();
@@ -317,6 +343,8 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
                 family === "personas"
                     ? state.cachedPersonas.filter((p) => p !== "none")
                     : (state.cachedFamilyAliases.get(family) ?? []),
+            getMcpTools: () =>
+                state.cachedMcpTools !== undefined ? Object.fromEntries(state.cachedMcpTools) : {},
             getSessionNames: () => state.cachedSessions,
             getWorkspaceNames: () => state.cachedWorkspaces,
             getPendingGateIds: () => state.focusedGateIds,
@@ -391,9 +419,13 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
         if (trimmed.length === 0) return;
         surface.recordPrompt(rawText);
         const expandedLearn = expandLearnCommand(trimmed, { projectRoot: state.boundProjectRoot });
+        const isDirectMcp =
+            extractDirectMcpExpressionCompat(rawText, {
+                mcpServers: state.cachedEnabledMcpServers ?? [],
+            }) !== null;
         if (expandedLearn !== null) {
             state.localSubmittedPrompts.push(expandedLearn);
-        } else if (!trimmed.startsWith("/")) {
+        } else if (!trimmed.startsWith("/") && !trimmed.startsWith("!") && !isDirectMcp) {
             state.localSubmittedPrompts.push(rawText);
         }
         surface.append("");

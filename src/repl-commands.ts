@@ -13,6 +13,18 @@ import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
 import { parseOutputSchemaInput, usageError } from "./cli-options.ts";
+import {
+    ACTORS_USAGE_TEXT,
+    formatActorsResultCompat,
+    formatEntryFindResultCompat,
+    formatEntryReadResultCompat,
+    formatStage2ConfigResultCompat,
+    parseActorsCommandCompat,
+    parseFamilyCommandCompat,
+    parseFindCommandCompat,
+    parseReadCommandCompat,
+    parseStage2ConfigCommandCompat,
+} from "./client-kit-bridge.ts";
 import { createOAuthTimeoutSignal, receiveAuthorization } from "./oauth.ts";
 import {
     extractActionProblem,
@@ -272,7 +284,7 @@ export const resolvePersonasFamilyCommand = (
             forwardedArgs.push(tok);
         }
     }
-    const base = ClientKit.parseFamilyCommand("personas", forwardedArgs);
+    const base = parseFamilyCommandCompat("personas", forwardedArgs);
     if (rawOutputSchema === undefined) {
         return base;
     }
@@ -358,11 +370,30 @@ export const formatPersonasRows = (result: Record<string, unknown>): string => {
                 : typeof detail.effort === "string" && detail.effort.length > 0
                   ? detail.effort
                   : "";
+        const visVal =
+            typeof def.visibility === "string" && def.visibility.length > 0
+                ? def.visibility
+                : typeof detail.visibility === "string" && detail.visibility.length > 0
+                  ? detail.visibility
+                  : "";
+        const scopesRaw = Array.isArray(def.scopes)
+            ? def.scopes
+            : Array.isArray(detail.scopes)
+              ? detail.scopes
+              : null;
+        const scopesVal =
+            scopesRaw !== null
+                ? scopesRaw.length === 0
+                    ? "scopes=[]"
+                    : `scopes=${scopesRaw.filter((s): s is string => typeof s === "string").join(",")}`
+                : "";
         const hasOutputSchema =
             isRecord(detail.outputSchema) || isRecord(def.outputSchema);
         const extra = [
             modelVal.length > 0 ? `model=${modelVal}` : "",
             effortVal.length > 0 ? `effort=${effortVal}` : "",
+            visVal.length > 0 ? `visibility=${visVal}` : "",
+            scopesVal,
             hasOutputSchema ? "outputSchema" : "",
         ]
             .filter((p) => p.length > 0)
@@ -551,7 +582,7 @@ export const executeFamilyCommand = async (
         parsed =
             family === "personas"
                 ? resolvePersonasFamilyCommand(args, cwd, cmdLead)
-                : ClientKit.parseFamilyCommand(family, args);
+                : parseFamilyCommandCompat(family, args);
     } catch (err) {
         const prob =
             isRecord(err) && isRecord(err.problem) ? err.problem : null;
@@ -869,4 +900,201 @@ export const executeFamilyCommand = async (
         return;
     }
     io.stdout.write(`${JSON.stringify(result)}\n`);
+};
+
+type CommandErrorReporter = (problem: {
+    readonly type: string;
+    readonly title: string;
+    readonly status: number;
+    readonly detail: string;
+    readonly diagnostic?: string;
+    readonly recovery?: string;
+    readonly retryable?: boolean;
+}) => void;
+
+const reportUsageFailure = (err: unknown, onError: CommandErrorReporter): void => {
+    const prob = isRecord(err) && isRecord(err.problem) ? err.problem : null;
+    if (
+        prob !== null &&
+        typeof prob.type === "string" &&
+        typeof prob.title === "string" &&
+        typeof prob.status === "number" &&
+        typeof prob.detail === "string"
+    ) {
+        onError({
+            type: prob.type,
+            title: prob.title,
+            status: prob.status,
+            detail: prob.detail,
+            ...(typeof prob.diagnostic === "string" && prob.diagnostic.trim().length > 0
+                ? { diagnostic: prob.diagnostic.trim() }
+                : {}),
+            ...(typeof prob.recovery === "string" ? { recovery: prob.recovery } : {}),
+            ...(typeof prob.retryable === "boolean" ? { retryable: prob.retryable } : {}),
+        });
+        return;
+    }
+    onError({
+        type: "https://problems.plurnk.xyz/client/usage",
+        title: "Invalid command arguments",
+        status: 400,
+        detail: err instanceof Error ? err.message : String(err),
+    });
+};
+
+export const executeActorsCommand = async (
+    client: AcpClient,
+    args: readonly string[],
+    binding: {
+        readonly sessionId?: string;
+        readonly workspace?: string;
+        readonly session?: string;
+        readonly cwd?: string;
+    },
+    io: {
+        readonly json?: boolean;
+        readonly surface?: "cli" | "repl";
+        readonly stdout: NodeJS.WritableStream;
+        readonly onError: CommandErrorReporter;
+    },
+): Promise<void> => {
+    const firstTok = args.find((t) => t.length > 0)?.toLowerCase();
+    if (firstTok === "help" || firstTok === "--help" || firstTok === "-h") {
+        const usage =
+            io.surface === "cli"
+                ? ACTORS_USAGE_TEXT.replace(/^usage: \/?actors\b/u, "usage: plurnk actors")
+                : ACTORS_USAGE_TEXT;
+        io.stdout.write(usage);
+        return;
+    }
+    let parsed: ReturnType<typeof parseActorsCommandCompat>;
+    try {
+        parsed = parseActorsCommandCompat(args);
+    } catch (err) {
+        reportUsageFailure(err, io.onError);
+        return;
+    }
+    const result = await client.action<Record<string, unknown>>(parsed.actionName, parsed.params, binding);
+    if (io.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        return;
+    }
+    const formatted = formatActorsResultCompat(parsed.sub, parsed.params, result);
+    io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
+};
+
+export const executeStage2ConfigCommand = async (
+    client: AcpClient,
+    args: readonly string[],
+    binding: {
+        readonly sessionId?: string;
+        readonly workspace?: string;
+        readonly session?: string;
+        readonly cwd?: string;
+    },
+    io: {
+        readonly json?: boolean;
+        readonly stdout: NodeJS.WritableStream;
+        readonly onError: CommandErrorReporter;
+    },
+): Promise<void> => {
+    let parsed: ReturnType<typeof parseStage2ConfigCommandCompat>;
+    try {
+        parsed = parseStage2ConfigCommandCompat(args, { defaultScope: "workspace" });
+    } catch (err) {
+        reportUsageFailure(err, io.onError);
+        return;
+    }
+    const result = await client.action(
+        parsed.actionName,
+        parsed.params,
+        parsed.scope === "service" ? undefined : binding,
+    );
+    if (io.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        return;
+    }
+    const formatted = formatStage2ConfigResultCompat(parsed, result);
+    io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
+};
+
+export const executeReadCommand = async (
+    client: AcpClient,
+    args: readonly string[],
+    binding: {
+        readonly sessionId?: string;
+        readonly workspace?: string;
+        readonly session?: string;
+        readonly cwd?: string;
+    },
+    io: {
+        readonly json?: boolean;
+        readonly stdout: NodeJS.WritableStream;
+        readonly onError: CommandErrorReporter;
+    },
+): Promise<void> => {
+    let parsed: ReturnType<typeof parseReadCommandCompat>;
+    try {
+        parsed = parseReadCommandCompat(args);
+    } catch (err) {
+        reportUsageFailure(err, io.onError);
+        return;
+    }
+    const result = await client.action(
+        "entry.read",
+        {
+            target: parsed.target,
+            ...(parsed.channel !== undefined ? { channel: parsed.channel } : {}),
+            ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
+        },
+        binding,
+    );
+    if (io.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        return;
+    }
+    const formatted = formatEntryReadResultCompat(result, parsed.channel);
+    io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
+};
+
+export const executeFindCommand = async (
+    client: AcpClient,
+    args: readonly string[],
+    binding: {
+        readonly sessionId?: string;
+        readonly workspace?: string;
+        readonly session?: string;
+        readonly cwd?: string;
+    },
+    io: {
+        readonly json?: boolean;
+        readonly stdout: NodeJS.WritableStream;
+        readonly onError: CommandErrorReporter;
+    },
+): Promise<void> => {
+    let parsed: ReturnType<typeof parseFindCommandCompat>;
+    try {
+        parsed = parseFindCommandCompat(args);
+    } catch (err) {
+        reportUsageFailure(err, io.onError);
+        return;
+    }
+    const result =
+        parsed.actionName === "entry.find"
+            ? await client.action(
+                  "entry.find",
+                  {
+                      path: parsed.path,
+                      ...(parsed.pattern !== undefined ? { pattern: parsed.pattern } : {}),
+                      ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+                  },
+                  binding,
+              )
+            : await client.action("op.exec", { text: String(parsed.params.text ?? "") }, binding);
+    if (io.json) {
+        io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        return;
+    }
+    const formatted = formatEntryFindResultCompat(result);
+    io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
 };

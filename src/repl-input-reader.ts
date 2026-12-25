@@ -6,6 +6,7 @@ import * as readline from "node:readline";
 import type { ForkSessionResponse } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession } from "./acp-session.ts";
+import { extractDirectMcpExpressionCompat, extractEnabledMcpCatalog } from "./client-kit-bridge.ts";
 import { resolveLearnCommand } from "./commands.ts";
 import {
     buildPromptBlocks,
@@ -357,12 +358,20 @@ export const dispatchReplSubmission = async (
         return "continue";
     }
 
-    const isMcpExpression =
-        !leadingTrimmed.startsWith(": ") &&
-        /^(?:await\s+)?plurnk\.[a-zA-Z0-9_]+\s*\(/u.test(line.trimStart());
-    if (isMcpExpression) {
+    const { mcpServers: enabledMcpServers } = extractEnabledMcpCatalog(session.configOptions);
+    const directExpr = extractDirectMcpExpressionCompat(rawLine, { mcpServers: enabledMcpServers });
+    if (directExpr?.kind === "statement-empty") {
+        writeErrorJsonl(streams.stderr, {
+            type: "https://problems.plurnk.xyz/client/usage",
+            title: "Empty MCP expression",
+            status: 400,
+            detail: "usage: ```mcp\\n<statement>\\n```",
+        });
+        return "continue";
+    }
+    if (directExpr?.kind === "statement") {
         try {
-            const res = await client.action("op.exec", { text: line }, bindingContext());
+            const res = await client.action("op.exec", { text: directExpr.text }, bindingContext());
             for (const r of res.results ?? []) {
                 const out = formatExecResultLine(r);
                 streams.stdout.write(out.endsWith("\n") ? out : `${out}\n`);

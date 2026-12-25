@@ -237,6 +237,8 @@ export const runTermViewport = async (
         modelSearchFetcher: null,
         modelEffortsFetcher: null,
         cachedFamilyAliases: new Map<string, string[]>(),
+        cachedEnabledMcpServers: [],
+        cachedMcpTools: new Map<string, readonly string[]>(),
         currentTurns: 0,
         cancelArmed: false,
         activeLocalOAuth: false,

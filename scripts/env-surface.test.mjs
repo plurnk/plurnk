@@ -22,6 +22,7 @@ const FOREIGN = new Map([
     ["PLURNK_SERVICE_GIT_ALLOWED", "@plurnk/plurnk-service — workspace config key sent by --no-git"],
     ["PLURNK_SERVICE_MAX_COMMANDS", "@plurnk/plurnk-service — workspace config key sent by --max-commands and named in usage"],
     ["PLURNK_SERVICE_STATE_ROOT", "@plurnk/plurnk-service — daemon state root resolving local workload-signing-key.json (#156)"],
+    ["PLURNK_ACTORS_POLICY", "@plurnk/plurnk-acp — workspace actor admission policy managed by actors policy (#347)"],
     ["PLURNK_PERSONA", "ambient persona selector shorthand alongside PLURNK_CLIENT_PERSONA (#228)"],
 ]);
 
@@ -53,6 +54,10 @@ const ARGUMENTS = new Map([
     ["format", "an argument of `share`"],
     ["days", "an argument of `usage`"],
     ["tz", "an argument of `usage`"],
+    ["scope", "an argument of `config` (#347)"],
+    ["secret", "an argument of `config set` (#347)"],
+    ["channel", "an argument of `read` (#347)"],
+    ["pattern", "an argument of `find` (#347)"],
 ]);
 
 // Numeric constants whose names confess duration, size, count, or pacing, and why each is mechanism.

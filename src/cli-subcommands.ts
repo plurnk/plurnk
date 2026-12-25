@@ -41,7 +41,11 @@ import {
     type ShareDownloadResult,
 } from "./cli-share.ts";
 import {
+    executeActorsCommand,
     executeFamilyCommand,
+    executeFindCommand,
+    executeReadCommand,
+    executeStage2ConfigCommand,
     formatActionErrorDetail,
     formatExecResultLine,
     formatLogEntries,
@@ -50,6 +54,7 @@ import {
     resolvePersonasFamilyCommand,
     writeErrorJsonl,
 } from "./repl-commands.ts";
+import { ACTORS_USAGE_TEXT } from "./client-kit-bridge.ts";
 import { runCliAcp, type CliAcpStreams } from "./cli-acp.ts";
 import { runCliCompletion } from "./cli-options.ts";
 import { buildChromiumAppArgs, findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
@@ -778,7 +783,61 @@ export const runCliLogRead = async (
     }
 };
 
-export const runCliReadCoord = async (coord: string, options: CliCommonOptions): Promise<number> => {
+export const runCliStage2Config = async (
+    stage2Args: readonly string[],
+    options: CliCommonOptions,
+): Promise<number> => {
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        const isServiceOnly =
+            stage2Args.includes("service") &&
+            (stage2Args.includes("--scope") || stage2Args.some((t) => t === "--scope=service"));
+        let sessionId: string | undefined;
+        if (!isServiceOnly) {
+            const session = await openCliSession(client, {
+                ...options,
+                sessionId: options.sessionId ?? options.termSession ?? "session1",
+            });
+            sessionId = session.sessionId;
+        }
+        let errorExitCode: number | null = null;
+        await executeStage2ConfigCommand(
+            client,
+            stage2Args,
+            {
+                ...(sessionId !== undefined ? { sessionId } : {}),
+                workspace: options.workspace,
+                session: options.sessionId ?? options.termSession,
+                cwd: options.cwd,
+            },
+            {
+                json: options.json,
+                stdout: process.stdout,
+                onError: (problem) => {
+                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
+                    if (options.json) {
+                        writeErrorJsonl(process.stderr, problem);
+                    } else {
+                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
+                    }
+                },
+            },
+        );
+        return errorExitCode ?? 0;
+    } finally {
+        client.close();
+    }
+};
+
+export const runCliReadEntry = async (
+    readArgs: readonly string[],
+    options: CliCommonOptions,
+): Promise<number> => {
     const client = new AcpClient({
         url: options.url,
         credential: options.credential,
@@ -787,27 +846,72 @@ export const runCliReadCoord = async (coord: string, options: CliCommonOptions):
     try {
         await ensureDaemonConnected(client, options);
         assertSessionAuthority(client);
-        const target = coord.includes("://") ? coord : `log:///${coord}`;
-        const result = await client.action(
-            "entry.read",
-            { target },
+        let errorExitCode: number | null = null;
+        await executeReadCommand(
+            client,
+            readArgs,
             {
                 workspace: options.workspace,
                 session: options.sessionId ?? options.termSession,
                 cwd: options.cwd,
             },
+            {
+                json: options.json,
+                stdout: process.stdout,
+                onError: (problem) => {
+                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
+                    if (options.json) {
+                        writeErrorJsonl(process.stderr, problem);
+                    } else {
+                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
+                    }
+                },
+            },
         );
-        if (options.json) {
-            process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-            return 0;
-        }
-        const rec = result as Record<string, unknown>;
-        const entry = rec.entry as Record<string, unknown> | undefined;
-        const channels = (entry?.channels ?? {}) as Record<string, { readonly content?: string }>;
-        const body =
-            channels.body?.content ?? channels.stdout?.content ?? JSON.stringify(result, null, 2);
-        process.stdout.write(body.endsWith("\n") ? body : `${body}\n`);
-        return 0;
+        return errorExitCode ?? 0;
+    } finally {
+        client.close();
+    }
+};
+
+export const runCliReadCoord = async (coord: string, options: CliCommonOptions): Promise<number> =>
+    await runCliReadEntry([coord], options);
+
+export const runCliFind = async (
+    findArgs: readonly string[],
+    options: CliCommonOptions,
+): Promise<number> => {
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
+        let errorExitCode: number | null = null;
+        await executeFindCommand(
+            client,
+            findArgs,
+            {
+                workspace: options.workspace,
+                session: options.sessionId ?? options.termSession,
+                cwd: options.cwd,
+            },
+            {
+                json: options.json,
+                stdout: process.stdout,
+                onError: (problem) => {
+                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
+                    if (options.json) {
+                        writeErrorJsonl(process.stderr, problem);
+                    } else {
+                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
+                    }
+                },
+            },
+        );
+        return errorExitCode ?? 0;
     } finally {
         client.close();
     }
@@ -853,6 +957,10 @@ export const runCliFamily = async (
     options: CliCommonOptions,
 ): Promise<number> => {
     if (familyArgs.includes("--help") || familyArgs.includes("-h") || familyArgs[0] === "help") {
+        if (family === "actors") {
+            process.stdout.write(ACTORS_USAGE_TEXT.replace(/^usage: \/?actors\b/u, "usage: plurnk actors"));
+            return 0;
+        }
         if (family === "schedule") {
             process.stdout.write(SCHEDULE_USAGE.replace(/^usage: \/?schedule\b/u, "usage: plurnk schedule"));
             return 0;
@@ -862,6 +970,63 @@ export const runCliFamily = async (
             `usage: plurnk ${family} [list|discover|add|replace|enable|disable|remove${extra}] [options]\n`,
         );
         return 0;
+    }
+    if (family === "actors") {
+        let effectiveWorkspace = options.workspace;
+        let effectiveJson = options.json;
+        const cleanedArgs: string[] = [];
+        for (let i = 0; i < familyArgs.length; i += 1) {
+            const tok = familyArgs[i] ?? "";
+            if (tok === "--workspace" && familyArgs[i + 1] !== undefined) {
+                effectiveWorkspace = familyArgs[++i];
+            } else if (tok.startsWith("--workspace=")) {
+                effectiveWorkspace = tok.slice("--workspace=".length);
+            } else if (tok === "--json" && (familyArgs[i + 1] === undefined || !familyArgs[i + 1]!.trimStart().startsWith("{"))) {
+                effectiveJson = true;
+            } else {
+                cleanedArgs.push(tok);
+            }
+        }
+        const client = new AcpClient({
+            url: options.url,
+            credential: options.credential,
+            env: options.env,
+        });
+        try {
+            await ensureDaemonConnected(client, options);
+            const session = await openCliSession(client, {
+                ...options,
+                workspace: effectiveWorkspace,
+                sessionId: options.sessionId ?? options.termSession,
+            });
+            let errorExitCode: number | null = null;
+            await executeActorsCommand(
+                client,
+                cleanedArgs,
+                {
+                    sessionId: session.sessionId,
+                    workspace: effectiveWorkspace,
+                    session: options.sessionId ?? options.termSession,
+                    cwd: options.cwd,
+                },
+                {
+                    json: effectiveJson,
+                    surface: "cli",
+                    stdout: process.stdout,
+                    onError: (problem) => {
+                        errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
+                        if (effectiveJson) {
+                            writeErrorJsonl(process.stderr, problem);
+                        } else {
+                            process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
+                        }
+                    },
+                },
+            );
+            return errorExitCode ?? 0;
+        } finally {
+            client.close();
+        }
     }
     if (family === "personas") {
         try {

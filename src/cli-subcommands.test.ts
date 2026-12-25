@@ -2050,3 +2050,243 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source} {�
         rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test("{§cli-term-mode} {§cli-interactive-command-discovery} {§cli-configuration-source} {§cli-subcommands}: direct MCP server/fence expressions, streamable-http MCP flags, persona scopes/visibility, actors directory, remote Stage-2 /config, and zero-token /read + /find (#347)", async () => {
+    const actionCalls: Array<{ kind: string; params: Record<string, unknown>; binding?: unknown }> = [];
+    const promptCalls: Array<{ sessionId: string; blocks: unknown }> = [];
+    const fakeClient = {
+        action: async (kind: string, params: Record<string, unknown>, binding?: unknown) => {
+            actionCalls.push({ kind, params, binding });
+            if (kind === "op.exec") {
+                return { results: [{ status: 200, content: `EXEC:${String(params.text ?? "")}` }] };
+            }
+            if (kind === "workspace.actors.list") {
+                return {
+                    policy: "closed",
+                    actors: [{ id: "kid-1", userName: "maya", displayName: "Maya", active: true, roles: [{ value: "student" }] }],
+                };
+            }
+            if (kind === "workspace.actors.set") {
+                return { actor: params.actor };
+            }
+            if (kind === "workspace.actors.remove") {
+                return { id: params.id, removed: true };
+            }
+            if (kind.endsWith(".config.list")) {
+                return {
+                    entries: [
+                        { key: "PLURNK_SERVICE_PROPOSALS", value: "accept", origin: "workspace", secret: false },
+                        { key: "OPENAI_API_KEY", value: "", configured: true, origin: "service", secret: true },
+                    ],
+                };
+            }
+            if (kind.endsWith(".config.set")) {
+                return { entry: { key: params.key, secret: params.secret === true } };
+            }
+            if (kind.endsWith(".config.unset")) {
+                return { key: params.key, removed: true };
+            }
+            if (kind === "entry.read") {
+                return {
+                    entry: {
+                        channels: {
+                            body: { content: `READ:${String(params.target)}` },
+                            stdout: { content: `STDOUT:${String(params.target)}` },
+                        },
+                    },
+                };
+            }
+            if (kind === "entry.find") {
+                return {
+                    items: [{ uri: "ops://session1/1/1/1", channels: ["body"], matchCount: 2 }],
+                    total: 1,
+                    truncated: false,
+                };
+            }
+            if (kind === "workspace.personas.add" || kind === "workspace.personas.replace") {
+                return {
+                    definition: {
+                        alias: params.alias,
+                        state: "active",
+                        definition: {
+                            description: params.description ?? "Tutor",
+                            visibility: params.visibility,
+                            scopes: params.scopes,
+                        },
+                    },
+                };
+            }
+            return { definition: { alias: params.alias ?? "api", state: "active", definition: params } };
+        },
+        prompt: async (sessionId: string, blocks: unknown) => {
+            promptCalls.push({ sessionId, blocks });
+            return { stopReason: "end_turn" };
+        },
+    } as unknown as AcpClient;
+
+    let outBuf = "";
+    let errBuf = "";
+    const stdout = new Writable({
+        write(chunk, _enc, cb) {
+            outBuf += String(chunk);
+            cb();
+        },
+    });
+    const stderr = new Writable({
+        write(chunk, _enc, cb) {
+            errBuf += String(chunk);
+            cb();
+        },
+    });
+    const events = new Writable({
+        write(_chunk, _enc, cb) {
+            cb();
+        },
+    });
+    const reasoning = new Writable({
+        write(_chunk, _enc, cb) {
+            cb();
+        },
+    });
+
+    const { dispatchReplSubmission } = await import("./repl-input-reader.ts");
+    const fakeSession = {
+        sessionId: "1#session1",
+        availableCommands: [],
+        cursors: new Map(),
+        configOptions: [
+            {
+                configId: "mcp:gitea",
+                name: "mcp:gitea",
+                type: "boolean",
+                currentValue: true,
+                _meta: { plurnk: { state: "active", tools: ["list_issues", "issue_write"] } },
+            },
+            {
+                configId: "mcp:disabled_srv",
+                name: "mcp:disabled_srv",
+                type: "boolean",
+                currentValue: false,
+                _meta: { plurnk: { state: "disabled", tools: ["nope"] } },
+            },
+        ],
+    };
+    const replCtx = {
+        state: {
+            options: { cwd: process.cwd(), url: "http://127.0.0.1:1066/acp", env: {}, auto: false, yolo: false, json: false } as unknown as CliCommonOptions,
+            streams: { stdin: process.stdin, stdout, stderr, events, reasoning },
+            pendingGates: new Map(),
+            currentWorkspace: "ws1",
+            currentSessionName: "session1",
+            currentProjectRoot: process.cwd(),
+            boundWorkspaceProjectRoot: process.cwd(),
+            currentLifecycle: "idle",
+            currentYolo: false,
+            forceReviewNextRun: false,
+            stagedComposerText: "",
+            activeLocalOAuthControllers: new Set(),
+            activeLocalMcpOAuth: 0,
+        },
+        client: fakeClient,
+        hasCustomEventsStream: false,
+        getSession: () => fakeSession as never,
+        setSession: () => {},
+        bindSession: async () => fakeSession as never,
+        adoptForkedSession: async () => fakeSession as never,
+        emitSessionBound: () => {},
+        flushReasoningNewline: () => {},
+    };
+
+    // 1. Direct MCP server call, ```mcp fence, non-mcp code fence (prompt), and `: ` literal escape
+    await dispatchReplSubmission('gitea.list_issues({ owner: "plurnk" })', replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "op.exec");
+    assert.equal(actionCalls.at(-1)?.params.text, 'gitea.list_issues({ owner: "plurnk" })');
+
+    await dispatchReplSubmission('```mcp\nawait gitea.issue_write({ id: 1 })\n```', replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "op.exec");
+    assert.equal(actionCalls.at(-1)?.params.text, "await gitea.issue_write({ id: 1 })");
+
+    const actionsBeforePrompt = actionCalls.length;
+    await dispatchReplSubmission('```ts\nconst x = gitea.list_issues({});\n```', replCtx as never);
+    assert.equal(actionCalls.length, actionsBeforePrompt, "non-mcp Markdown fences must route as prompts, not op.exec");
+    assert.equal(promptCalls.length, 1);
+
+    await dispatchReplSubmission(': gitea.list_issues({ owner: "plurnk" })', replCtx as never);
+    assert.equal(actionCalls.length, actionsBeforePrompt, "leading `: ` must escape direct MCP dispatch");
+    assert.equal(promptCalls.length, 2);
+
+    await dispatchReplSubmission('disabled_srv.nope({})', replCtx as never);
+    assert.equal(actionCalls.length, actionsBeforePrompt, "disabled MCP servers must not trigger op.exec");
+    assert.equal(promptCalls.length, 3);
+
+    // 2. Slash /actors, /config, /read, /find, /mcp HTTP flags, /personas --scopes & --visibility
+    outBuf = "";
+    await dispatchReplSubmission("/actors set kid-1 --handle maya --name Maya --role student", replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "workspace.actors.set");
+    assert.match(outBuf, /kid-1\s+@maya\s+active\s+Maya\s+roles=student/u);
+
+    outBuf = "";
+    await dispatchReplSubmission("/actors list", replCtx as never);
+    assert.match(outBuf, /policy: closed\nkid-1\s+@maya/u);
+
+    outBuf = "";
+    await dispatchReplSubmission("/config --scope service set --secret OPENAI_API_KEY=sk-test", replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "service.config.set");
+    assert.deepEqual(actionCalls.at(-1)?.params, { key: "OPENAI_API_KEY", value: "sk-test", secret: true });
+    assert.match(outBuf, /OPENAI_API_KEY = <secret>\s+\(service\)/u);
+
+    outBuf = "";
+    await dispatchReplSubmission("/read 1/2/3#stdout", replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "entry.read");
+    assert.deepEqual(actionCalls.at(-1)?.params, { target: "log:///1/2/3", channel: "stdout" });
+    assert.match(outBuf, /STDOUT:log:\/\/\/1\/2\/3/u);
+
+    outBuf = "";
+    await dispatchReplSubmission("/find ops://* error --limit 5", replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "entry.find");
+    assert.deepEqual(actionCalls.at(-1)?.params, { path: "ops://*", pattern: "error", limit: 5 });
+    assert.match(outBuf, /ops:\/\/session1\/1\/1\/1\s+#body\s+matches=2/u);
+
+    outBuf = "";
+    await dispatchReplSubmission('/mcp add remote --url https://mcp.example.com --header "X-Org: ptl" --bearer sk-1 --skill triage', replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "workspace.mcp.add");
+    assert.deepEqual(actionCalls.at(-1)?.params, {
+        alias: "remote",
+        type: "streamable-http",
+        url: "https://mcp.example.com",
+        headers: { "X-Org": "ptl" },
+        authorization: { type: "bearer", token: "${MCP_BEARER_TOKEN}" },
+        plurnkSkills: ["triage"],
+        secrets: { MCP_BEARER_TOKEN: "sk-1" },
+    });
+
+    outBuf = "";
+    await dispatchReplSubmission('/personas add tutor --description "Math tutor" --body "Guide." --visibility actor --scopes ""', replCtx as never);
+    assert.equal(actionCalls.at(-1)?.kind, "workspace.personas.add");
+    assert.deepEqual(actionCalls.at(-1)?.params.scopes, []);
+    assert.equal(actionCalls.at(-1)?.params.visibility, "actor");
+    assert.match(outBuf, /tutor\s+active\s+Math tutor\s+visibility=actor\s+scopes=\[\]/u);
+    assert.equal(errBuf, "");
+
+    // 3. Tab completion across built-in VM tools, attached MCP server tools, /actors, /config, /read, /find, /mcp, /personas
+    const compCtx = {
+        cwd: process.cwd(),
+        getProjectRoot: () => process.cwd(),
+        getMcpTools: () => ({ gitea: ["list_issues", "issue_write"] }),
+        getFamilyAliases: (f: string) => (f === "mcp" ? ["gitea"] : []),
+    };
+    const builtinComp = await completeInput("plurnk.sc", compCtx);
+    assert.ok(builtinComp.suggestions.some((s) => s.value === "plurnk.schedule"));
+    const mcpToolComp = await completeInput("gitea.li", compCtx);
+    assert.deepEqual(mcpToolComp.suggestions.map((s) => s.value), ["gitea.list_issues"]);
+    const actorsComp = await completeInput("/actors ", compCtx);
+    assert.deepEqual(actorsComp.suggestions.map((s) => s.value), ["list", "set", "remove", "policy"]);
+    const cfgComp = await completeInput("/config --scope ", compCtx);
+    assert.deepEqual(cfgComp.suggestions.map((s) => s.value), ["session", "workspace", "service"]);
+    const readComp = await completeInput("/read op", compCtx);
+    assert.ok(readComp.suggestions.some((s) => s.value === "ops://"));
+    const mcpHttpFlagComp = await completeInput("/mcp add remote --be", compCtx);
+    assert.deepEqual(mcpHttpFlagComp.suggestions.map((s) => s.value), ["--bearer"]);
+    const personaVisComp = await completeInput("/personas add tutor --visibility ", compCtx);
+    assert.deepEqual(personaVisComp.suggestions.map((s) => s.value), ["workspace", "actor"]);
+});

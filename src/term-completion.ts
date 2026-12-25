@@ -4,12 +4,12 @@ import { readdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
 import {
-    completeInteractiveCommand,
     longestCommonPrefix as contractsLongestCommonPrefix,
 } from "@plurnk/plurnk-client-kit";
 import {
-    PLURNK_OPS,
-} from "@plurnk/plurnk-contracts";
+    BUILTIN_VM_TOOLS,
+    completeInteractiveCommandCompat,
+} from "./client-kit-bridge.ts";
 
 export const longestCommonPrefix = contractsLongestCommonPrefix;
 
@@ -18,7 +18,7 @@ export interface PathPartial {
     readonly partial: string;
 }
 
-const EXPRESSION_TARGET_PARTIAL = /^(?:await\s+)?plurnk\.[A-Za-z0-9_]+\s*\(\s*\{\s*(?:path|from|to|target)\s*:\s*["']([^"'\n]*)$/u;
+const EXPRESSION_TARGET_PARTIAL = /^(?:await\s+)?[a-z][a-z0-9_-]*\.[A-Za-z0-9_$-]+\s*\(\s*\{\s*(?:path|from|to|target)\s*:\s*["']([^"'\n]*)$/u;
 
 export const pathPartial = (line: string): PathPartial | null => {
     const verb = line.match(/^\/(?:import|script)\s+(\S*)$/u);
@@ -45,14 +45,14 @@ export interface DslOpPartial {
 }
 
 export const dslOpPartial = (line: string): DslOpPartial | null => {
-    const match = line.match(/^((?:await\s+)?plurnk\.)([A-Za-z]*)$/u);
+    const match = line.match(/^((?:await\s+)?plurnk\.)([A-Za-z0-9_$-]*)$/u);
     return match ? { prefix: match[1]!, typed: match[2]! } : null;
 };
 
 export const completeOps = ({ prefix, typed }: DslOpPartial): [string[], string] => {
     const lower = typed.toLowerCase();
     return [
-        PLURNK_OPS.map((operation) => operation.toLowerCase())
+        BUILTIN_VM_TOOLS
             .filter((operation) => operation.startsWith(lower))
             .map((operation) => `${prefix}${operation}`),
         `${prefix}${typed}`,
@@ -161,6 +161,8 @@ export interface CompletionContext {
     readonly getEffortsForModel?: (selector: string) => Promise<readonly string[] | null>;
     readonly getPersonas?: () => readonly string[];
     readonly getFamilyAliases?: (family: string) => readonly string[];
+    readonly getMcpTools?: () => Readonly<Record<string, readonly string[]>>;
+    readonly getActorIds?: () => readonly string[];
     readonly getSessionNames?: () => readonly string[];
     readonly getWorkspaceNames?: () => readonly string[];
     readonly getPendingGateIds?: () => readonly string[];
@@ -282,6 +284,23 @@ export const completeInput = async (
         );
     }
 
+    const personaVisValueMatch =
+        /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?(?:add|replace)\s+\S+(?:\s+[\s\S]*)?\s+--visibility(?:\s+|=)([A-Za-z]*)$/u.exec(
+            line,
+        );
+    if (personaVisValueMatch !== null) {
+        const visOpts =
+            /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?replace\b/u.test(line)
+                ? ["workspace", "actor", "none"]
+                : ["workspace", "actor"];
+        return namespace(
+            visOpts,
+            personaVisValueMatch[1]!,
+            (v) => (v === "none" ? "clear visibility override" : "persona session visibility"),
+            options,
+        );
+    }
+
     const personaMutateFlagMatch =
         /^\/personas\s+(?:--scope(?:=|\s+)(?:workspace|service)\s+)?(?:add|replace)\s+\S+(?:\s+[\s\S]*)?\s+(--[-\w]*)$/u.exec(
             line,
@@ -293,6 +312,8 @@ export const completeInput = async (
             { value: "--body", description: "inline persona instructions" },
             { value: "--model", description: "default model selector" },
             { value: "--effort", description: "default reasoning effort" },
+            { value: "--scopes", description: "capability ceiling CSV/JSON (\"\" for zero-I/O)" },
+            { value: "--visibility", description: "session isolation visibility (workspace|actor)" },
             { value: "--output-schema", description: "JSON Schema object or @file" },
         ];
         const descByFlag = new Map(personaFlags.map((f) => [f.value, f.description]));
@@ -335,13 +356,15 @@ export const completeInput = async (
         description: adv.description,
     }));
 
-    const contractResult = completeInteractiveCommand(normalizedLine, {
+    const contractResult = completeInteractiveCommandCompat(normalizedLine, {
         surface: "term",
         projectRoot: ctx.getProjectRoot(),
         models: ctx.getModels?.() ?? [],
         efforts: ctx.getEfforts?.() ?? [],
         personas: ctx.getPersonas?.() ?? ["none"],
         ...(familyAliases !== undefined ? { familyAliases } : {}),
+        ...(ctx.getMcpTools !== undefined ? { mcpTools: ctx.getMcpTools() } : {}),
+        ...(ctx.getActorIds !== undefined ? { actorIds: ctx.getActorIds() } : {}),
         sessionNames: ctx.getSessionNames?.() ?? [],
         workspaceNames: ctx.getWorkspaceNames?.() ?? [],
         pendingGateIds: ctx.getPendingGateIds?.() ?? [],

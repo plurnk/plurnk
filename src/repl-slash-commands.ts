@@ -33,7 +33,11 @@ import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
 import { formatThemeStatus, isThemeMode, resolveScheme, setThemeMode } from "./color.ts";
 import {
     createOAuthTimeoutSignal,
+    executeActorsCommand,
     executeFamilyCommand,
+    executeFindCommand,
+    executeReadCommand,
+    executeStage2ConfigCommand,
     extractActionProblem,
     extractChronologicalHistory,
     formatActionErrorDetail,
@@ -792,6 +796,43 @@ export const dispatchSlashCommand = async (
             const opt = session.configOptions.find((o) => o.configId === mappedConfigId);
             if (opt !== undefined) {
                 streams.stdout.write(`${formatConfigOption(opt)}\n`);
+            }
+            return "continue";
+        }
+
+        if (cmd === "actors" || cmd === "config" || cmd === "read" || cmd === "find") {
+            const rawTail = line.replace(/^\/\S+(?:\s+)?/u, "");
+            let cmdArgs: readonly string[];
+            try {
+                cmdArgs = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
+            } catch (err) {
+                if (isRecord(err) && isRecord(err.problem)) {
+                    writeErrorJsonl(streams.stderr, err.problem);
+                    return "continue";
+                }
+                throw err;
+            }
+            const io = {
+                surface: "repl" as const,
+                stdout: streams.stdout,
+                onError: (problem: {
+                    readonly type: string;
+                    readonly title: string;
+                    readonly status: number;
+                    readonly detail: string;
+                    readonly diagnostic?: string;
+                    readonly recovery?: string;
+                    readonly retryable?: boolean;
+                }) => writeErrorJsonl(streams.stderr, problem),
+            };
+            if (cmd === "actors") {
+                await executeActorsCommand(client, cmdArgs, bindingContext(), io);
+            } else if (cmd === "config") {
+                await executeStage2ConfigCommand(client, cmdArgs, bindingContext(), io);
+            } else if (cmd === "read") {
+                await executeReadCommand(client, cmdArgs, bindingContext(), io);
+            } else {
+                await executeFindCommand(client, cmdArgs, bindingContext(), io);
             }
             return "continue";
         }

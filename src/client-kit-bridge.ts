@@ -1429,7 +1429,7 @@ export interface ShellTurnOutcomeCompat {
 
 export const formatShellTurnPromptCompat = (
     command: string,
-    outcome?: ShellTurnOutcomeCompat,
+    outcome: ShellTurnOutcomeCompat = {},
 ): string => {
     if (typeof kit.formatShellTurnPrompt === "function") {
         return (
@@ -1440,32 +1440,29 @@ export const formatShellTurnPromptCompat = (
         )(command, outcome);
     }
     const cleanCommand = command.trim();
-    const exitCode = typeof outcome?.exitCode === "number" ? outcome.exitCode : undefined;
-    const status = typeof outcome?.status === "number" ? outcome.status : undefined;
-    const statusSuffix =
-        exitCode !== undefined && exitCode !== 0
-            ? ` (exit ${String(exitCode)})`
-            : exitCode === undefined && status !== undefined && status >= 400
-              ? ` (status ${String(status)})`
-              : "";
-    const out = typeof outcome?.stdout === "string" ? outcome.stdout : "";
-    const err = typeof outcome?.stderr === "string" ? outcome.stderr : "";
-    let body = "";
-    if (out.length > 0 && err.length > 0) {
-        body = `${out.replace(/\r?\n$/u, "")}\n${err}`;
-    } else if (out.length > 0 || err.length > 0) {
-        body = out || err;
-    } else if (typeof outcome?.content === "string" && outcome.content.length > 0) {
-        body = outcome.content;
+    const exitCode =
+        typeof outcome.exitCode === "number" && Number.isFinite(outcome.exitCode)
+            ? outcome.exitCode
+            : typeof outcome.status === "number" && outcome.status >= 400
+              ? outcome.status
+              : 0;
+    const rawOutput =
+        typeof outcome.content === "string" && outcome.content.length > 0
+            ? outcome.content
+            : [outcome.stdout ?? "", outcome.stderr ?? ""]
+                  .filter((part) => part.length > 0)
+                  .join("\n");
+    const trimmedOutput = rawOutput.replace(/\r?\n$/u, "");
+    const header = `$ ${cleanCommand} (exit ${String(exitCode)})`;
+    if (trimmedOutput.length === 0) {
+        return `${header}\n(no output)`;
     }
-    const normalizedBody = body.replace(/\r?\n$/u, "");
-    if (normalizedBody.length === 0) {
-        return `$ ${cleanCommand}${statusSuffix}\n(no output)`;
+    let fenceLen = 3;
+    for (const match of trimmedOutput.matchAll(/`+/gu)) {
+        if (match[0].length >= fenceLen) {
+            fenceLen = match[0].length + 1;
+        }
     }
-    let maxTicks = 2;
-    for (const match of normalizedBody.matchAll(/`+/gu)) {
-        if (match[0].length > maxTicks) maxTicks = match[0].length;
-    }
-    const fence = "`".repeat(maxTicks + 1);
-    return `$ ${cleanCommand}${statusSuffix}\n${fence}text\n${normalizedBody}\n${fence}`;
+    const fence = "`".repeat(fenceLen);
+    return `${header}\n${fence}\n${trimmedOutput}\n${fence}`;
 };

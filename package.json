@@ -85,7 +85,7 @@
     },
     "dependencies": {
         "@agentclientprotocol/sdk": "^2.16.1",
-        "@earendil-works/pi-tui": "1.11.0",
+        "@earendil-works/pi-tui": "1.12.0",
         "@plurnk/plurnk-acp": "^14.2.0",
         "@plurnk/plurnk-client-kit": "^14.2.0",
         "@plurnk/plurnk-contracts": "^14.2.0",

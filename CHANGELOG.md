@@ -6,7 +6,7 @@
 
 - **`!` Passive Shell Escape vs `!!` Shell-Turn Prompt Dispatch:** Split single `! <command>` (passive out-of-band `_plurnk` `op.exec` shell escape at zero model turns, streaming verbatim `stdout`/`stderr` with exit codes `0`/`3`/`4`/`64` in one-shot CLI) from double `!! <command>` (executing `op.exec` `plurnk.sh` and submitting formatted command, exit status, and fenced output via `session/prompt` across one-shot CLI, REPL, and Term, `#348`).
 - **Client-Subsystem Parity (`mcp` Fences, Server Expressions, `/actors`, `/config`, `/read`, `/find`):** Add standalone `mcp`-fenced block and enabled workspace `<server>.<tool>(...)` direct expression execution, full `/mcp` HTTP auth/header/skill flags and `/personas --visibility`, interactive & CLI `/actors`, `/config`, `/read`, and `/find` workspace URI inspection, and progressive tab-completion (`#347`).
-- **Dependencies & CI:** Upgrade `@agentclientprotocol/sdk` to `^2.16.1`, align `@plurnk/*` dependencies to `^14.2.0`, add zero-secret Linux/macOS CI verification and composite-action smoke checks, and restore Gitea as canonical development forge with GitHub as public mirror (`#159`, `#160`, `#161`, `#345`, `#346`).
+- **Dependencies & CI:** Upgrade `@agentclientprotocol/sdk` to `^2.16.1` and `@earendil-works/pi-tui` to `1.12.0`, align `@plurnk/*` dependencies to `^14.2.0`, add zero-secret Linux/macOS CI verification and composite-action smoke checks, and restore Gitea as canonical development forge with GitHub as public mirror (`#159`, `#160`, `#161`, `#345`, `#346`, `#348`).
 
 ## 14.1.0
 

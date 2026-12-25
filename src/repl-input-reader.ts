@@ -6,7 +6,11 @@ import * as readline from "node:readline";
 import type { ForkSessionResponse } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession } from "./acp-session.ts";
-import { extractDirectMcpExpressionCompat, extractEnabledMcpCatalog } from "./client-kit-bridge.ts";
+import {
+    extractDirectMcpExpressionCompat,
+    extractEnabledMcpCatalog,
+    formatShellTurnPromptCompat,
+} from "./client-kit-bridge.ts";
 import { resolveLearnCommand } from "./commands.ts";
 import {
     buildPromptBlocks,
@@ -326,22 +330,43 @@ export const dispatchReplSubmission = async (
     }
 
     if (line.startsWith("!")) {
-        const shellCmd = line.replace(/^!+\s*/u, "");
+        const isTurn = line.startsWith("!!");
+        const shellCmd = (isTurn ? line.slice(2) : line.slice(1)).trimStart();
         if (shellCmd.length === 0) {
             writeErrorJsonl(streams.stderr, {
                 type: "https://problems.plurnk.xyz/client/usage",
                 title: "Empty shell command",
                 status: 400,
-                detail: "usage: ! <command>",
+                detail: isTurn ? "usage: !! <command>" : "usage: ! <command>",
             });
             return "continue";
         }
         const stmt = `plurnk.sh(${JSON.stringify({ command: shellCmd })})`;
         try {
             const res = await client.action("op.exec", { text: stmt }, bindingContext());
-            for (const r of res.results ?? []) {
+            const results = res.results ?? [];
+            for (const r of results) {
                 const out = formatExecResultLine(r);
                 streams.stdout.write(out.endsWith("\n") ? out : `${out}\n`);
+            }
+            if (isTurn) {
+                const first = results[0] as
+                    | {
+                          readonly status?: number;
+                          readonly exitCode?: number;
+                          readonly stdout?: string;
+                          readonly stderr?: string;
+                          readonly content?: string;
+                      }
+                    | undefined;
+                if (
+                    typeof first?.status === "number" &&
+                    first.status >= 400 &&
+                    typeof first.exitCode !== "number"
+                ) {
+                    return "continue";
+                }
+                return sendPromptLine(formatShellTurnPromptCompat(shellCmd, first), false);
             }
         } catch (err) {
             const extracted = extractActionProblem(err);

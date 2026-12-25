@@ -213,11 +213,37 @@ const createMockAcpServer = async () => {
                             ],
                         };
                     }
+                    if (rawText.includes("EXIT_7")) {
+                        return {
+                            results: [
+                                {
+                                    status: 200,
+                                    exitCode: 7,
+                                    stdout: "out7\n",
+                                    stderr: "err7\n",
+                                    content: "out7\nerr7\n",
+                                },
+                            ],
+                        };
+                    }
+                    if (rawText.includes("CANCEL_499")) {
+                        return {
+                            results: [
+                                {
+                                    status: 499,
+                                    problem: { status: 499, title: "Cancelled", detail: "OP_EXEC_CANCELLED" },
+                                },
+                            ],
+                        };
+                    }
                     return {
                         results: [
                             {
                                 status: 200,
-                                content: `OP_EXEC_OK: ${rawText.replace(/\r?\n/gu, "\\n")}`,
+                                exitCode: 0,
+                                stdout: `OP_EXEC_OK: ${rawText.replace(/\r?\n/gu, "\\n")}\n`,
+                                stderr: "",
+                                content: `OP_EXEC_OK: ${rawText.replace(/\r?\n/gu, "\\n")}\n`,
                             },
                         ],
                     };
@@ -1528,9 +1554,40 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source}: o
         await waitLine((l) => l.includes("repl-extractor") && l.includes("outputSchema"));
         sessionIn.write('/personas replace repl-extractor --description "Extractor" --body "Extract." --output-schema none\n');
         await waitLine((l) => l.includes("repl-extractor") && !l.includes("outputSchema"));
+        sessionIn.write("! echo PASSIVE_ONLY\n");
+        await waitLine((l) => l.includes("OP_EXEC_OK:") && l.includes("PASSIVE_ONLY"));
+        sessionIn.write("!! echo SHELL_TURN_WAKE\n");
+        await waitLine((l) => l.includes("OP_EXEC_OK:") && l.includes("SHELL_TURN_WAKE"));
+        await waitLine((l) => l.includes("$ echo SHELL_TURN_WAKE"));
         sessionIn.write("/quit\n");
         assert.equal(await replPromise, 0);
         outRl.close();
+
+        // 6. One-shot `! <command>` passive shell escape vs `!! <command>` shell-turn submission (#348)
+        const emptySingle = await runCli(["!   "], baseEnv);
+        assert.equal(emptySingle.status, 64);
+
+        const emptyDouble = await runCli(["!!   "], baseEnv);
+        assert.equal(emptyDouble.status, 64);
+
+        const passiveOk = await runCli(["! ! test -f missing"], baseEnv);
+        assert.equal(passiveOk.status, 0, `stderr: ${passiveOk.stderr}`);
+        assert.match(passiveOk.stdout, /OP_EXEC_OK:.*! test -f missing/u);
+        assert.equal(passiveOk.reasoning, "", "single ! must not wake model reasoning/turns");
+
+        const passiveFail = await runCli(["! EXIT_7"], baseEnv);
+        assert.equal(passiveFail.status, 4);
+        assert.equal(passiveFail.stdout, "out7\n");
+        assert.equal(passiveFail.stderr, "err7\n");
+
+        const passiveCancel = await runCli(["! CANCEL_499"], baseEnv);
+        assert.equal(passiveCancel.status, 3);
+
+        const shellTurnRes = await runCli(["!! EXIT_7"], baseEnv);
+        assert.equal(shellTurnRes.status, 0, `stderr: ${shellTurnRes.stderr}`);
+        assert.match(shellTurnRes.stdout, /\$ EXIT_7 \(exit 7\)/u);
+        assert.match(shellTurnRes.stdout, /out7/u);
+        assert.match(shellTurnRes.stdout, /err7/u);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
         await server.close();

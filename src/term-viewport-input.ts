@@ -285,11 +285,12 @@ export const routeAndSendLine = (state: TermViewportState, rawSubmission: string
         extractDirectMcpExpressionCompat(rawSubmission, {
             mcpServers: state.cachedEnabledMcpServers ?? [],
         }) !== null;
+    const isShellTurn = trimmed.startsWith("!!") && trimmed.slice(2).trim().length > 0;
     if (
         ((!trimmed.startsWith("/") && trimmed !== "?" && leadingTrimmed !== ":" && !/^:\s+$/u.test(leadingTrimmed)) ||
             expandLearnCommand(trimmed, { projectRoot: state.boundProjectRoot }) !== null ||
             isAdvertisedPromptCmd) &&
-        !trimmed.startsWith("!") &&
+        (!trimmed.startsWith("!") || isShellTurn) &&
         !isDirectMcpExpr &&
         !isLoopOrGateActive(state)
     ) {
@@ -423,9 +424,10 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
             extractDirectMcpExpressionCompat(rawText, {
                 mcpServers: state.cachedEnabledMcpServers ?? [],
             }) !== null;
+        const isShellTurn = trimmed.startsWith("!!") && trimmed.slice(2).trim().length > 0;
         if (expandedLearn !== null) {
             state.localSubmittedPrompts.push(expandedLearn);
-        } else if (!trimmed.startsWith("/") && !trimmed.startsWith("!") && !isDirectMcp) {
+        } else if (!trimmed.startsWith("/") && (!trimmed.startsWith("!") || isShellTurn) && !isDirectMcp) {
             state.localSubmittedPrompts.push(rawText);
         }
         surface.append("");

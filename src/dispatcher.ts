@@ -466,7 +466,12 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     );
                 }
             } else {
-                if (common.outputSchema !== undefined && promptText.trimStart().startsWith("!")) {
+                const trimmedPrompt = promptText.trimStart();
+                if (
+                    common.outputSchema !== undefined &&
+                    trimmedPrompt.startsWith("!") &&
+                    !trimmedPrompt.startsWith("!!")
+                ) {
                     throw usageError(
                         "Incompatible flags",
                         "--output-schema cannot be used with `! <command>` shell execution.",

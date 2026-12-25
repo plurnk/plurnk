@@ -17,6 +17,7 @@ import {
     type CliCommonOptions,
     type ClientCliProblem,
 } from "./cli-connection.ts";
+import { formatShellTurnPromptCompat } from "./client-kit-bridge.ts";
 import { usageError } from "./cli-options.ts";
 import {
     createCliElicitationHandler,
@@ -120,11 +121,77 @@ export const runCliPrompt = async (
     options: CliCommonOptions,
     customStreams?: Partial<ClientStreams>,
 ): Promise<number> => {
-    if (options.outputSchema !== undefined && promptText.trimStart().startsWith("!")) {
-        throw usageError(
-            "Incompatible flags",
-            "--output-schema cannot be used with `! <command>` shell execution.",
-        );
+    const leadingPrompt = promptText.trimStart();
+    const isDoubleBang = leadingPrompt.startsWith("!!");
+    const isSingleBang = !isDoubleBang && leadingPrompt.startsWith("!");
+    if (isSingleBang) {
+        if (options.outputSchema !== undefined) {
+            throw usageError(
+                "Incompatible flags",
+                "--output-schema cannot be used with `! <command>` shell execution.",
+            );
+        }
+        const shellCmd = leadingPrompt.slice(1).trim();
+        if (shellCmd.length === 0) {
+            throw usageError("Empty shell command", "usage: ! <command>");
+        }
+        const streams = openProcessStreams(customStreams);
+        const client = new AcpClient({
+            url: options.url,
+            credential: options.credential,
+            env: options.env,
+        });
+        try {
+            await ensureDaemonConnected(client, options);
+            assertSessionAuthority(client);
+            const stmt = `plurnk.sh(${JSON.stringify({ command: shellCmd })})`;
+            const res = await client.action(
+                "op.exec",
+                { text: stmt },
+                {
+                    workspace: options.workspace,
+                    session: options.sessionId ?? options.termSession,
+                    cwd: options.cwd,
+                },
+            );
+            const first = (res.results ?? [])[0] as
+                | {
+                      readonly status?: number;
+                      readonly exitCode?: number;
+                      readonly stdout?: string;
+                      readonly stderr?: string;
+                      readonly content?: string;
+                      readonly problem?: Record<string, unknown>;
+                  }
+                | undefined;
+            if (options.json) {
+                streams.stdout.write(`${JSON.stringify(res)}\n`);
+            } else {
+                const hasChannels = typeof first?.stdout === "string" || typeof first?.stderr === "string";
+                if (hasChannels) {
+                    if (first?.stdout) streams.stdout.write(first.stdout);
+                    if (first?.stderr) streams.stderr.write(first.stderr);
+                } else if (typeof first?.content === "string" && first.content.length > 0) {
+                    streams.stdout.write(first.content.endsWith("\n") ? first.content : `${first.content}\n`);
+                } else if (typeof first?.status === "number" && first.status >= 400) {
+                    writeErrorJsonl(streams.stderr, first.problem ?? first);
+                }
+            }
+            const status = typeof first?.status === "number" ? first.status : 200;
+            const exitCode = typeof first?.exitCode === "number" ? first.exitCode : 0;
+            if (status === 499) return 3;
+            if (status >= 400 || exitCode !== 0) return 4;
+            return 0;
+        } finally {
+            if (streams.stdin === process.stdin) {
+                process.stdin.pause();
+            }
+            client.close();
+        }
+    }
+    const shellTurnCmd = isDoubleBang ? leadingPrompt.slice(2).trim() : null;
+    if (isDoubleBang && (shellTurnCmd === null || shellTurnCmd.length === 0)) {
+        throw usageError("Empty shell command", "usage: !! <command>");
     }
     const streams = openProcessStreams(customStreams);
     const isQuestionPrompt = promptText.trimStart().startsWith("?");
@@ -367,6 +434,53 @@ export const runCliPrompt = async (
         process.on("SIGINT", onSigInt);
         process.on("SIGTERM", onSigTerm);
 
+        let effectivePromptText = promptText;
+        if (shellTurnCmd !== null) {
+            const stmt = `plurnk.sh(${JSON.stringify({ command: shellTurnCmd })})`;
+            const execRes = await client.action(
+                "op.exec",
+                { text: stmt },
+                {
+                    sessionId: session.sessionId,
+                    workspace: typeof wsInit?.name === "string" ? wsInit.name : options.workspace,
+                    session:
+                        typeof plurnkInitMeta?.sessionName === "string"
+                            ? plurnkInitMeta.sessionName
+                            : (options.sessionId ?? "session1"),
+                    cwd: options.cwd,
+                },
+            );
+            const firstExec = (execRes.results ?? [])[0] as
+                | {
+                      readonly status?: number;
+                      readonly exitCode?: number;
+                      readonly stdout?: string;
+                      readonly stderr?: string;
+                      readonly content?: string;
+                      readonly problem?: Record<string, unknown>;
+                  }
+                | undefined;
+            if (
+                typeof firstExec?.status === "number" &&
+                firstExec.status >= 400 &&
+                typeof firstExec.exitCode !== "number"
+            ) {
+                const execProblem = firstExec.problem ?? {
+                    type: "https://problems.plurnk.xyz/client/exec-failed",
+                    title: "Execution failed",
+                    status: firstExec.status,
+                    detail: `Shell execution failed with status ${String(firstExec.status)}.`,
+                };
+                if (options.json) {
+                    streams.stdout.write(`${JSON.stringify({ schemaVersion: 6, problem: execProblem })}\n`);
+                } else {
+                    writeErrorJsonl(streams.stderr, execProblem);
+                }
+                return firstExec.status === 499 ? 3 : 4;
+            }
+            effectivePromptText = formatShellTurnPromptCompat(shellTurnCmd, firstExec);
+        }
+
         const startedAt = Date.now();
         promptDispatched = true;
         session.state = "running";
@@ -398,7 +512,7 @@ export const runCliPrompt = async (
             };
             const promptRes = await client.prompt(
                 session.sessionId,
-                buildPromptBlocks(promptText, session.availableCommands),
+                buildPromptBlocks(effectivePromptText, session.availableCommands),
                 promptMeta,
             );
             await Promise.race([

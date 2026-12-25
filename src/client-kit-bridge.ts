@@ -1418,3 +1418,54 @@ export const completeInteractiveCommandCompat = (
 
     return ClientKit.completeInteractiveCommand(line, snapshot);
 };
+
+export interface ShellTurnOutcomeCompat {
+    readonly status?: number;
+    readonly exitCode?: number;
+    readonly stdout?: string;
+    readonly stderr?: string;
+    readonly content?: string;
+}
+
+export const formatShellTurnPromptCompat = (
+    command: string,
+    outcome?: ShellTurnOutcomeCompat,
+): string => {
+    if (typeof kit.formatShellTurnPrompt === "function") {
+        return (
+            kit.formatShellTurnPrompt as (
+                cmd: string,
+                out?: ShellTurnOutcomeCompat,
+            ) => string
+        )(command, outcome);
+    }
+    const cleanCommand = command.trim();
+    const exitCode = typeof outcome?.exitCode === "number" ? outcome.exitCode : undefined;
+    const status = typeof outcome?.status === "number" ? outcome.status : undefined;
+    const statusSuffix =
+        exitCode !== undefined && exitCode !== 0
+            ? ` (exit ${String(exitCode)})`
+            : exitCode === undefined && status !== undefined && status >= 400
+              ? ` (status ${String(status)})`
+              : "";
+    const out = typeof outcome?.stdout === "string" ? outcome.stdout : "";
+    const err = typeof outcome?.stderr === "string" ? outcome.stderr : "";
+    let body = "";
+    if (out.length > 0 && err.length > 0) {
+        body = `${out.replace(/\r?\n$/u, "")}\n${err}`;
+    } else if (out.length > 0 || err.length > 0) {
+        body = out || err;
+    } else if (typeof outcome?.content === "string" && outcome.content.length > 0) {
+        body = outcome.content;
+    }
+    const normalizedBody = body.replace(/\r?\n$/u, "");
+    if (normalizedBody.length === 0) {
+        return `$ ${cleanCommand}${statusSuffix}\n(no output)`;
+    }
+    let maxTicks = 2;
+    for (const match of normalizedBody.matchAll(/`+/gu)) {
+        if (match[0].length > maxTicks) maxTicks = match[0].length;
+    }
+    const fence = "`".repeat(maxTicks + 1);
+    return `$ ${cleanCommand}${statusSuffix}\n${fence}text\n${normalizedBody}\n${fence}`;
+};

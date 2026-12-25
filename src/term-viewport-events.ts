@@ -58,12 +58,15 @@ export const extractUpdateText = (content: unknown): string => {
 
 const consumeLocalSubmittedPrompt = (state: TermViewportState, text: string): boolean => {
     const trimmed = text.trim();
-    const idx = state.localSubmittedPrompts.findIndex(
-        (p) =>
+    const idx = state.localSubmittedPrompts.findIndex((p) => {
+        const pt = p.trim();
+        return (
             p === text ||
-            p.trim() === trimmed ||
-            (p.trim().startsWith("$") && /^<skill:\/\/\/[^>]+>$/u.test(trimmed)),
-    );
+            pt === trimmed ||
+            (pt.startsWith("$") && /^<skill:\/\/\/[^>]+>$/u.test(trimmed)) ||
+            (pt.startsWith("!!") && trimmed.startsWith(`$ ${pt.slice(2).trim()}`))
+        );
+    });
     if (idx < 0) return false;
     state.localSubmittedPrompts.splice(idx, 1);
     return true;

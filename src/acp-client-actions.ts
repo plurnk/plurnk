@@ -110,6 +110,13 @@ export interface DeclaredMcpSkillWire {
     };
 }
 
+export interface PersonaProfileWire {
+    readonly name: string;
+    readonly title?: string;
+    readonly description: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
 type ForwardCompatibleActionNames =
     | "service.usage.status"
     | "workspace.actors.list"
@@ -118,7 +125,8 @@ type ForwardCompatibleActionNames =
     | "session.capability.attenuate"
     | "entry.delete"
     | "workspace.mcp.declaredSkills"
-    | "workspace.mcp.events.watch";
+    | "workspace.mcp.events.watch"
+    | "workspace.personas.profiles";
 
 export type ClientPlurnkActionMap = Omit<PlurnkActionMap, ForwardCompatibleActionNames> & {
     readonly "service.usage.status": {
@@ -185,6 +193,12 @@ export type ClientPlurnkActionMap = Omit<PlurnkActionMap, ForwardCompatibleActio
         readonly result: {
             readonly watching: boolean;
             readonly target: string;
+        };
+    };
+    readonly "workspace.personas.profiles": {
+        readonly params: AcpActionTargetParams;
+        readonly result: {
+            readonly personas: readonly PersonaProfileWire[];
         };
     };
 };
@@ -317,6 +331,7 @@ export const ACP_ACTION_KINDS = [
     "workspace.skills.enable",
     "workspace.skills.disable",
     "workspace.skills.remove",
+    "workspace.personas.profiles",
     "workspace.personas.list",
     "workspace.personas.discover",
     "workspace.personas.add",

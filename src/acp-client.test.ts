@@ -582,6 +582,17 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                             watching: true,
                             target: "mcp://planner/events/quest-submitted",
                         };
+                    case "workspace.personas.profiles":
+                        return {
+                            personas: [
+                                {
+                                    name: "gookie-coach",
+                                    title: "Scoutmaster Gookie",
+                                    description: "Encouraging family study coach.",
+                                    metadata: { emoji: "🐹" },
+                                },
+                            ],
+                        };
                     case "entry.find":
                         return {
                             total: 1,
@@ -727,6 +738,9 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
             { workspaceId: 1 },
         );
         assert.equal(watching.watching, true);
+        const profiles = await client.action("workspace.personas.profiles", {}, { workspaceId: 1 });
+        assert.equal(profiles.personas[0]?.name, "gookie-coach");
+        assert.equal(profiles.personas[0]?.title, "Scoutmaster Gookie");
         assert.deepEqual(
             received.map((r) => r.kind),
             [
@@ -750,6 +764,7 @@ test("{§cli-conformance}: AcpClient.action dispatches workspace.files.{list,rea
                 "session.capability.attenuate",
                 "workspace.mcp.declaredSkills",
                 "workspace.mcp.events.watch",
+                "workspace.personas.profiles",
             ],
         );
     } finally {

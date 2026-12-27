@@ -290,6 +290,11 @@
       "evidence": ["src/cli.test.ts — Agent Skills management"],
       "dimensions": ["admission", "projection", "success", "failure", "presentation", "durability"]
     },
+    "workspace.personas.profiles": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — prompt-confidential workspace persona profiles"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
     "workspace.personas.list": {
       "posture": "vm-workspace-bridge",
       "evidence": ["src/cli.test.ts — arbitrary action round-trip"],

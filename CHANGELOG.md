@@ -1,5 +1,11 @@
 # @plurnk/plurnk
 
+## 14.3.0
+
+### Minor Changes
+
+- **Prompt-Confidential `workspace.personas.profiles` Conformance:** Align `ClientPlurnkActionMap`, `ACP_ACTION_KINDS`, and `conformance/acp-client.json` with `workspace.personas.profiles` (`PersonaProfile`, `#352`) and advance `@plurnk/*` dependency floors through `^14.5.0` (`#349`, `#350`, `#351`).
+
 ## 14.2.0
 
 ### Minor Changes

@@ -9,7 +9,11 @@
 ![A live Plurnk workspace shared across the Unix CLI, Plurnk Term, Plurnk Web, and PlurnkBot](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
 
 > [!TIP]
-> **Read the free book — [Practicing Plurnk: Building Agentic Solutions with Plurnk](https://plurnk.github.io/plurnk-book/).** Learn the principles, paradigms, and hands-on patterns behind perpetual context, multi-principal workspaces, and agentic solutions.
+> **Read the free book — [Practicing Plurnk: Building Agentic Solutions with Plurnk](https://plurnk.github.io/plurnk-book/)**, or mount it directly as an Agent Skill (`skill://plurnk-book/`):
+>
+> ```sh
+> plurnk skills add plurnk-book https://github.com/plurnk/plurnk-book.git --ref skill
+> ```
 
 ## Get started
 

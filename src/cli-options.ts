@@ -78,6 +78,7 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk acp [options]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
        plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
+       plurnk version [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
        plurnk usage [--days <n>] [--workspace <name>] [--tz <iana>] [--json]
@@ -248,6 +249,7 @@ subcommands:
   acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
   share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
+  version                 show the client and connected daemon versions
   update                  update the model catalog and show how to update Plurnk packages
   storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space
   usage                   summarize daemon or workspace token usage and spend across days and models

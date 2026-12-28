@@ -31,6 +31,7 @@ import {
     runCliLogin,
     runCliLogout,
     runCliUpdate,
+    runCliVersion,
 } from "./cli-daemon-auth.ts";
 import {
     downloadShareToPath,
@@ -73,6 +74,7 @@ export {
     runCliLogout,
     runCliShare,
     runCliUpdate,
+    runCliVersion,
     runCliWeb,
     SHARE_UNREDACTED_NOTICE,
     type CliAcpStreams,

@@ -144,7 +144,7 @@ plurnk acp [options]                         # ACPv2 stdio NDJSON passthrough
 
 | Group | Verbs |
 | --- | --- |
-| Inspect | `/help /storage /models /workspaces /sessions /actors /read /find /loops /loop` |
+| Inspect | `/help /version /storage /models /workspaces /sessions /actors /read /find /loops /loop` |
 | Policy | `/model /child /effort /persona /mode /yolo /config /theme` |
 | Workspace | `/workspace /rename /share /rewind /session /fork /parent /enter /older /newer` |
 | Functionality | `/mcp /skills /personas /members /env /schedule` |
@@ -228,6 +228,7 @@ Subcommands inspect or configure daemon state without running a model loop (`--j
 | `plurnk share [<dest>] [--format sqlite\|digest-tar] [--workspace <name>]` | Streams a consistent WAL-safe whole-database SQLite snapshot (`format=sqlite`) or unredacted forensic digest (`format=digest-tar`, extracted into `<dest>` directory or saved as `.tar.gz`/`.tgz`) over authenticated `GET /share` (TCP/TLS or `AF_UNIX`), refusing to overwrite existing targets (`409 workspace/share-exists`) and emitting the unredacted-data notice. |
 | `/learn [--scope project\|plurnk] [instructions]` | Interactive prompt-expansion slash command that submits a prompt instructing the model to consult `mcp:///plurnk/skills.json`, distill reusable session workflow into `.agents/skills/<name>/SKILL.md` (`project`, default when the workspace has a project folder) or `$XDG_CONFIG_HOME/plurnk/skills/<name>/SKILL.md` (`plurnk`, default on folderless workspaces), and verify it via the `skills` tool. |
 | `plurnk models [search...]` / `/models` | Queries one bounded page from `models.list` (`--provider`, `--all`, `--offset`, `--limit`, defaulting to `10` models per page) without attaching a workspace; renders `selector / name / context / efforts / readiness` and pagination footer. |
+| `plurnk version` / `/version` | Connects to the daemon's `/acp` `initialize` handshake (or reads the active Term connection's `initializeResponse.info`) and reports `@plurnk/plurnk <clientVersion> · @plurnk/plurnk-service <daemonVersion>` (or `{ client: { name, version }, daemon: { name, version, protocolVersion } }` under `--json`); `plurnk --version` (`-v`) remains offline and prints `<clientVersion>` locally without daemon contact. |
 | `plurnk update` / `/update` | Calls `service.update` (`_plurnk/action`) to refresh the cached model catalog and report package upgrade instructions when `PLURNK_SERVICE_UPDATEABLE=1`. |
 | `plurnk storage [status\|reclaim]` / `/storage` | Calls `service.storage.status` (`refresh: true`, optional `--workspace`) or `service.storage.reclaim` (`_plurnk/action`) to inspect quota/breakdown or trigger non-destructive SQLite/WAL reclamation. |
 | `plurnk usage [--days <n>] [--workspace <name>] [--tz <iana>]` | Calls `service.usage.status` (`_plurnk/action`, `days` `1..366`, optional `--workspace` and `--tz`) without creating a session, rendering window/lifetime token and USD summaries, per-route model breakdown, and active daily buckets (or raw `ServiceUsageStatus` under `--json`). |

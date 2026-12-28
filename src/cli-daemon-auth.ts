@@ -10,7 +10,52 @@ import {
     resolveServiceCommand,
     type CliCommonOptions,
 } from "./cli-connection.ts";
+import { readVersion } from "./cli-options.ts";
+import { formatVersionReportCompat } from "./client-kit-bridge.ts";
 import { createOAuthTimeoutSignal } from "./oauth.ts";
+
+export const runCliVersion = async (options: CliCommonOptions): Promise<number> => {
+    const clientVersion = readVersion();
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        const init = client.initializeResponse;
+        const daemonName = init?.info?.name ?? "@plurnk/plurnk-service";
+        const daemonVersion = init?.info?.version ?? null;
+        if (options.json) {
+            process.stdout.write(
+                `${JSON.stringify(
+                    {
+                        client: { name: "@plurnk/plurnk", version: clientVersion },
+                        daemon: {
+                            name: daemonName,
+                            version: daemonVersion,
+                            protocolVersion: init?.protocolVersion ?? 2,
+                        },
+                    },
+                    null,
+                    2,
+                )}\n`,
+            );
+        } else {
+            process.stdout.write(
+                `${formatVersionReportCompat({
+                    clientName: "@plurnk/plurnk",
+                    clientVersion,
+                    daemonName,
+                    daemonVersion,
+                })}\n`,
+            );
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};
 
 export const runCliUpdate = async (options: CliCommonOptions): Promise<number> => {
     const client = new AcpClient({

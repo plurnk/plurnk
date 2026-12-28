@@ -121,6 +121,13 @@ subcommands:
   policy [open|closed|default]             Inspect or update workspace PLURNK_ACTORS_POLICY.
 `;
 
+const VERSION_COMMAND_SPEC: ClientKit.InteractiveCommandSpec = Object.freeze({
+    name: "version",
+    usage: "/version",
+    summary: "Show the client and connected daemon versions.",
+    settingsSection: "help",
+});
+
 const EXTRA_INTERACTIVE_COMMANDS: readonly ClientKit.InteractiveCommandSpec[] = Object.freeze([
     { name: "actors", usage: "/actors [list|set|remove|policy] [options]", summary: "List or manage the workspace actor roster and admission policy.", settingsSection: "actors" },
     { name: "config", usage: "/config [--scope session|workspace|service] [list|get|set|unset] [KEY] [VALUE]", summary: "Inspect or update session, workspace, or service configuration.", settingsSection: "env" },
@@ -130,19 +137,53 @@ const EXTRA_INTERACTIVE_COMMANDS: readonly ClientKit.InteractiveCommandSpec[] = 
 
 export const INTERACTIVE_COMMANDS_COMPAT: readonly ClientKit.InteractiveCommandSpec[] = (() => {
     const base = ClientKit.INTERACTIVE_COMMANDS;
-    if (base.some((c) => c.name === "actors")) {
-        return base;
+    const withActors = base.some((c) => c.name === "actors")
+        ? base
+        : (() => {
+            const sessionsIdx = base.findIndex((c) => c.name === "sessions");
+            return sessionsIdx < 0
+                ? [...base, ...EXTRA_INTERACTIVE_COMMANDS]
+                : [
+                    ...base.slice(0, sessionsIdx + 1),
+                    ...EXTRA_INTERACTIVE_COMMANDS,
+                    ...base.slice(sessionsIdx + 1),
+                ];
+        })();
+    if (withActors.some((c) => c.name === "version")) {
+        return withActors;
     }
-    const sessionsIdx = base.findIndex((c) => c.name === "sessions");
-    if (sessionsIdx < 0) {
-        return [...base, ...EXTRA_INTERACTIVE_COMMANDS];
-    }
-    return [
-        ...base.slice(0, sessionsIdx + 1),
-        ...EXTRA_INTERACTIVE_COMMANDS,
-        ...base.slice(sessionsIdx + 1),
-    ];
+    const helpIdx = withActors.findIndex((c) => c.name === "help");
+    return helpIdx < 0
+        ? [VERSION_COMMAND_SPEC, ...withActors]
+        : [
+            ...withActors.slice(0, helpIdx + 1),
+            VERSION_COMMAND_SPEC,
+            ...withActors.slice(helpIdx + 1),
+        ];
 })();
+
+export interface VersionReportInput {
+    readonly clientName: string;
+    readonly clientVersion: string;
+    readonly daemonName?: string | null;
+    readonly daemonVersion?: string | null;
+}
+
+export const formatVersionReportCompat = (input: VersionReportInput): string => {
+    const maybeFn = (ClientKit as Record<string, unknown>).formatVersionReport;
+    if (typeof maybeFn === "function") {
+        return String((maybeFn as (arg: VersionReportInput) => string)(input));
+    }
+    const daemonName =
+        typeof input.daemonName === "string" && input.daemonName.trim().length > 0
+            ? input.daemonName.trim()
+            : "@plurnk/plurnk-service";
+    const daemonVersion =
+        typeof input.daemonVersion === "string" && input.daemonVersion.trim().length > 0
+            ? input.daemonVersion.trim()
+            : "disconnected";
+    return `${input.clientName} ${input.clientVersion} · ${daemonName} ${daemonVersion}`;
+};
 
 export const extractEnabledMcpCatalog = (
     rawConfigOptions: unknown,
@@ -1301,9 +1342,13 @@ export const completeInteractiveCommandCompat = (
         const typed = rootMatch[1]!.toLowerCase();
         const base = ClientKit.completeInteractiveCommand(line, snapshot);
         const existing = new Set(base.suggestions.map((s) => s.value));
-        const added = EXTRA_INTERACTIVE_COMMANDS
+        const added = [VERSION_COMMAND_SPEC, ...EXTRA_INTERACTIVE_COMMANDS]
             .filter((c) => c.name.startsWith(typed) && !existing.has(`/${c.name}`))
-            .map((c) => ({ value: `/${c.name}`, description: c.summary, trailingSpace: true }));
+            .map((c) => ({
+                value: `/${c.name}`,
+                description: c.summary,
+                trailingSpace: c.usage !== `/${c.name}`,
+            }));
         const merged = [...base.suggestions, ...added].toSorted(
             (a, b) => (a.value === `/${typed}` ? 0 : 1) - (b.value === `/${typed}` ? 0 : 1),
         );

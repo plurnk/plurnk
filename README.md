@@ -9,11 +9,14 @@
 ![A live Plurnk workspace shared across the Unix CLI, Plurnk Term, Plurnk Web, and PlurnkBot](https://raw.githubusercontent.com/plurnk/plurnk/main/docs/media/session.webp)
 
 > [!TIP]
-> **Read the free book — [Practicing Plurnk: Building Agentic Solutions with Plurnk](https://plurnk.github.io/plurnk-book/)**, or mount it directly as an Agent Skill (`skill://plurnk-book/`):
+> <a href="https://plurnk.github.io/plurnk-book/"><img src="https://plurnk.github.io/plurnk-book/cover/cover-ebook.png" alt="Practicing Plurnk cover" align="right" width="120"></a>
+>
+> **Read the free book — [Practicing Plurnk: Building Agentic Solutions with Plurnk](https://plurnk.github.io/plurnk-book/)** ([PDF & EPUB](https://github.com/plurnk/plurnk-book/releases/latest)), or mount it directly as an Agent Skill (`skill://plurnk-book/`):
 >
 > ```sh
 > plurnk skills add plurnk-book https://github.com/plurnk/plurnk-book.git --ref skill
 > ```
+> <br clear="right">
 
 ## Get started
 

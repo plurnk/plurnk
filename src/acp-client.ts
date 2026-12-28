@@ -70,6 +70,7 @@ import {
     isForbiddenError,
     NodeWebSocket,
     normalizeAcpUrl,
+    normalizeWebSocketError,
     PACKAGE_CLIENT_VERSION,
     reconnectBoundSessions,
     toAcpWebSocketUrl,
@@ -389,17 +390,19 @@ export class AcpClient {
 
         const conn = app.connect(stream);
         this.#connection = conn;
-        void conn.closed.finally(() => {
-            if (this.#connection === conn) {
-                this.#connection = null;
-                this.#initResponse = null;
-                if (!this.#explicitlyClosed) {
-                    for (const listener of this.#disconnectListeners) {
-                        void Promise.resolve(listener()).catch(() => undefined);
+        void conn.closed
+            .finally(() => {
+                if (this.#connection === conn) {
+                    this.#connection = null;
+                    this.#initResponse = null;
+                    if (!this.#explicitlyClosed) {
+                        for (const listener of this.#disconnectListeners) {
+                            void Promise.resolve(listener()).catch(() => undefined);
+                        }
                     }
                 }
-            }
-        });
+            })
+            .catch(() => undefined);
 
         try {
             const initRes = await conn.agent.request(methods.agent.initialize, {
@@ -428,7 +431,7 @@ export class AcpClient {
             if (this.#connection === conn) {
                 this.#connection = null;
             }
-            throw err;
+            throw err instanceof Error ? err : normalizeWebSocketError(err, this.#url);
         }
     }
 

@@ -1790,3 +1790,44 @@ test("{§cli-conformance} {§cli-sessions-topology} {§cli-session-status}: AcpC
     }
 });
 
+test("{§cli-conformance} {§cli-problems-and-notices}: WebSocket AcpClient normalizes failed handshake ErrorEvents into Error instances without unhandled conn.closed rejections (#358)", async () => {
+    const httpServer = http.createServer((_req, res) => {
+        res.writeHead(503).end();
+    });
+    httpServer.on("upgrade", (_req, socket) => {
+        socket.end("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\n\r\n{}");
+    });
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    const client = new AcpClient({
+        url: `ws://127.0.0.1:${String(addr.port)}/acp`,
+        token: "test-token",
+    });
+
+    try {
+        await assert.rejects(
+            () => client.connect(),
+            (err: unknown) => {
+                assert.ok(err instanceof Error, "connect() must reject with an Error instance, not a raw ErrorEvent");
+                assert.match(err.message, /WebSocket|closed/iu);
+                return true;
+            },
+        );
+        await new Promise((r) => setTimeout(r, 50));
+        assert.deepEqual(unhandled, [], "failed WebSocket handshake must emit zero unhandledRejection events");
+    } finally {
+        process.off("unhandledRejection", onUnhandled);
+        client.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+});
+

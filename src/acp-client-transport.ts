@@ -106,24 +106,87 @@ const readPackageClientVersion = (): string => {
 
 export const PACKAGE_CLIENT_VERSION = readPackageClientVersion();
 
-export class NodeWebSocket extends globalThis.WebSocket {
+export const normalizeWebSocketError = (err: unknown, url: string): Error => {
+    if (err instanceof Error && err.message.trim().length > 0) {
+        return err;
+    }
+    if (isRecord(err)) {
+        const inner = err.error;
+        if (inner instanceof Error && inner.message.trim().length > 0) {
+            return inner;
+        }
+        const msg =
+            typeof err.message === "string" && err.message.trim().length > 0
+                ? err.message.trim()
+                : `ACP WebSocket connection failed (${url})`;
+        return new Error(msg, { cause: inner instanceof Error ? inner : err });
+    }
+    return new Error(`ACP WebSocket connection failed (${url})`, { cause: err });
+};
+
+export class NodeWebSocket {
+    readonly #inner: WebSocket;
+    readonly #url: string;
+    readonly #errorListeners = new Map<(event: unknown) => void, EventListener>();
+
     constructor(
         url: string,
         protocols?: string | string[],
         options?: { headers?: Record<string, string> },
     ) {
+        this.#url = url;
         if (options?.headers !== undefined && Object.keys(options.headers).length > 0) {
-            super(url, {
+            this.#inner = new globalThis.WebSocket(url, {
                 ...(protocols !== undefined
                     ? { protocols: Array.isArray(protocols) ? protocols : [protocols] }
                     : {}),
                 headers: options.headers,
             } as unknown as string[]);
         } else if (protocols !== undefined) {
-            super(url, protocols);
+            this.#inner = new globalThis.WebSocket(url, protocols);
         } else {
-            super(url);
+            this.#inner = new globalThis.WebSocket(url);
         }
+    }
+
+    get readyState(): number {
+        return this.#inner.readyState;
+    }
+
+    get bufferedAmount(): number {
+        return this.#inner.bufferedAmount;
+    }
+
+    send(data: string): void {
+        this.#inner.send(data);
+    }
+
+    close(code?: number, reason?: string): void {
+        this.#inner.close(code, reason);
+    }
+
+    addEventListener(type: string, listener: (event: unknown) => void): void {
+        if (type === "error") {
+            const wrapped: EventListener = (event) => {
+                listener(normalizeWebSocketError(event, this.#url));
+            };
+            this.#errorListeners.set(listener, wrapped);
+            this.#inner.addEventListener(type, wrapped);
+            return;
+        }
+        this.#inner.addEventListener(type, listener as EventListener);
+    }
+
+    removeEventListener(type: string, listener: (event: unknown) => void): void {
+        if (type === "error") {
+            const wrapped = this.#errorListeners.get(listener);
+            if (wrapped !== undefined) {
+                this.#errorListeners.delete(listener);
+                this.#inner.removeEventListener(type, wrapped);
+            }
+            return;
+        }
+        this.#inner.removeEventListener(type, listener as EventListener);
     }
 }
 

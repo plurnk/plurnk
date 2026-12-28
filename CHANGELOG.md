@@ -1,5 +1,12 @@
 # @plurnk/plurnk
 
+## 14.4.0
+
+### Minor Changes
+
+- **`plurnk version` & `/version` Client + Daemon Version Reporting:** Add `plurnk version [--json]` and interactive Term `/version` reporting both `@plurnk/plurnk` and the connected `@plurnk/plurnk-service` daemon version (`#359`), while preserving offline `plurnk --version` (`-v`).
+- **Native WebSocket Transport & Front-Door Alignment:** Guard `conn.closed` promise rejections and normalize Node 26 `ErrorEvent` instances on pre-handshake WebSocket disconnect/401/503 retries (`#358`), and update front-door documentation for the 4-surface architecture and *Practicing Plurnk* (`#354`, `#356`).
+
 ## 14.3.0
 
 ### Minor Changes

@@ -1084,6 +1084,16 @@ test("{§cli-sessions-topology} {§cli-configuration-source} {§cli-problems-and
     const { INTERACTIVE_COMMANDS } = await import("./commands.ts");
 
     assert.equal(INTERACTIVE_COMMANDS.some((c) => c.usage === "/rewind <cursor>"), true);
+    assert.equal(INTERACTIVE_COMMANDS.some((c) => c.usage === "/version"), true);
+    const { formatVersionReportCompat } = await import("./client-kit-bridge.ts");
+    assert.equal(
+        formatVersionReportCompat({
+            clientName: "@plurnk/plurnk",
+            clientVersion: "14.3.0",
+            daemonVersion: "14.6.0",
+        }),
+        "@plurnk/plurnk 14.3.0 · @plurnk/plurnk-service 14.6.0",
+    );
 
     const cursors = new Map<string, { anchor?: unknown; meta?: Record<string, unknown> }>([
         ["before:1/1/1", { anchor: { type: "user_message", messageId: "1/1/1", position: "before" } }],

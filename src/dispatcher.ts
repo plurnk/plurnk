@@ -164,6 +164,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             first === "session" ||
             first === "config" ||
             first === "update" ||
+            first === "version" ||
             first === "web" ||
             first === "share" ||
             first === "storage" ||
@@ -271,6 +272,15 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 const { runCliConfig } = await import("./cli-subcommands.ts");
                 exitCode = await runCliConfig(positionals[1], positionals[2], common);
             }
+        } else if (first === "version") {
+            if (positionals.length > 1) {
+                throw usageError(
+                    "Unexpected argument",
+                    `plurnk version accepts no positional arguments (got ${positionals.slice(1).join(" ")}).`,
+                );
+            }
+            const { runCliVersion } = await import("./cli-daemon-auth.ts");
+            exitCode = await runCliVersion(common);
         } else if (first === "update") {
             const { runCliUpdate } = await import("./cli-daemon-auth.ts");
             exitCode = await runCliUpdate(common);

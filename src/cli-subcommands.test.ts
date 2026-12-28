@@ -928,6 +928,23 @@ process.exit(0);\n`,
             (await captureProcessOutput(() => main(["node", "plurnk", "update"]))).exitCode,
             0,
         );
+        const verOut = await captureProcessOutput(() => main(["node", "plurnk", "version"]));
+        assert.equal(verOut.exitCode, 0);
+        assert.match(verOut.stdout.trim(), /^@plurnk\/plurnk .+ · mock 1\.0\.0$/u);
+        const verJsonOut = await captureProcessOutput(() => main(["node", "plurnk", "version", "--json"]));
+        assert.equal(verJsonOut.exitCode, 0);
+        const verParsed = JSON.parse(verJsonOut.stdout) as {
+            client: { name: string; version: string };
+            daemon: { name: string; version: string; protocolVersion: number };
+        };
+        assert.equal(verParsed.client.name, "@plurnk/plurnk");
+        assert.equal(verParsed.daemon.name, "mock");
+        assert.equal(verParsed.daemon.version, "1.0.0");
+        assert.equal(verParsed.daemon.protocolVersion, 2);
+        assert.equal(
+            (await captureProcessOutput(() => main(["node", "plurnk", "version", "extra"]))).exitCode,
+            64,
+        );
         assert.equal(
             (await captureProcessOutput(() => main(["node", "plurnk", "workspace", "list"]))).exitCode,
             0,

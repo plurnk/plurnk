@@ -20,6 +20,8 @@ import {
 import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
+import { readVersion } from "./cli-options.ts";
+import { formatVersionReportCompat } from "./client-kit-bridge.ts";
 import {
     downloadShareToPath,
     formatConfigOption,
@@ -297,6 +299,28 @@ export const dispatchSlashCommand = async (
                 }
             }
             streams.stdout.write(`${renderCommandReference()}\n`);
+            return "continue";
+        }
+
+        if (cmd === "version") {
+            if (args.length > 0) {
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/usage",
+                    title: "Unexpected arguments",
+                    status: 400,
+                    detail: "usage: /version",
+                });
+                return "continue";
+            }
+            const info = client.initializeResponse?.info;
+            streams.stdout.write(
+                `${formatVersionReportCompat({
+                    clientName: "@plurnk/plurnk",
+                    clientVersion: readVersion(),
+                    daemonName: info?.name,
+                    daemonVersion: info?.version,
+                })}\n`,
+            );
             return "continue";
         }
 

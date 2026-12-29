@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -625,8 +625,10 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
     const helpRes = spawnSync("sh", [INSTALL_SH, "--help"], { encoding: "utf8" });
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /--version <X\.Y\.Z>/u);
+    assert.match(helpRes.stdout, /--sha256 <64-hex>/u);
     assert.match(helpRes.stdout, /--node-version <26\.Y\.Z>/u);
     assert.match(helpRes.stdout, /PLURNK_VERSION/u);
+    assert.match(helpRes.stdout, /PLURNK_SHA256/u);
     assert.match(helpRes.stdout, /PLURNK_NODE_VERSION/u);
     assert.match(helpRes.stdout, /PLURNK_NODE_SHA256/u);
 
@@ -639,6 +641,15 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
         { args: ["--version", "14.5"], env: {}, label: "2-part version" },
         { args: ["--version", "14.5.0;echo"], env: {}, label: "shell metacharacter" },
         { args: [], env: { PLURNK_VERSION: ">=14.0.0" }, label: "PLURNK_VERSION range" },
+        { args: ["--sha256"], env: {}, label: "missing --sha256 arg" },
+        { args: ["--sha256", ""], env: {}, label: "empty --sha256" },
+        { args: ["--sha256=deadbeef"], env: {}, label: "short --sha256" },
+        { args: [], env: { PLURNK_SHA256: `${"z".repeat(64)}` }, label: "non-hex PLURNK_SHA256" },
+        {
+            args: ["--sha256", "a".repeat(64)],
+            env: { PLURNK_NPM_PACKAGE: "@plurnk/plurnk@latest" },
+            label: "--sha256 with unpinned dist-tag PLURNK_NPM_PACKAGE",
+        },
         { args: ["--node-version"], env: {}, label: "missing --node-version arg" },
         { args: ["--node-version="], env: {}, label: "empty --node-version=" },
         { args: ["--node-version", "25.9.9"], env: {}, label: "Node major < 26" },
@@ -667,43 +678,9 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
         assert.equal(existsSync(failBin), false, `${c.label}: must not create bin dir`);
     }
 
-    // 3. Valid --version / PLURNK_VERSION pins @plurnk/plurnk@<version> (CLI flag overrides env, leading v stripped)
-    const pinVerRes1 = spawnSync("sh", [INSTALL_SH, "--version", "v14.5.0"], {
-        encoding: "utf8",
-        env: {
-            ...process.env,
-            HOME: tmp,
-            XDG_DATA_HOME: join(tmp, "xdg-pin1"),
-            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
-            PLURNK_VERSION: "14.1.0",
-            PLURNK_INSTALL_HOME: join(tmp, "home-pin1"),
-            PLURNK_BIN_DIR: join(tmp, "bin-pin1"),
-            PLURNK_INSTALL_DESKTOP: "0",
-            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
-        },
-    });
-    assert.equal(pinVerRes1.status, 0, pinVerRes1.stderr);
-
-    const pinVerRes2 = spawnSync("sh", [INSTALL_SH], {
-        encoding: "utf8",
-        env: {
-            ...process.env,
-            HOME: tmp,
-            XDG_DATA_HOME: join(tmp, "xdg-pin2"),
-            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
-            PLURNK_VERSION: "v14.6.0-rc.2",
-            PLURNK_INSTALL_HOME: join(tmp, "home-pin2"),
-            PLURNK_BIN_DIR: join(tmp, "bin-pin2"),
-            PLURNK_INSTALL_DESKTOP: "0",
-            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
-        },
-    });
-    assert.equal(pinVerRes2.status, 0, pinVerRes2.stderr);
-    const loggedSpecs = readFileSync(npmArgsLog, "utf8").trim().split("\n");
-    assert.deepEqual(loggedSpecs, ["@plurnk/plurnk@14.5.0", "@plurnk/plurnk@14.6.0-rc.2"]);
-
-    // 4. --node-version / PLURNK_NODE_SHA256 forces isolated Node download even when ambient Node >= 26 is on PATH,
-    //    verifies digest match/mismatch, and selects musl Linux archives (-musl) on Alpine/musl hosts
+    // 3 & 4. Local mock server for Node.js SHASUMS256.txt + archives AND @plurnk/plurnk release SHA256SUMS + tarballs
+    const tarballBytes = readFileSync(tarball);
+    const tarballSha256 = createHash("sha256").update(tarballBytes).digest("hex");
     const glibc26 = buildSyntheticNodeArchive(tmp, os, arch, { version: "26.4.2", npmStub: npmStubScript });
     const glibcOther = buildSyntheticNodeArchive(tmp, os, arch, { version: "26.99.0", npmStub: npmStubScript });
     const muslLinux = buildSyntheticNodeArchive(tmp, "linux", arch, {
@@ -718,10 +695,12 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
         [muslLinux.archiveName, readFileSync(muslLinux.archivePath)],
     ]);
     let tamperArchiveBytes = false;
+    let tamperPkgBytes = false;
     const requestedPaths = [];
     const server = http.createServer((req, res) => {
         requestedPaths.push(req.url ?? "");
-        if (req.url === "/v26.4.2/SHASUMS256.txt" || req.url === "/SHASUMS256.txt") {
+        const url = req.url ?? "";
+        if (url === "/v26.4.2/SHASUMS256.txt" || url === "/SHASUMS256.txt") {
             res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
             res.end(
                 [
@@ -732,7 +711,20 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
             );
             return;
         }
-        const baseName = (req.url ?? "").split("/").pop() ?? "";
+        const releaseMatch = /^\/releases\/v([^/]+)\/SHA256SUMS$/u.exec(url);
+        if (releaseMatch !== null) {
+            const ver = releaseMatch[1];
+            res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+            res.end(`${tarballSha256}  plurnk-plurnk-${ver}.tgz\n`);
+            return;
+        }
+        const pkgMatch = /^\/registry\/@plurnk\/plurnk\/-\/plurnk-([^/]+)\.tgz$/u.exec(url);
+        if (pkgMatch !== null) {
+            res.writeHead(200, { "content-type": "application/gzip" });
+            res.end(tamperPkgBytes ? Buffer.from("tampered-package-tarball") : tarballBytes);
+            return;
+        }
+        const baseName = url.split("/").pop() ?? "";
         const bytes = archivesByName.get(baseName);
         if (bytes !== undefined) {
             res.writeHead(200, { "content-type": "application/gzip" });
@@ -745,9 +737,9 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
     const addr = server.address();
     assert.ok(addr && typeof addr === "object");
 
-    const runInstallAsync = (args, env) =>
+    const runInstallAsync = (args, env, scriptPath = INSTALL_SH) =>
         new Promise((resolveRun, rejectRun) => {
-            const child = spawn("sh", [INSTALL_SH, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+            const child = spawn("sh", [scriptPath, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
             let stdout = "";
             let stderr = "";
             child.stdout.setEncoding("utf8");
@@ -763,7 +755,43 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
         });
 
     try {
-        const distBase = `http://127.0.0.1:${String(addr.port)}/v26.4.2`;
+        const hostBase = `http://127.0.0.1:${String(addr.port)}`;
+        const distBase = `${hostBase}/v26.4.2`;
+        const releaseBase = `${hostBase}/releases`;
+        const registryBase = `${hostBase}/registry`;
+
+        // 3. Valid --version / PLURNK_VERSION downloads and SHA-256-verifies plurnk-plurnk-<version>.tgz (CLI flag overrides env, leading v stripped)
+        const pinVerRes1 = await runInstallAsync(["--version", "v14.5.0"], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-pin1"),
+            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
+            PLURNK_VERSION: "14.1.0",
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
+            PLURNK_INSTALL_HOME: join(tmp, "home-pin1"),
+            PLURNK_BIN_DIR: join(tmp, "bin-pin1"),
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        });
+        assert.equal(pinVerRes1.status, 0, pinVerRes1.stderr);
+
+        const pinVerRes2 = await runInstallAsync([], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-pin2"),
+            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
+            PLURNK_VERSION: "v14.6.0-rc.2",
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
+            PLURNK_INSTALL_HOME: join(tmp, "home-pin2"),
+            PLURNK_BIN_DIR: join(tmp, "bin-pin2"),
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        });
+        assert.equal(pinVerRes2.status, 0, pinVerRes2.stderr);
+        const loggedSpecs = readFileSync(npmArgsLog, "utf8").trim().split("\n").map((p) => basename(p));
+        assert.deepEqual(loggedSpecs, ["plurnk-plurnk-14.5.0.tgz", "plurnk-plurnk-14.6.0-rc.2.tgz"]);
 
         // 4a. Pinned PLURNK_NODE_SHA256 mismatching SHASUMS256.txt aborts with exit 1 BEFORE downloading tarball!
         requestedPaths.length = 0;
@@ -810,6 +838,8 @@ exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit 
             ...process.env,
             HOME: tmp,
             XDG_DATA_HOME: join(tmp, "xdg-pinned-ok"),
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
             PLURNK_INSTALL_HOME: pinnedNodeHome,
             PLURNK_BIN_DIR: pinnedNodeBin,
             PLURNK_NODE_DIST_URL: distBase,
@@ -854,6 +884,8 @@ exit 1
             HOME: tmp,
             XDG_DATA_HOME: join(tmp, "xdg-musl-auto"),
             PATH: `${muslStubDir}:${process.env.PATH ?? ""}`,
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
             PLURNK_INSTALL_HOME: muslAutoHome,
             PLURNK_BIN_DIR: join(tmp, "bin-musl-auto"),
             PLURNK_NODE_DIST_URL: distBase,
@@ -867,6 +899,116 @@ exit 1
         );
         const muslNodeScript = readFileSync(join(muslAutoHome, "node", "bin", "node"), "utf8");
         assert.match(muslNodeScript, /isolated-26\.4\.2-musl/u);
+
+        // 5. Default release-pinned execution, stamped DEFAULT_PLURNK_SHA256, explicit --sha256, and fail-closed cleanup (#380)
+        const pkgJsonVersion = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")).version;
+        const installerSource = readFileSync(INSTALL_SH, "utf8");
+        const defaultVerMatch = /^DEFAULT_PLURNK_VERSION="([^"]+)"$/mu.exec(installerSource);
+        assert.ok(defaultVerMatch !== null, "install.sh must declare DEFAULT_PLURNK_VERSION");
+        assert.equal(defaultVerMatch[1], pkgJsonVersion, "DEFAULT_PLURNK_VERSION must match package.json#version");
+
+        // 5a. Zero-flag default execution installs DEFAULT_PLURNK_VERSION and verifies against SHA256SUMS
+        requestedPaths.length = 0;
+        const defaultHome = join(tmp, "default-pinned-home");
+        const defaultBin = join(tmp, "default-pinned-bin");
+        const defaultStageTmp = join(tmp, "default-stage-tmp");
+        mkdirSync(defaultStageTmp, { recursive: true });
+        const defaultRes = await runInstallAsync([], {
+            ...process.env,
+            HOME: tmp,
+            TMPDIR: defaultStageTmp,
+            XDG_DATA_HOME: join(tmp, "xdg-default-pinned"),
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
+            PLURNK_INSTALL_HOME: defaultHome,
+            PLURNK_BIN_DIR: defaultBin,
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        });
+        assert.equal(defaultRes.status, 0, `stdout: ${defaultRes.stdout}\nstderr: ${defaultRes.stderr}`);
+        assert.deepEqual(requestedPaths, [
+            `/releases/v${pkgJsonVersion}/SHA256SUMS`,
+            `/registry/@plurnk/plurnk/-/plurnk-${pkgJsonVersion}.tgz`,
+        ]);
+        assert.equal(existsSync(join(defaultBin, "plurnk")), true);
+        assert.deepEqual(
+            readdirSync(defaultStageTmp).filter((n) => n.startsWith("plurnk-install.")),
+            [],
+            "staging directory must be cleaned up on exit",
+        );
+
+        // 5b. Tampered package tarball bytes abort with exit 1 BEFORE npm install or creating install directories, leaving clean TMPDIR
+        tamperPkgBytes = true;
+        const badPkgHome = join(tmp, "bad-pkg-home");
+        const badPkgBin = join(tmp, "bad-pkg-bin");
+        const badPkgStageTmp = join(tmp, "bad-pkg-stage-tmp");
+        mkdirSync(badPkgStageTmp, { recursive: true });
+        const badPkgRes = await runInstallAsync([], {
+            ...process.env,
+            HOME: tmp,
+            TMPDIR: badPkgStageTmp,
+            XDG_DATA_HOME: join(tmp, "xdg-bad-pkg"),
+            PLURNK_RELEASE_BASE_URL: releaseBase,
+            PLURNK_REGISTRY_URL: registryBase,
+            PLURNK_INSTALL_HOME: badPkgHome,
+            PLURNK_BIN_DIR: badPkgBin,
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        });
+        assert.equal(badPkgRes.status, 1, "tampered package tarball must abort with exit 1");
+        assert.match(badPkgRes.stderr, /SHA-256 verification failed for plurnk-plurnk-/u);
+        assert.equal(existsSync(badPkgHome), false, "tampered package tarball must not populate PLURNK_INSTALL_HOME");
+        assert.equal(existsSync(badPkgBin), false, "tampered package tarball must not populate PLURNK_BIN_DIR");
+        assert.deepEqual(
+            readdirSync(badPkgStageTmp).filter((n) => n.startsWith("plurnk-install.")),
+            [],
+            "tampered package tarball must clean up staging directory",
+        );
+        tamperPkgBytes = false;
+
+        // 5c. Explicit --sha256 verifies directly without contacting PLURNK_RELEASE_BASE_URL
+        requestedPaths.length = 0;
+        const explicitShaRes = await runInstallAsync(
+            ["--version", "14.5.0", `--sha256=${tarballSha256.toUpperCase()}`],
+            {
+                ...process.env,
+                HOME: tmp,
+                XDG_DATA_HOME: join(tmp, "xdg-explicit-sha"),
+                PLURNK_RELEASE_BASE_URL: "http://127.0.0.1:9/dead-releases",
+                PLURNK_REGISTRY_URL: registryBase,
+                PLURNK_INSTALL_HOME: join(tmp, "explicit-sha-home"),
+                PLURNK_BIN_DIR: join(tmp, "explicit-sha-bin"),
+                PLURNK_INSTALL_DESKTOP: "0",
+                PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+            },
+        );
+        assert.equal(explicitShaRes.status, 0, explicitShaRes.stderr);
+        assert.deepEqual(requestedPaths, ["/registry/@plurnk/plurnk/-/plurnk-14.5.0.tgz"]);
+
+        // 5d. Release-stamped install.sh asset (DEFAULT_PLURNK_VERSION + DEFAULT_PLURNK_SHA256) verifies without fetching SHA256SUMS
+        const stampedInstallerPath = join(tmp, "stamped-install.sh");
+        const stampedSource = installerSource
+            .replace(/^DEFAULT_PLURNK_VERSION="[^"]*"$/mu, 'DEFAULT_PLURNK_VERSION="14.6.0"')
+            .replace(/^DEFAULT_PLURNK_SHA256="[^"]*"$/mu, `DEFAULT_PLURNK_SHA256="${tarballSha256}"`);
+        writeFileSync(stampedInstallerPath, stampedSource, { encoding: "utf8", mode: 0o755 });
+        requestedPaths.length = 0;
+        const stampedRes = await runInstallAsync(
+            [],
+            {
+                ...process.env,
+                HOME: tmp,
+                XDG_DATA_HOME: join(tmp, "xdg-stamped"),
+                PLURNK_RELEASE_BASE_URL: "http://127.0.0.1:9/dead-releases",
+                PLURNK_REGISTRY_URL: registryBase,
+                PLURNK_INSTALL_HOME: join(tmp, "stamped-home"),
+                PLURNK_BIN_DIR: join(tmp, "stamped-bin"),
+                PLURNK_INSTALL_DESKTOP: "0",
+                PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+            },
+            stampedInstallerPath,
+        );
+        assert.equal(stampedRes.status, 0, stampedRes.stderr);
+        assert.deepEqual(requestedPaths, ["/registry/@plurnk/plurnk/-/plurnk-14.6.0.tgz"]);
     } finally {
         server.closeAllConnections();
         await new Promise((r) => server.close(() => r()));

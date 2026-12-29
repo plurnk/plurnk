@@ -873,6 +873,70 @@ test("{§cli-conformance}: AcpClient.action dispatches session.config.{list,set,
     }
 });
 
+test("{§cli-conformance}: AcpClient.action dispatches session.{mcp,skills}.{list,enable,disable,remove} with session context", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const agentApp = createAcpAgent({ name: "mock-session-functionality-service" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "14.10.0" },
+            capabilities: {},
+        }))
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as Record<string, unknown>,
+            async ({ params }) => {
+                received.push(params);
+                if (typeof params.kind === "string" && params.kind.endsWith(".list")) {
+                    return { definitions: [], total: 0, offset: 0, limit: 50 };
+                }
+                if (typeof params.kind === "string" && params.kind.endsWith(".remove")) {
+                    return { alias: params.alias, removed: true };
+                }
+                return { definition: { alias: params.alias, state: "active", origin: "session" } };
+            },
+        );
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const httpServer = http.createServer(createNodeHttpHandler(acpServer));
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const client = new AcpClient({
+        url: `http://127.0.0.1:${String(addr.port)}/acp`,
+    });
+    try {
+        await client.connect();
+        const ctx = { workspace: "demo", session: "alpha" };
+        await client.action("session.mcp.list", {}, ctx);
+        await client.action("session.mcp.enable", { alias: "browser" }, ctx);
+        await client.action("session.mcp.disable", { alias: "browser" }, ctx);
+        await client.action("session.mcp.remove", { alias: "browser" }, ctx);
+        await client.action("session.skills.list", {}, ctx);
+        await client.action("session.skills.enable", { alias: "audit-kit" }, ctx);
+        await client.action("session.skills.disable", { alias: "audit-kit" }, ctx);
+        await client.action("session.skills.remove", { alias: "audit-kit" }, ctx);
+        assert.deepEqual(
+            received.map((r) => [r.kind, r.workspace, r.session]),
+            [
+                ["session.mcp.list", "demo", "alpha"],
+                ["session.mcp.enable", "demo", "alpha"],
+                ["session.mcp.disable", "demo", "alpha"],
+                ["session.mcp.remove", "demo", "alpha"],
+                ["session.skills.list", "demo", "alpha"],
+                ["session.skills.enable", "demo", "alpha"],
+                ["session.skills.disable", "demo", "alpha"],
+                ["session.skills.remove", "demo", "alpha"],
+            ],
+        );
+    } finally {
+        client.close();
+        await acpServer.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+});
+
 test("{§cli-conformance}: AcpSession.applyUpdate upserts matching messageId items in place across interleaved chunks and full message updates (#236)", () => {
     const session = new AcpSession("1#session1");
 

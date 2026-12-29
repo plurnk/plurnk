@@ -746,6 +746,50 @@
       "rfd": "ACP v2 MCP server configuration and OAuth lifecycle RFD",
       "evidence": ["src/acp-client.test.ts — service-tier MCP encrypted secrets management"],
       "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.mcp.list": {
+      "posture": "bridge-until-acp-rfd",
+      "rfd": "ACP v2 MCP server configuration and OAuth lifecycle RFD",
+      "evidence": ["src/acp-client.test.ts — session-tier MCP selection"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "session.mcp.enable": {
+      "posture": "bridge-until-acp-rfd",
+      "rfd": "ACP v2 MCP server configuration and OAuth lifecycle RFD",
+      "evidence": ["src/acp-client.test.ts — session-tier MCP selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.mcp.disable": {
+      "posture": "bridge-until-acp-rfd",
+      "rfd": "ACP v2 MCP server configuration and OAuth lifecycle RFD",
+      "evidence": ["src/acp-client.test.ts — session-tier MCP selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.mcp.remove": {
+      "posture": "bridge-until-acp-rfd",
+      "rfd": "ACP v2 MCP server configuration and OAuth lifecycle RFD",
+      "evidence": ["src/acp-client.test.ts — session-tier MCP selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.skills.list": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session-tier Agent Skills selection"],
+      "dimensions": ["admission", "projection", "success", "failure"]
+    },
+    "session.skills.enable": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session-tier Agent Skills selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.skills.disable": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session-tier Agent Skills selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
+    },
+    "session.skills.remove": {
+      "posture": "vm-workspace-bridge",
+      "evidence": ["src/acp-client.test.ts — session-tier Agent Skills selection"],
+      "dimensions": ["admission", "projection", "success", "failure", "durability"]
     }
   },
   "acpV2": {

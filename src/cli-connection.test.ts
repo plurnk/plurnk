@@ -28,10 +28,12 @@ import { scrubAcpMeta, wrapStreamWithMetaScrubber } from "../test/fixtures/meta-
 import { AcpClient } from "./acp-client.ts";
 import {
     ClientCliError,
+    closeClient,
     ensureDaemonConnected,
     nextSequentialName,
     openCliSession,
     resolveServiceCommand,
+    startPersistentDaemon,
     type CliCommonOptions,
 } from "./cli-connection.ts";
 import {
@@ -95,20 +97,63 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions}: resolveServiceCommand,
             () => ensureDaemonConnected({ connect: async () => ({}) } as unknown as AcpClient, baseOpts),
             (err: unknown) => err instanceof ClientCliError && err.exitCode === 127,
         );
-
-        // Port 0 + existing serviceBin -> port-unshareable (64)
-        const existingBin = join(tmpDir, "svc.js");
-        writeFileSync(existingBin, "// noop\n", "utf8");
         await assert.rejects(
-            () =>
-                ensureDaemonConnected(
-                    { connect: async () => ({}) } as unknown as AcpClient,
-                    { ...baseOpts, serviceBin: existingBin },
-                ),
-            (err: unknown) => err instanceof ClientCliError && err.exitCode === 64,
+            () => startPersistentDaemon(baseOpts),
+            (err: unknown) => err instanceof ClientCliError && err.exitCode === 127,
         );
 
-        // 503 service-starting retry succeeds on second attempt
+        // Persistent shared daemon start on Port 0 + existing serviceBin -> port-unshareable (64)
+        const existingBin = join(tmpDir, "svc.mjs");
+        const pidRecordPath = join(tmpDir, "ephemeral-pid.json");
+        writeFileSync(
+            existingBin,
+            `import http from "node:http";
+import { writeFileSync } from "node:fs";
+const sock = process.env.PLURNK_SOCKET;
+if (process.env.FAKE_DB_LOCKED === "1") {
+    process.stderr.write("database is already owned by daemon pid 4242: /tmp/plurnk.db\\n");
+    process.exit(1);
+}
+writeFileSync(${JSON.stringify(pidRecordPath)}, JSON.stringify({ pid: process.pid, sock, port: process.env.PLURNK_PORT }));
+const srv = http.createServer((req, res) => {
+    if (req.method !== "POST") {
+        res.writeHead(200, { "content-type": "text/event-stream", "acp-connection-id": "ephemeral-conn-1" });
+        return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+        const msg = JSON.parse(body);
+        res.writeHead(200, { "content-type": "application/json", "acp-connection-id": "ephemeral-conn-1" });
+        res.end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+                protocolVersion: 2,
+                info: { name: "@plurnk/plurnk-service", version: "14.9.1" },
+                capabilities: {},
+            },
+        }));
+    });
+});
+process.on("SIGTERM", () => {
+    srv.closeAllConnections();
+    srv.close(() => process.exit(0));
+});
+srv.listen(sock);
+`,
+            "utf8",
+        );
+        await assert.rejects(
+            () => startPersistentDaemon({ ...baseOpts, serviceBin: existingBin }),
+            (err: unknown) =>
+                err instanceof ClientCliError &&
+                err.exitCode === 64 &&
+                err.problem.type === "https://problems.plurnk.xyz/client/daemon/port-unshareable",
+        );
+
+        // 503 service-starting retry succeeds on second attempt without spawning ephemeral service
         let connectAttempts = 0;
         await ensureDaemonConnected(
             {
@@ -124,23 +169,55 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions}: resolveServiceCommand,
         );
         assert.equal(connectAttempts, 2);
 
-        // Autostart spawns serviceBin and succeeds on subsequent connect poll
-        let autostartConnects = 0;
-        await ensureDaemonConnected(
-            {
-                connect: async () => {
-                    autostartConnects += 1;
-                    if (autostartConnects === 1) {
-                        throw new Error("ECONNREFUSED");
-                    }
-                    return {};
-                },
-            } as unknown as AcpClient,
-            { ...baseOpts, port: 54322, autostart: true, serviceBin: existingBin },
-        );
-        assert.equal(autostartConnects, 2);
+        // Ephemeral child-lifetime AF_UNIX autostart spawns serviceBin on private socket, never binds TCP, and cleans up on closeClient (#378)
+        const ephemeralClient = new AcpClient({
+            url: "http://127.0.0.1:0/acp",
+            credential: baseOpts.credential,
+            env: baseOpts.env,
+        });
+        await ensureDaemonConnected(ephemeralClient, {
+            ...baseOpts,
+            daemonTimeoutMs: 3000,
+            autostart: true,
+            serviceBin: existingBin,
+        });
+        const spawnedMeta = JSON.parse(readFileSync(pidRecordPath, "utf8")) as {
+            pid: number;
+            sock: string;
+            port: string;
+        };
+        assert.ok(spawnedMeta.sock.endsWith("/daemon.sock"));
+        assert.equal(spawnedMeta.port, "0");
+        assert.equal(ephemeralClient.socketPath, spawnedMeta.sock);
+        assert.equal(existsSync(spawnedMeta.sock), true);
+        await closeClient(ephemeralClient);
+        assert.equal(existsSync(dirname(spawnedMeta.sock)), false, "closeClient must remove private 0700 socket dir");
+        assert.throws(() => process.kill(spawnedMeta.pid, 0), /ESRCH/u);
 
-        // Connection refused when autostart is false
+        // Database lock contention surfaces 409 client/daemon/database-locked with plurnk daemon start recovery (#378)
+        const lockedClient = new AcpClient({
+            url: "http://127.0.0.1:0/acp",
+            credential: baseOpts.credential,
+            env: { ...baseOpts.env, FAKE_DB_LOCKED: "1" },
+        });
+        await assert.rejects(
+            () =>
+                ensureDaemonConnected(lockedClient, {
+                    ...baseOpts,
+                    env: { ...baseOpts.env, FAKE_DB_LOCKED: "1" },
+                    daemonTimeoutMs: 3000,
+                    autostart: true,
+                    serviceBin: existingBin,
+                }),
+            (err: unknown) =>
+                err instanceof ClientCliError &&
+                err.problem.status === 409 &&
+                err.problem.type === "https://problems.plurnk.xyz/client/daemon/database-locked" &&
+                /plurnk daemon start/u.test(String(err.problem.recovery)),
+        );
+        await closeClient(lockedClient);
+
+        // Connection refused when autostart is false OR allowEphemeral is false (e.g. plurnk web)
         await assert.rejects(
             () =>
                 ensureDaemonConnected(
@@ -150,6 +227,21 @@ test("{§cli-invocation} {§cli-workspaces-and-sessions}: resolveServiceCommand,
                         },
                     } as unknown as AcpClient,
                     { ...baseOpts, port: 54321, autostart: false },
+                ),
+            (err: unknown) =>
+                err instanceof ClientCliError &&
+                err.problem.type === "https://problems.plurnk.xyz/client/connection/refused",
+        );
+        await assert.rejects(
+            () =>
+                ensureDaemonConnected(
+                    {
+                        connect: async () => {
+                            throw new Error("fetch failed: ECONNREFUSED");
+                        },
+                    } as unknown as AcpClient,
+                    { ...baseOpts, port: 54321, autostart: true, serviceBin: existingBin },
+                    { allowEphemeral: false },
                 ),
             (err: unknown) =>
                 err instanceof ClientCliError &&

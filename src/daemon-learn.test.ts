@@ -20,6 +20,7 @@ import {
     runCliDaemon,
     type CliCommonOptions,
 } from "./cli-runner.ts";
+import { runCliVersion } from "./cli-daemon-auth.ts";
 import { runReplSession } from "./repl-session.ts";
 import { expandLearnCommand, renderCommandReference } from "./commands.ts";
 import Credential from "./credential.ts";
@@ -197,6 +198,75 @@ process.exit(0);
                 );
                 return true;
             },
+        );
+
+        // `plurnk daemon start --foreground` forwards directly to foreground service
+        const fgCode = await runCliDaemon(
+            ["start", "--foreground"],
+            makeCommon({ serviceBin: fakeService }),
+        );
+        assert.equal(fgCode, 0);
+        assert.deepEqual(JSON.parse(readFileSync(outLog, "utf8")), ["start"]);
+
+        // `plurnk version` reports offline service version (not running) without spawning an ephemeral daemon (#378)
+        const versionProbeBin = join(tmp, "fake-version-service.mjs");
+        const startCalledLog = join(tmp, "start-called.txt");
+        writeFileSync(
+            versionProbeBin,
+            `import { writeFileSync } from "node:fs";
+if (process.argv.includes("--version")) {
+    process.stdout.write("@plurnk/plurnk-service: 14.9.1 (abc1234)\\n");
+    process.exit(0);
+}
+writeFileSync(${JSON.stringify(startCalledLog)}, "started");
+process.exit(0);
+`,
+            "utf8",
+        );
+        const captureOut = async (fn: () => Promise<number>) => {
+            const chunks: string[] = [];
+            const origWrite = process.stdout.write.bind(process.stdout);
+            process.stdout.write = ((c: string | Uint8Array) => {
+                chunks.push(typeof c === "string" ? c : Buffer.from(c).toString("utf8"));
+                return true;
+            }) as typeof process.stdout.write;
+            try {
+                const code = await fn();
+                return { code, stdout: chunks.join("") };
+            } finally {
+                process.stdout.write = origWrite;
+            }
+        };
+        const offlineOpts = makeCommon({
+            url: "http://127.0.0.1:0/acp",
+            explicitAcpUrl: false,
+            host: "127.0.0.1",
+            port: 0,
+            autostart: true,
+            serviceBin: versionProbeBin,
+        });
+        const offlineTextVer = await captureOut(() => runCliVersion(offlineOpts));
+        assert.equal(offlineTextVer.code, 0);
+        assert.match(offlineTextVer.stdout.trim(), /· @plurnk\/plurnk-service \d+\.\d+\.\d+ \(not running\)$/u);
+        const offlineJsonVer = await captureOut(() => runCliVersion({ ...offlineOpts, json: true }));
+        assert.equal(offlineJsonVer.code, 0);
+        const parsedOfflineVer = JSON.parse(offlineJsonVer.stdout) as {
+            daemon: { running: boolean; protocolVersion: number | null; version: string | null };
+        };
+        assert.equal(parsedOfflineVer.daemon.running, false);
+        assert.equal(parsedOfflineVer.daemon.protocolVersion, null);
+        assert.ok(typeof parsedOfflineVer.daemon.version === "string" && parsedOfflineVer.daemon.version.length > 0);
+        assert.equal(
+            (() => {
+                try {
+                    readFileSync(startCalledLog, "utf8");
+                    return true;
+                } catch {
+                    return false;
+                }
+            })(),
+            false,
+            "plurnk version must never autostart a daemon when nothing listens",
         );
     } finally {
         rmSync(tmp, { recursive: true, force: true });

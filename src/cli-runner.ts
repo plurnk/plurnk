@@ -10,6 +10,7 @@ import { contentBlockToText, type AcpMessageItem } from "./acp-session.ts";
 import {
     assertSessionAuthority,
     ClientCliError,
+    closeClient,
     createNoSessionAuthorityProblem,
     ensureDaemonConnected,
     openCliSession,
@@ -187,7 +188,7 @@ export const runCliPrompt = async (
             if (streams.stdin === process.stdin) {
                 process.stdin.pause();
             }
-            client.close();
+            await closeClient(client);
         }
     }
     const shellTurnCmd = isDoubleBang ? leadingPrompt.slice(2).trim() : null;
@@ -825,7 +826,7 @@ export const runCliPrompt = async (
         if (streams.stdin === process.stdin) {
             process.stdin.pause();
         }
-        client.close();
+        await closeClient(client);
     }
 };
 

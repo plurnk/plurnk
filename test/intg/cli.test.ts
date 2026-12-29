@@ -1888,3 +1888,231 @@ test("{§cli-invocation} {§cli-output-channels}: one-shot --json --share export
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test("{§cli-invocation} {§cli-subcommands} {§cli-problems-and-notices}: ephemeral child-lifetime AF_UNIX autostart runs one-shot prompts, exports --share before child teardown, bridges plurnk acp, and skips autostart for plurnk web and plurnk version (#378)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-intg-ephemeral-378-"));
+    const spawnLogPath = path.join(tmpDir, "ephemeral-spawns.jsonl");
+    const mockServiceScript = path.join(tmpDir, "mock-ephemeral-service.mjs");
+
+    const acpServerModUrl = import.meta.resolve("@agentclientprotocol/sdk/experimental/server");
+    const acpNodeModUrl = import.meta.resolve("@agentclientprotocol/sdk/experimental/node");
+    const acpV2ModUrl = import.meta.resolve("@agentclientprotocol/sdk/experimental/v2/unstable");
+
+    fs.writeFileSync(
+        mockServiceScript,
+        `import { appendFileSync } from "node:fs";
+import http from "node:http";
+import { AcpServer } from ${JSON.stringify(acpServerModUrl)};
+import { createNodeHttpHandler } from ${JSON.stringify(acpNodeModUrl)};
+import { agent as createAcpAgent, methods, PROTOCOL_VERSION, RequestError } from ${JSON.stringify(acpV2ModUrl)};
+
+if (process.argv.includes("--version")) {
+    process.stdout.write("@plurnk/plurnk-service: 14.9.1 (ephemeral-test)\\n");
+    process.exit(0);
+}
+
+const sockPath = process.env.PLURNK_SOCKET;
+if (process.env.MOCK_LOCK_CONTENTION === "1") {
+    process.stderr.write("database is already owned by daemon pid 9999: /tmp/plurnk.db\\n");
+    process.exit(1);
+}
+appendFileSync(${JSON.stringify(spawnLogPath)}, JSON.stringify({ pid: process.pid, sockPath, port: process.env.PLURNK_PORT }) + "\\n");
+
+const app = createAcpAgent({ name: "ephemeral-unix-agent" })
+    .onRequest(methods.agent.initialize, async () => ({
+        protocolVersion: PROTOCOL_VERSION,
+        info: { name: "@plurnk/plurnk-service", version: "14.9.1" },
+        capabilities: { session: { prompt: {} } },
+    }))
+    .onRequest(methods.agent.session.new, async ({ params }) => ({
+        sessionId: "1#session1",
+        configOptions: [],
+        _meta: {
+            plurnk: {
+                workspace: { id: 1, name: "ephemeral-ws", projectRoot: params.cwd },
+                session: { name: "session1" },
+                sessionName: "session1",
+            },
+        },
+    }))
+    .onRequest("_plurnk/action", (raw) => raw, async () => ({ sessions: [] }))
+    .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+        const text = params.prompt.map((b) => ("text" in b ? b.text : "")).join("\\n");
+        if (text.includes("FAIL_EPHEMERAL")) {
+            throw new RequestError(-32000, "Ephemeral prompt error", {
+                type: "https://problems.plurnk.xyz/provider/error",
+                title: "Provider error",
+                status: 500,
+                detail: "Ephemeral prompt error.",
+            });
+        }
+        await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+                sessionUpdate: "agent_message_chunk",
+                messageId: "m-eph",
+                content: { type: "text", text: "Ephemeral reply: " + text },
+            },
+        });
+        await client.notify(methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+                sessionUpdate: "state_update",
+                state: "idle",
+                stopReason: "end_turn",
+            },
+        });
+        return { messageId: "m-eph" };
+    });
+
+const acpServer = new AcpServer({ agent: app });
+const acpHandler = createNodeHttpHandler(acpServer);
+const srv = http.createServer((req, res) => {
+    if (req.url?.startsWith("/share")) {
+        const body = JSON.stringify({
+            schema_version: "ATIF-v1.7",
+            session_id: "1#session1",
+            steps: [],
+            extra: { partial: true },
+        });
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(body);
+        return;
+    }
+    acpHandler(req, res);
+});
+process.on("SIGTERM", () => {
+    void acpServer.close().finally(() => {
+        srv.closeAllConnections();
+        srv.close(() => process.exit(0));
+    });
+});
+srv.listen(sockPath);
+`,
+        "utf8",
+    );
+
+    const unusedServer = http.createServer();
+    await new Promise<void>((r) => unusedServer.listen(0, "127.0.0.1", () => r()));
+    const unusedPort = (unusedServer.address() as { port: number }).port;
+    await new Promise<void>((r) => unusedServer.close(() => r()));
+
+    const baseEnv = {
+        ...process.env,
+        HOME: tmpDir,
+        XDG_CONFIG_HOME: path.join(tmpDir, "config"),
+        XDG_STATE_HOME: path.join(tmpDir, "state"),
+        PLURNK_ACP_URL: "",
+        PLURNK_SOCKET: "",
+        PLURNK_HOST: "127.0.0.1",
+        PLURNK_PORT: String(unusedPort),
+        PLURNK_CLIENT_AUTOSTART: "1",
+        PLURNK_CLIENT_SERVICE_BIN: mockServiceScript,
+    };
+
+    try {
+        // 1. plurnk version & plurnk web MUST NOT spawn an ephemeral daemon when nothing listens
+        const verRes = await runCli(["version", "--json"], baseEnv);
+        assert.equal(verRes.status, 0, verRes.stderr);
+        const verJson = JSON.parse(verRes.stdout) as { daemon: { running: boolean; version: string | null } };
+        assert.equal(verJson.daemon.running, false);
+        assert.equal(fs.existsSync(spawnLogPath), false, "plurnk version must not spawn ephemeral service");
+
+        const webRes = await runCli(["web", "--print-url", "--json"], baseEnv);
+        assert.equal(webRes.status, 1);
+        assert.equal(
+            JSON.parse(webRes.stdout).problem?.type,
+            "https://problems.plurnk.xyz/client/connection/refused",
+        );
+        assert.equal(fs.existsSync(spawnLogPath), false, "plurnk web must not spawn ephemeral service");
+
+        // 2. One-shot prompt spawns ephemeral AF_UNIX child, never binds unusedPort, and cleans up child + 0700 dir before exit
+        const okRes = await runCli(["--json", "--workspace", "ephemeral-ws", "hello unix"], baseEnv);
+        assert.equal(okRes.status, 0, okRes.stderr);
+        assert.equal(okRes.stderr, "");
+        assert.equal(JSON.parse(okRes.stdout).response, "Ephemeral reply: hello unix");
+
+        const spawns1 = fs
+            .readFileSync(spawnLogPath, "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => JSON.parse(l) as { pid: number; sockPath: string; port: string });
+        assert.equal(spawns1.length, 1);
+        assert.equal(spawns1[0]!.port, "0");
+        assert.equal(fs.existsSync(path.dirname(spawns1[0]!.sockPath)), false, "ephemeral socket dir must be deleted on exit");
+        assert.throws(() => process.kill(spawns1[0]!.pid, 0), /ESRCH/u, "ephemeral child must have exited before CLI returned");
+
+        // 3. Failed one-shot prompt with --share exports trajectory.json over ephemeral AF_UNIX socket BEFORE tearing down ephemeral child
+        const failTraj = path.join(tmpDir, "ephemeral-failed-trajectory.json");
+        const failRes = await runCli(
+            ["--json", "--workspace", "ephemeral-ws", "--share", failTraj, "FAIL_EPHEMERAL"],
+            baseEnv,
+        );
+        assert.equal(failRes.status, 1);
+        assert.equal(failRes.stderr, "");
+        assert.equal(fs.existsSync(failTraj), true, "--share must complete before ephemeral child closes");
+        assert.equal(JSON.parse(fs.readFileSync(failTraj, "utf8")).extra?.partial, true);
+        const spawns2 = fs
+            .readFileSync(spawnLogPath, "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => JSON.parse(l) as { pid: number; sockPath: string });
+        assert.equal(spawns2.length, 2);
+        assert.throws(() => process.kill(spawns2[1]!.pid, 0), /ESRCH/u);
+
+        // 4. plurnk acp bridges stdio NDJSON over ephemeral AF_UNIX daemon and tears it down on stdin EOF
+        const acpRes = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
+            const child = spawn(process.execPath, [binPath, "acp"], {
+                cwd: repoRoot,
+                env: baseEnv,
+                stdio: ["pipe", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout!.setEncoding("utf8");
+            child.stderr!.setEncoding("utf8");
+            child.stdout!.on("data", (c: string) => {
+                stdout += c;
+            });
+            child.stderr!.on("data", (c: string) => {
+                stderr += c;
+            });
+            child.stdin!.end(
+                JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "initialize",
+                    params: {
+                        protocolVersion: PROTOCOL_VERSION,
+                        info: { name: "stdio-bridge-test", version: "1.0.0" },
+                        capabilities: {},
+                    },
+                }) + "\n",
+            );
+            child.on("error", rejectRun);
+            child.on("close", (status) => resolveRun({ status, stdout, stderr }));
+        });
+        assert.equal(acpRes.status, 0, acpRes.stderr);
+        assert.equal(JSON.parse(acpRes.stdout.trim()).result?.info?.version, "14.9.1");
+        const spawns3 = fs
+            .readFileSync(spawnLogPath, "utf8")
+            .trim()
+            .split("\n")
+            .map((l) => JSON.parse(l) as { pid: number; sockPath: string });
+        assert.equal(spawns3.length, 3);
+        assert.throws(() => process.kill(spawns3[2]!.pid, 0), /ESRCH/u);
+
+        // 5. Lock contention surfaces 409 client/daemon/database-locked
+        const lockedRes = await runCli(["--json", "hello"], {
+            ...baseEnv,
+            MOCK_LOCK_CONTENTION: "1",
+        });
+        assert.equal(lockedRes.status, 1);
+        const lockedDoc = JSON.parse(lockedRes.stdout) as { problem?: { type?: string; status?: number; recovery?: string } };
+        assert.equal(lockedDoc.problem?.status, 409);
+        assert.equal(lockedDoc.problem?.type, "https://problems.plurnk.xyz/client/daemon/database-locked");
+        assert.match(String(lockedDoc.problem?.recovery), /plurnk daemon start/u);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});

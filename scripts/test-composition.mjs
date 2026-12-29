@@ -333,27 +333,53 @@ try {
         throw new Error(`packed run created no durable session/loop/turn log entry; log.read returned ${log.stdout.trim()}`);
     }
 
-    // {§cli-invocation} service-stop: with nothing listening, the installed client starts the
-    // installed service as the one shared service on its configured address and leaves it running; a later
-    // client reaches the same history, and `plurnk-service stop` ends it.
+    // {§cli-invocation}: with nothing listening, a zero-daemon CLI run spawns an ephemeral
+    // child-lifetime AF_UNIX service, persists turns durably to plurnk.db, and exits with zero
+    // lingering background daemon holding plurnk.db.lock; a subsequent `plurnk log read` reads
+    // that history via its own ephemeral lease and also leaves no daemon behind; explicit
+    // `plurnk daemon start` launches the persistent shared background daemon until `stop` ends it.
     const free = createServer();
     const sharedPort = await listen(free);
     await new Promise((accept) => free.close(accept));
     const sharedEnv = { ...serviceEnv, PLURNK_HOST: "127.0.0.1", PLURNK_PORT: String(sharedPort), PLURNK_ACP_URL: "" };
-    const sharedRun = await runClient(clientBin, ["--json", "--workspace", "shared-composition", "--session", "primary", "--project-root", "", "Confirm shared startup."], {
+    const database = join(isolatedEnv.XDG_DATA_HOME, "plurnk", "plurnk.db");
+
+    const ephemeralRun = await runClient(clientBin, ["--json", "--workspace", "shared-composition", "--session", "primary", "--project-root", "", "Confirm ephemeral startup."], {
         cwd: install, env: sharedEnv, timeout: 30_000,
     });
-    if (JSON.parse(sharedRun.stdout).response !== "composition ok: composition" || sharedRun.stderr !== "") {
-        throw new Error(`shared packed run failed: ${sharedRun.stdout}\n${sharedRun.stderr}`);
+    if (JSON.parse(ephemeralRun.stdout).response !== "composition ok: composition" || ephemeralRun.stderr !== "") {
+        throw new Error(`ephemeral packed run failed: ${ephemeralRun.stdout}\n${ephemeralRun.stderr}`);
     }
-    const database = join(isolatedEnv.XDG_DATA_HOME, "plurnk", "plurnk.db");
+    await access(database);
+    await access(`${database}.lock`).then(
+        () => { throw new Error("ephemeral one-shot CLI run left a lingering daemon holding plurnk.db.lock"); },
+        (cause) => { if (cause.code !== "ENOENT") throw cause; },
+    );
+
+    const ephemeralReadback = await runClient(clientBin, ["log", "read", "--json", "--workspace", "shared-composition", "--session", "primary"], {
+        cwd: install, env: sharedEnv, timeout: 30_000,
+    });
+    if (!ephemeralReadback.stdout.includes("composition ok: composition")) {
+        throw new Error("a subsequent ephemeral client did not read the persisted history from plurnk.db");
+    }
+    await access(`${database}.lock`).then(
+        () => { throw new Error("ephemeral plurnk log read left a lingering daemon holding plurnk.db.lock"); },
+        (cause) => { if (cause.code !== "ENOENT") throw cause; },
+    );
+
+    const explicitStart = await runClient(clientBin, ["daemon", "start", "--json"], {
+        cwd: install, env: sharedEnv, timeout: 30_000,
+    });
+    if (JSON.parse(explicitStart.stdout).status !== "started") {
+        throw new Error(`plurnk daemon start did not report started:\n${explicitStart.stdout}`);
+    }
     sharedPid = JSON.parse(await readFile(`${database}.lock`, "utf8")).pid;
     process.kill(sharedPid, 0);
     await access(join(isolatedEnv.XDG_STATE_HOME, "plurnk", "service.log"));
     const resumed = await runClient(clientBin, ["log", "read", "--json", "--workspace", "shared-composition", "--session", "primary"], {
         cwd: install, env: sharedEnv, timeout: 30_000,
     });
-    if (!resumed.stdout.includes("composition ok: composition")) throw new Error("a later client did not reach the running service's history");
+    if (!resumed.stdout.includes("composition ok: composition")) throw new Error("a client did not reach the explicitly started shared service's history");
     await runClient(daemonBin, ["stop"], { cwd: install, env: sharedEnv, timeout: 60_000 });
     await access(`${database}.lock`).then(
         () => { throw new Error("plurnk-service stop left the database owned"); },

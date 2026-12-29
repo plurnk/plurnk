@@ -2,9 +2,9 @@
 // ({§cli-invocation}, {§cli-subcommands}, {§cli-workspaces-and-sessions}).
 
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { SessionUpdate } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { isLoopbackHost, isMalformedCapabilityScope } from "@plurnk/plurnk-contracts";
@@ -228,29 +228,27 @@ const notInstalledError = (): ClientCliError =>
         127,
     );
 
-export const ensureDaemonConnected = async (client: AcpClient, options: CliCommonOptions): Promise<void> => {
-    const hasUnixSocket = Boolean(options.env.PLURNK_SOCKET?.trim());
-    const canAutostart =
-        options.autostart && !options.explicitAcpUrl && (hasUnixSocket || isLoopbackHost(options.host));
-    if (!options.explicitAcpUrl && !hasUnixSocket && options.port === 0 && canAutostart) {
-        const cmd = resolveServiceCommand(options.serviceBin);
-        if (!isServiceCommandAvailable(cmd, options.env)) {
-            throw notInstalledError();
-        }
-        throw new ClientCliError(
-            {
-                type: "https://problems.plurnk.xyz/client/daemon/port-unshareable",
-                title: "Daemon port is not shareable",
-                status: 400,
-                detail: "PLURNK_PORT=0 selects an ephemeral port that later clients cannot discover; configure a fixed port or start the daemon explicitly.",
-            },
-            64,
-        );
-    }
+export interface EnsureDaemonConnectedOptions {
+    readonly allowEphemeral?: boolean;
+}
 
+export const closeClient = async (
+    client: Pick<AcpClient, "close"> & { readonly closeAsync?: () => Promise<void> },
+): Promise<void> => {
+    if (typeof client.closeAsync === "function") {
+        await client.closeAsync();
+        return;
+    }
+    client.close();
+};
+
+const connectWithStartingPoll = async (
+    client: AcpClient,
+    options: Pick<CliCommonOptions, "url" | "daemonTimeoutMs">,
+): Promise<{ readonly connected: true } | { readonly connected: false; readonly error: unknown }> => {
     try {
         await client.connect();
-        return;
+        return { connected: true };
     } catch (initialErr) {
         let firstErr: unknown = initialErr;
         if (isServiceStartingError(firstErr)) {
@@ -260,7 +258,7 @@ export const ensureDaemonConnected = async (client: AcpClient, options: CliCommo
                 await new Promise((r) => setTimeout(r, DAEMON_POLL_MS));
                 try {
                     await client.connect();
-                    return;
+                    return { connected: true };
                 } catch (pollErr) {
                     lastStartingErr = pollErr;
                     if (!isServiceStartingError(pollErr)) {
@@ -281,29 +279,292 @@ export const ensureDaemonConnected = async (client: AcpClient, options: CliCommo
             }
             firstErr = lastStartingErr;
         }
+        return { connected: false, error: firstErr };
+    }
+};
 
-        if (isDaemonHttpRejection(firstErr)) {
-            throw firstErr;
+export const ensureDaemonConnected = async (
+    client: AcpClient,
+    options: CliCommonOptions,
+    connectOpts?: EnsureDaemonConnectedOptions,
+): Promise<void> => {
+    const hasUnixSocket = Boolean(options.env.PLURNK_SOCKET?.trim());
+    const isLocalTarget = !options.explicitAcpUrl && (hasUnixSocket || isLoopbackHost(options.host));
+    const skipTcpPortZero = !options.explicitAcpUrl && !hasUnixSocket && options.port === 0;
+
+    let firstErr: unknown;
+    if (!skipTcpPortZero) {
+        const initial = await connectWithStartingPoll(client, options);
+        if (initial.connected) {
+            return;
         }
-
-        if (!canAutostart) {
-            const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-            if (/fetch failed|ECONNREFUSED|EADDRNOTAVAIL|connect/iu.test(msg)) {
-                throw new ClientCliError(
-                    {
-                        type: "https://problems.plurnk.xyz/client/connection/refused",
-                        title: "Connection refused",
-                        status: 503,
-                        detail: `Could not reach the configured service at ${options.url}. Start it with \`plurnk daemon start\` or check PLURNK_ACP_URL.`,
-                    },
-                    1,
-                );
-            }
+        firstErr = initial.error;
+        if (isDaemonHttpRejection(firstErr)) {
             throw firstErr;
         }
     }
 
-    const cmd = resolveServiceCommand(options.serviceBin);
+    const canSpawnEphemeral =
+        isLocalTarget && options.autostart && connectOpts?.allowEphemeral !== false;
+    if (!canSpawnEphemeral) {
+        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr ?? "");
+        if (skipTcpPortZero || /fetch failed|ECONNREFUSED|EADDRNOTAVAIL|ENOENT|connect/iu.test(msg)) {
+            throw new ClientCliError(
+                {
+                    type: "https://problems.plurnk.xyz/client/connection/refused",
+                    title: "Connection refused",
+                    status: 503,
+                    detail: `Could not reach the configured service at ${options.url}. Start it with \`plurnk daemon start\` or check PLURNK_ACP_URL.`,
+                },
+                1,
+            );
+        }
+        throw firstErr;
+    }
+
+    const cmd = resolveServiceCommand(options.serviceBin, ["start"]);
+    if (!isServiceCommandAvailable(cmd, options.env)) {
+        throw notInstalledError();
+    }
+
+    const socketDir = mkdtempSync(join(tmpdir(), "plurnk-ephemeral-"));
+    chmodSync(socketDir, 0o700);
+    const sockPath = join(socketDir, "daemon.sock");
+
+    const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        ...options.env,
+        PLURNK_HOST: "127.0.0.1",
+        PLURNK_PORT: "0",
+        PLURNK_SOCKET: sockPath,
+        PLURNK_ACP_URL: "",
+    };
+    delete childEnv.LISTEN_PID;
+    delete childEnv.LISTEN_FDS;
+    delete childEnv.LISTEN_FDNAMES;
+
+    let childExited = false;
+    let spawnErr: NodeJS.ErrnoException | null = null;
+    let stderrBuf = "";
+    const child = spawn(cmd.file, cmd.args, {
+        cwd: options.cwd,
+        env: childEnv,
+        detached: false,
+        stdio: ["ignore", "ignore", "pipe"],
+    });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+        if (stderrBuf.length < 8192) {
+            stderrBuf = (stderrBuf + chunk).slice(0, 8192);
+        }
+    });
+
+    const childExitPromise = new Promise<void>((resolveExit) => {
+        child.once("error", (err: NodeJS.ErrnoException) => {
+            spawnErr = err;
+            childExited = true;
+            resolveExit();
+        });
+        child.once("exit", () => {
+            childExited = true;
+            resolveExit();
+        });
+    });
+
+    const onProcessExit = (): void => {
+        if (!childExited) {
+            try {
+                child.kill("SIGKILL");
+            } catch {
+                // child already exited
+            }
+        }
+        try {
+            rmSync(socketDir, { recursive: true, force: true });
+        } catch {
+            // best-effort temp dir cleanup on abrupt process exit
+        }
+    };
+    process.once("exit", onProcessExit);
+
+    let teardownPromise: Promise<void> | null = null;
+    const stopEphemeral = (): Promise<void> => {
+        if (teardownPromise === null) {
+            teardownPromise = (async () => {
+                try {
+                    if (!childExited) {
+                        try {
+                            child.kill("SIGTERM");
+                        } catch {
+                            // child already exited
+                        }
+                        const graceMs = Math.max(options.cancelGraceMs, DAEMON_POLL_MS);
+                        let killTimer: ReturnType<typeof setTimeout> | undefined;
+                        try {
+                            await Promise.race([
+                                childExitPromise,
+                                new Promise<void>((r) => {
+                                    killTimer = setTimeout(r, graceMs);
+                                }),
+                            ]);
+                        } finally {
+                            if (killTimer !== undefined) {
+                                clearTimeout(killTimer);
+                            }
+                        }
+                        if (!childExited) {
+                            try {
+                                child.kill("SIGKILL");
+                            } catch {
+                                // child already exited
+                            }
+                            await childExitPromise;
+                        }
+                    }
+                } finally {
+                    process.off("exit", onProcessExit);
+                    rmSync(socketDir, { recursive: true, force: true });
+                }
+            })();
+        }
+        return teardownPromise;
+    };
+
+    const unixAcpUrl = `http+unix://${encodeURIComponent(sockPath)}/acp`;
+    client.setUrl?.(unixAcpUrl, sockPath);
+    client.onClose?.(stopEphemeral);
+
+    const throwStartupFailure = async (fallbackErr?: unknown): Promise<never> => {
+        const exitedBeforeTeardown = childExited;
+        const capturedStderr = stderrBuf.trim();
+        await stopEphemeral();
+        if (spawnErr !== null) {
+            const errObj = spawnErr as NodeJS.ErrnoException;
+            if (errObj.code === "ENOENT") {
+                throw notInstalledError();
+            }
+            throw errObj;
+        }
+        const lockMatch = /database is already owned by daemon pid\b[^\r\n]*/iu.exec(capturedStderr);
+        if (lockMatch !== null) {
+            throw new ClientCliError(
+                {
+                    type: "https://problems.plurnk.xyz/client/daemon/database-locked",
+                    title: "Workspace database is locked",
+                    status: 409,
+                    detail: lockMatch[0].trim(),
+                    recovery:
+                        "Start a shared daemon with 'plurnk daemon start' to attach multiple clients concurrently.",
+                },
+                1,
+            );
+        }
+        const detailSuffix =
+            capturedStderr.length > 0
+                ? `: ${capturedStderr.split(/\r?\n/u).at(-1) ?? capturedStderr}`
+                : fallbackErr instanceof Error
+                  ? ` (${fallbackErr.message})`
+                  : "";
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/connection/refused",
+                title: "Connection refused",
+                status: 503,
+                detail: exitedBeforeTeardown
+                    ? `Ephemeral plurnk-service exited before accepting connections${detailSuffix}.`
+                    : `Timed out after ${options.daemonTimeoutMs}ms waiting for ephemeral plurnk-service to start${detailSuffix}.`,
+            },
+            1,
+        );
+    };
+
+    const deadline = Date.now() + options.daemonTimeoutMs;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+        if (spawnErr !== null || childExited) {
+            await throwStartupFailure(lastError);
+        }
+        try {
+            await client.connect();
+            return;
+        } catch (err) {
+            if (!isServiceStartingError(err) && isDaemonHttpRejection(err)) {
+                await stopEphemeral();
+                throw err;
+            }
+            lastError = err;
+        }
+        if (spawnErr !== null || childExited) {
+            await throwStartupFailure(lastError);
+        }
+        let pollTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                childExitPromise,
+                new Promise<void>((r) => {
+                    pollTimer = setTimeout(r, DAEMON_POLL_MS);
+                }),
+            ]);
+        } finally {
+            if (pollTimer !== undefined) {
+                clearTimeout(pollTimer);
+            }
+        }
+    }
+    await throwStartupFailure(lastError);
+};
+
+export const startPersistentDaemon = async (
+    options: CliCommonOptions,
+    extraStartArgs: readonly string[] = [],
+): Promise<"already_running" | "started"> => {
+    const hasUnixSocket = Boolean(options.env.PLURNK_SOCKET?.trim());
+    if (!options.explicitAcpUrl && !hasUnixSocket && options.port === 0) {
+        const cmd = resolveServiceCommand(options.serviceBin, ["start", ...extraStartArgs]);
+        if (!isServiceCommandAvailable(cmd, options.env)) {
+            throw notInstalledError();
+        }
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/daemon/port-unshareable",
+                title: "Daemon port is not shareable",
+                status: 400,
+                detail: "PLURNK_PORT=0 selects an ephemeral port that later clients cannot discover; configure a fixed port or run `plurnk daemon start --foreground`.",
+            },
+            64,
+        );
+    }
+
+    const initialProbe = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        const existing = await connectWithStartingPoll(initialProbe, options);
+        if (existing.connected) {
+            return "already_running";
+        }
+        if (isDaemonHttpRejection(existing.error)) {
+            return "already_running";
+        }
+    } finally {
+        await closeClient(initialProbe);
+    }
+
+    if (!hasUnixSocket && !isLoopbackHost(options.host)) {
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/usage",
+                title: "Remote host cannot be started locally",
+                status: 400,
+                detail: `Cannot start a local background daemon for non-loopback host ${JSON.stringify(options.host)}.`,
+            },
+            64,
+        );
+    }
+
+    const cmd = resolveServiceCommand(options.serviceBin, ["start", ...extraStartArgs]);
     if (!isServiceCommandAvailable(cmd, options.env)) {
         throw notInstalledError();
     }
@@ -341,32 +602,41 @@ export const ensureDaemonConnected = async (client: AcpClient, options: CliCommo
         closeSync(logFd);
     }
 
-    const deadline = Date.now() + options.daemonTimeoutMs;
-    let lastError: unknown;
-    while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, DAEMON_POLL_MS));
-        try {
-            await client.connect();
-            return;
-        } catch (err) {
-            if (!isServiceStartingError(err) && isDaemonHttpRejection(err)) {
-                throw err;
+    const readinessProbe = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        const deadline = Date.now() + options.daemonTimeoutMs;
+        let lastError: unknown;
+        while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, DAEMON_POLL_MS));
+            try {
+                await readinessProbe.connect();
+                return "started";
+            } catch (err) {
+                if (!isServiceStartingError(err) && isDaemonHttpRejection(err)) {
+                    throw err;
+                }
+                lastError = err;
             }
-            lastError = err;
         }
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/connection/refused",
+                title: "Connection refused",
+                status: 503,
+                detail:
+                    lastError instanceof Error
+                        ? `Could not reach the configured service at ${options.url} (${lastError.message}). Inspect ${logPath}.`
+                        : `Timed out after ${options.daemonTimeoutMs}ms waiting for plurnk-service to start.`,
+            },
+            1,
+        );
+    } finally {
+        await closeClient(readinessProbe);
     }
-    throw new ClientCliError(
-        {
-            type: "https://problems.plurnk.xyz/client/connection/refused",
-            title: "Connection refused",
-            status: 503,
-            detail:
-                lastError instanceof Error
-                    ? `Could not reach the configured service at ${options.url} (${lastError.message}). Run \`plurnk daemon start\`.`
-                    : `Timed out after ${options.daemonTimeoutMs}ms waiting for plurnk-service to start.`,
-        },
-        1,
-    );
 };
 
 const mergeSessionMeta = (

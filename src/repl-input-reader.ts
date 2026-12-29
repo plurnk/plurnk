@@ -461,7 +461,7 @@ export const runReplInputLoop = async (ctx: ReplDispatchContext): Promise<number
             if (streams.stdin === process.stdin) {
                 process.stdin.pause();
             }
-            client.close();
+            client.disconnect();
             resolvePromise(code);
         };
 

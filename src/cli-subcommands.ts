@@ -28,6 +28,7 @@ import { AcpSession, contentBlockToText } from "./acp-session.ts";
 import {
     assertSessionAuthority,
     ClientCliError,
+    closeClient,
     ensureDaemonConnected,
     openCliSession,
     type CliCommonOptions,
@@ -181,7 +182,7 @@ export const runCliListSessions = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -210,7 +211,7 @@ export const runCliNewSession = async (options: CliCommonOptions): Promise<numbe
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -295,7 +296,7 @@ export const runCliResumeSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -319,7 +320,7 @@ export const runCliForkSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -378,7 +379,7 @@ export const runCliArchiveSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -409,7 +410,7 @@ export const runCliTitleSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -457,7 +458,7 @@ export const runCliRewindSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -596,7 +597,7 @@ export const runCliLoops = async (
         process.stdout.write(plainText);
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -620,7 +621,7 @@ export const runCliDeleteSession = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -718,7 +719,7 @@ export const runCliConfig = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -759,7 +760,7 @@ export const runCliModels = async (
         process.stdout.write(formatModelsRows(result));
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -799,7 +800,7 @@ export const runCliUsage = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -841,7 +842,7 @@ export const runCliStorage = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1010,7 +1011,7 @@ export const runCliWorkspace = async (
             `Unknown workspace subcommand "${String(sub)}". Expected: list, create, sessions, rename, archive, unarchive, or delete.`,
         );
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1056,7 +1057,7 @@ export const runCliLogRead = async (
         process.stdout.write(formatLogEntries(Array.isArray(result.entries) ? result.entries : []));
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1112,7 +1113,7 @@ export const runCliStage2Config = async (
         );
         return errorExitCode ?? 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1147,7 +1148,7 @@ export const runCliReadEntry = async (
         );
         return errorExitCode ?? 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1185,7 +1186,7 @@ export const runCliFind = async (
         );
         return errorExitCode ?? 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1219,7 +1220,7 @@ export const runCliScript = async (filePath: string, options: CliCommonOptions):
         const worst = Math.max(200, ...(res.results ?? []).map((r) => r.status ?? 200));
         return worst >= 400 ? 4 : 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -1289,7 +1290,7 @@ export const runCliFamily = async (
             );
             return errorExitCode ?? 0;
         } finally {
-            client.close();
+            await closeClient(client);
         }
     }
     if (family === "personas") {
@@ -1343,6 +1344,6 @@ export const runCliFamily = async (
         );
         return errorExitCode ?? 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };

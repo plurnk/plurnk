@@ -18,7 +18,25 @@ import {
     USAGE,
     usageError,
 } from "./cli-options.ts";
-import { getThemeOverride, setThemeMode } from "./color.ts";
+import { getThemeOverride, isColorMode, isThemeMode, setThemeMode } from "./color.ts";
+
+const takeEnvResumeToken = (env: Record<string, string | undefined>): string | undefined => {
+    const token = env.OSC7577_TOKEN;
+    delete env.OSC7577_TOKEN;
+    return typeof token === "string" && token.length > 0 ? token : undefined;
+};
+
+let startupProgramResumeToken = takeEnvResumeToken(process.env);
+
+export const consumeStartupProgramResumeToken = (
+    env?: Record<string, string | undefined>,
+): string | undefined => {
+    const fromEnv = env !== undefined ? takeEnvResumeToken(env) : undefined;
+    const fromProcess = takeEnvResumeToken(process.env);
+    const resolved = fromEnv ?? fromProcess ?? startupProgramResumeToken;
+    startupProgramResumeToken = undefined;
+    return resolved;
+};
 
 export {
     assembleCliCommonOptions,
@@ -40,6 +58,10 @@ const readStdinAll = async (): Promise<string> => {
 };
 
 export const main = async (argv: readonly string[] = process.argv): Promise<void> => {
+    const immediateToken = takeEnvResumeToken(process.env);
+    if (immediateToken !== undefined) {
+        startupProgramResumeToken = immediateToken;
+    }
     const rawArgs = argv.slice(2);
     let jsonOutput = detectInitialJsonMode(rawArgs, process.env.PLURNK_CLIENT_JSON);
     const prevThemeOverride = getThemeOverride();
@@ -73,10 +95,28 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             break;
         }
 
+        let explicitArchivedMode: "exclude" | "include" | "only" | undefined;
+        const normalizedClientArgs: string[] = [];
+        for (const arg of clientArgs) {
+            if (arg.startsWith("--archived=")) {
+                const mode = arg.slice("--archived=".length).trim();
+                if (mode !== "exclude" && mode !== "include" && mode !== "only") {
+                    throw usageError(
+                        "Invalid --archived value",
+                        `--archived expects "exclude", "include", or "only" (got ${JSON.stringify(mode)}).`,
+                    );
+                }
+                explicitArchivedMode = mode;
+                normalizedClientArgs.push("--archived");
+            } else {
+                normalizedClientArgs.push(arg);
+            }
+        }
+
         let parsed: ReturnType<typeof parseArgs>;
         try {
             parsed = parseArgs({
-                args: clientArgs,
+                args: normalizedClientArgs,
                 allowPositionals: true,
                 allowNegative: true,
                 strict: true,
@@ -94,10 +134,39 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             jsonOutput = false;
         }
 
+        if (
+            daemonPassthrough &&
+            (parsed.values.help === true ||
+                (daemonArgs.length === 1 &&
+                    (daemonArgs[0] === "--help" || daemonArgs[0] === "-h" || daemonArgs[0] === "help")))
+        ) {
+            const { renderCommandUsage } = await import("@plurnk/plurnk-client-kit");
+            const usage = renderCommandUsage("daemon", { surface: "cli" });
+            process.stdout.write(usage ?? USAGE);
+            return;
+        }
+
+        if (
+            familyName !== undefined &&
+            (parsed.values.help === true ||
+                familyArgs.includes("--help") ||
+                familyArgs.includes("-h") ||
+                familyArgs[0] === "help")
+        ) {
+            const { renderCommandUsage } = await import("@plurnk/plurnk-client-kit");
+            const usage = renderCommandUsage(familyName, { surface: "cli" });
+            process.stdout.write(usage ?? USAGE);
+            return;
+        }
+
         if (parsed.values.help === true && familyName === undefined && !daemonPassthrough) {
             if (first === "render") {
                 const { RENDER_HELP } = await import("./render-filter.ts");
                 process.stdout.write(RENDER_HELP);
+            } else if (first !== undefined) {
+                const { renderCommandUsage } = await import("@plurnk/plurnk-client-kit");
+                const subUsage = renderCommandUsage(first, { surface: "cli" });
+                process.stdout.write(subUsage ?? USAGE);
             } else {
                 process.stdout.write(USAGE);
             }
@@ -130,13 +199,44 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             if (!Number.isInteger(width) || width < 1) {
                 throw usageError("Invalid --width", "plurnk render: --width must be a positive integer.");
             }
+            const rawColor = parsed.values.color;
+            if (rawColor !== undefined && (typeof rawColor !== "string" || !isColorMode(rawColor))) {
+                throw usageError(
+                    "Invalid color mode",
+                    `--color / PLURNK_CLIENT_COLOR must be "always", "auto", or "never" (got ${JSON.stringify(rawColor)}).`,
+                );
+            }
+            const rawTheme = parsed.values.theme;
+            if (rawTheme !== undefined && (typeof rawTheme !== "string" || !isThemeMode(rawTheme))) {
+                throw usageError(
+                    "Invalid theme mode",
+                    `--theme / PLURNK_CLIENT_THEME must be "auto", "dark", or "light" (got ${JSON.stringify(rawTheme)}).`,
+                );
+            }
+            if (rawTheme !== undefined) {
+                setThemeMode(rawTheme);
+            }
             const mermaidTimeoutOverride =
                 typeof parsed.values["mermaid-timeout-ms"] === "string"
                     ? parsed.values["mermaid-timeout-ms"]
                     : undefined;
-            const { runRender } = await import("./render-filter.ts");
-            process.exitCode = await runRender(width, mermaidTimeoutOverride);
-            return;
+            const prevColorEnv = process.env.PLURNK_CLIENT_COLOR;
+            if (typeof rawColor === "string") {
+                process.env.PLURNK_CLIENT_COLOR = rawColor;
+            }
+            try {
+                const { runRender } = await import("./render-filter.ts");
+                process.exitCode = await runRender(width, mermaidTimeoutOverride);
+                return;
+            } finally {
+                if (typeof rawColor === "string") {
+                    if (prevColorEnv === undefined) {
+                        delete process.env.PLURNK_CLIENT_COLOR;
+                    } else {
+                        process.env.PLURNK_CLIENT_COLOR = prevColorEnv;
+                    }
+                }
+            }
         }
 
         if (first === "completion") {
@@ -162,6 +262,8 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             familyName !== undefined ||
             first === "acp" ||
             first === "session" ||
+            first === "loops" ||
+            first === "loop" ||
             first === "config" ||
             first === "update" ||
             first === "version" ||
@@ -213,13 +315,48 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             }
             const { runCliAcp } = await import("./cli-acp.ts");
             exitCode = await runCliAcp(common);
+        } else if (first === "loops" || first === "loop") {
+            const mode = first === "loops" ? "list" : "single";
+            const rawSeq = positionals[1];
+            if (mode === "list" && positionals.length > 1) {
+                throw usageError("Unexpected argument", "usage: plurnk loops [--workspace <name>] [--session <name>]");
+            }
+            if (mode === "single" && (positionals.length > 2 || (rawSeq !== undefined && !/^[1-9]\d*$/u.test(rawSeq)))) {
+                throw usageError("Invalid loop sequence", "usage: plurnk loop [<1..N>]");
+            }
+            const { runCliLoops } = await import("./cli-subcommands.ts");
+            exitCode = await runCliLoops(
+                mode,
+                rawSeq !== undefined ? Number.parseInt(rawSeq, 10) : undefined,
+                common,
+            );
         } else if (first === "session") {
             const sub = positionals[1] ?? "list";
             const targetId = positionals[2] ?? common.sessionId;
             switch (sub) {
                 case "list": {
+                    let archivedMode: "exclude" | "include" | "only" | undefined = explicitArchivedMode;
+                    if (archivedMode === undefined && parsed.values.archived === true) {
+                        const posVal = positionals[2];
+                        if (posVal !== undefined) {
+                            if (posVal !== "exclude" && posVal !== "include" && posVal !== "only") {
+                                throw usageError(
+                                    "Invalid --archived value",
+                                    `--archived expects "exclude", "include", or "only" (got ${JSON.stringify(posVal)}).`,
+                                );
+                            }
+                            archivedMode = posVal;
+                        } else {
+                            archivedMode = "include";
+                        }
+                    } else if (parsed.values.archived === false) {
+                        archivedMode = "exclude";
+                    }
                     const { runCliListSessions } = await import("./cli-subcommands.ts");
-                    exitCode = await runCliListSessions(common);
+                    exitCode = await runCliListSessions(
+                        common,
+                        archivedMode !== undefined ? { archived: archivedMode } : undefined,
+                    );
                     break;
                 }
                 case "new": {
@@ -243,6 +380,63 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     exitCode = await runCliForkSession(targetId, common);
                     break;
                 }
+                case "archive": {
+                    const { runCliArchiveSession } = await import("./cli-subcommands.ts");
+                    exitCode = await runCliArchiveSession(positionals[2], true, common);
+                    break;
+                }
+                case "unarchive": {
+                    const unarchiveTarget = positionals[2] ?? common.sessionId;
+                    if (!unarchiveTarget) {
+                        throw usageError("Missing session id", "plurnk session unarchive requires a <sessionId>.");
+                    }
+                    const { runCliArchiveSession } = await import("./cli-subcommands.ts");
+                    exitCode = await runCliArchiveSession(unarchiveTarget, false, common);
+                    break;
+                }
+                case "title": {
+                    const restArgs = positionals.slice(2);
+                    if (restArgs.length === 0) {
+                        throw usageError("Missing session title", "usage: plurnk session title [<sessionId>] <title>");
+                    }
+                    const explicitSession =
+                        restArgs.length >= 2 && (restArgs[0]!.includes("#") || common.sessionId === undefined)
+                            ? restArgs[0]
+                            : undefined;
+                    const titleText =
+                        explicitSession !== undefined ? restArgs.slice(1).join(" ") : restArgs.join(" ");
+                    const { runCliTitleSession } = await import("./cli-subcommands.ts");
+                    exitCode = await runCliTitleSession(explicitSession, titleText, common);
+                    break;
+                }
+                case "rewind": {
+                    const restArgs = positionals.slice(2);
+                    if (restArgs.length === 0 || restArgs.length > 2) {
+                        throw usageError("Invalid rewind arguments", "usage: plurnk session rewind [<sessionId>] <cursor>");
+                    }
+                    const explicitSession = restArgs.length === 2 ? restArgs[0] : undefined;
+                    const cursorArg = restArgs.length === 2 ? restArgs[1]! : restArgs[0]!;
+                    const { runCliRewindSession } = await import("./cli-subcommands.ts");
+                    exitCode = await runCliRewindSession(explicitSession, cursorArg, common);
+                    break;
+                }
+                case "loops":
+                case "loop": {
+                    const rawLoopSeq = positionals[2];
+                    if (sub === "loops" && rawLoopSeq !== undefined) {
+                        throw usageError("Unexpected argument", "usage: plurnk session loops");
+                    }
+                    if (sub === "loop" && rawLoopSeq !== undefined && !/^[1-9]\d*$/u.test(rawLoopSeq)) {
+                        throw usageError("Invalid loop sequence", "usage: plurnk session loop [<1..N>]");
+                    }
+                    const { runCliLoops } = await import("./cli-subcommands.ts");
+                    exitCode = await runCliLoops(
+                        sub === "loops" ? "list" : "single",
+                        rawLoopSeq !== undefined ? Number.parseInt(rawLoopSeq, 10) : undefined,
+                        common,
+                    );
+                    break;
+                }
                 case "delete": {
                     if (!targetId) {
                         throw usageError("Missing session id", "plurnk session delete requires a <sessionId>.");
@@ -261,10 +455,19 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 ...(parsed.values.all === true ? ["--all"] : []),
                 ...positionals.slice(1),
             ];
-            const { isStage2ConfigInvocationCompat } = await import("./client-kit-bridge.ts");
-            if (isStage2ConfigInvocationCompat(stage2Args)) {
+            const { isStage2ConfigInvocation } = await import("@plurnk/plurnk-client-kit");
+            if (isStage2ConfigInvocation(stage2Args)) {
+                const posAfterConfig = positionals.slice(1);
+                const needsPipedSetValue =
+                    !process.stdin.isTTY &&
+                    posAfterConfig[0] === "set" &&
+                    posAfterConfig.length === 2 &&
+                    !posAfterConfig[1]!.includes("=");
+                const pipedValue = needsPipedSetValue
+                    ? (await readStdinAll()).replace(/\r?\n$/u, "")
+                    : undefined;
                 const { runCliStage2Config } = await import("./cli-subcommands.ts");
-                exitCode = await runCliStage2Config(stage2Args, common);
+                exitCode = await runCliStage2Config(stage2Args, common, pipedValue);
             } else {
                 if (positionals.length > 3) {
                     throw usageError("Invalid arguments", "plurnk config accepts at most [<id> [<value>]].");
@@ -314,6 +517,9 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     ...(typeof parsed.values.workspace === "string"
                         ? { explicitWorkspace: parsed.values.workspace }
                         : {}),
+                    ...(typeof parsed.values.session === "string"
+                        ? { explicitSession: parsed.values.session }
+                        : {}),
                 },
                 common,
             );
@@ -353,21 +559,21 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                 common,
             );
         } else if (first === "models") {
-            const limitNum = typeof parsed.values.limit === "string"
-                ? Number.parseInt(parsed.values.limit, 10)
-                : undefined;
-            const offsetNum = typeof parsed.values.offset === "string"
-                ? Number.parseInt(parsed.values.offset, 10)
-                : undefined;
-            const { runCliModels } = await import("./cli-subcommands.ts");
+            const modelFlagTokens: string[] = [
+                ...positionals.slice(1),
+                ...(typeof parsed.values.provider === "string" ? ["--provider", parsed.values.provider] : []),
+                ...(typeof parsed.values.sort === "string" ? ["--sort", parsed.values.sort] : []),
+                ...(typeof parsed.values["min-cost"] === "string" ? ["--min-cost", parsed.values["min-cost"]] : []),
+                ...(typeof parsed.values["max-cost"] === "string" ? ["--max-cost", parsed.values["max-cost"]] : []),
+                ...(parsed.values.all === true ? ["--all"] : []),
+                ...(typeof parsed.values.offset === "string" ? ["--offset", parsed.values.offset] : []),
+                ...(typeof parsed.values.limit === "string" ? ["--limit", parsed.values.limit] : []),
+            ];
+            const { parseModelsArgs, runCliModels } = await import("./cli-subcommands.ts");
+            const parsedModels = parseModelsArgs(modelFlagTokens);
             exitCode = await runCliModels(
-                positionals.slice(1),
-                {
-                    ...(typeof parsed.values.provider === "string" ? { provider: parsed.values.provider } : {}),
-                    ...(parsed.values.all === true ? { all: true } : {}),
-                    ...(offsetNum !== undefined && Number.isInteger(offsetNum) ? { offset: offsetNum } : {}),
-                    ...(limitNum !== undefined && Number.isInteger(limitNum) ? { limit: limitNum } : {}),
-                },
+                parsedModels.search !== undefined ? [parsedModels.search] : [],
+                parsedModels,
                 common,
             );
         } else if (first === "workspace") {
@@ -376,17 +582,50 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             if (deleteFilesFlag && keepFilesFlag) {
                 throw usageError("Conflicting options", "--delete-files and --keep-files cannot be combined.");
             }
+            const hasExplicitProjectRootArg = normalizedClientArgs.some(
+                (a) => a === "--project-root" || a.startsWith("--project-root="),
+            );
+            const noProjectRootFlag =
+                parsed.values["no-project-root"] === true ||
+                (parsed.values["project-root"] as unknown) === false ||
+                normalizedClientArgs.includes("--no-project-root");
+            if (noProjectRootFlag && hasExplicitProjectRootArg) {
+                throw usageError("Conflicting options", "--no-project-root and --project-root cannot be combined.");
+            }
             const deleteFiles = deleteFilesFlag ? true : keepFilesFlag ? false : undefined;
+            const includeArchived = parsed.values.archived === true || explicitArchivedMode === "include" || explicitArchivedMode === "only";
+            const projectRootOpt = noProjectRootFlag
+                ? null
+                : typeof parsed.values["project-root"] === "string"
+                  ? (parsed.values["project-root"].length === 0 ? null : parsed.values["project-root"])
+                  : undefined;
             const { runCliWorkspace } = await import("./cli-subcommands.ts");
             exitCode = await runCliWorkspace(
                 positionals[1],
                 positionals[2],
                 positionals[3],
                 common,
-                deleteFiles === undefined ? undefined : { deleteFiles },
+                {
+                    ...(deleteFiles !== undefined ? { deleteFiles } : {}),
+                    ...(includeArchived ? { includeArchived: true } : {}),
+                    ...(projectRootOpt !== undefined ? { projectRoot: projectRootOpt } : {}),
+                },
             );
         } else if (first === "log" && positionals[1] === "read") {
+            const parsePositiveIntOpt = (flag: string, raw: unknown): number | undefined => {
+                if (typeof raw !== "string") return undefined;
+                if (!/^\d+$/u.test(raw.trim())) {
+                    throw usageError(`Invalid ${flag}`, `${flag} requires a positive integer.`);
+                }
+                const val = Number.parseInt(raw.trim(), 10);
+                if (!Number.isSafeInteger(val) || val < 1) {
+                    throw usageError(`Invalid ${flag}`, `${flag} requires a positive integer.`);
+                }
+                return val;
+            };
             const loopNum = typeof parsed.values.loop === "string" ? Number.parseInt(parsed.values.loop, 10) : undefined;
+            const loopSeqNum = parsePositiveIntOpt("--loop-seq", parsed.values["loop-seq"]);
+            const lastLoopsNum = parsePositiveIntOpt("--last-loops", parsed.values["last-loops"]);
             const turnNum = typeof parsed.values.turn === "string" ? Number.parseInt(parsed.values.turn, 10) : undefined;
             const sinceNum = typeof parsed.values.since === "string" ? Number.parseInt(parsed.values.since, 10) : undefined;
             const limitNum = typeof parsed.values.limit === "string" ? Number.parseInt(parsed.values.limit, 10) : undefined;
@@ -394,6 +633,8 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             exitCode = await runCliLogRead(
                 {
                     ...(loopNum !== undefined && Number.isInteger(loopNum) ? { loopId: loopNum } : {}),
+                    ...(loopSeqNum !== undefined ? { loopSeq: loopSeqNum } : {}),
+                    ...(lastLoopsNum !== undefined ? { lastLoops: lastLoopsNum } : {}),
                     ...(turnNum !== undefined && Number.isInteger(turnNum) ? { turnId: turnNum } : {}),
                     ...(sinceNum !== undefined && Number.isInteger(sinceNum) ? { sinceId: sinceNum } : {}),
                     ...(limitNum !== undefined && Number.isInteger(limitNum) ? { limit: limitNum } : {}),

@@ -5,13 +5,18 @@ import { stripVTControlCharacters } from "node:util";
 import {
     Container,
     Editor,
+    formatProgramResume,
+    formatProgramResumeClear,
     getKeybindings,
+    Image,
     ProcessTerminal,
     Spacer,
     Text,
     TuiMainScreen,
     type AutocompleteProvider,
     type Component,
+    type ProgramResumeCommand,
+    type ProgramStatus,
     type Terminal,
     type TerminalColorScheme,
     type TerminalColors,
@@ -76,6 +81,7 @@ import {
     TranscriptSlot,
     type ComposerHintState,
     type CoordinateTuple,
+    type TailReservationStage,
 } from "./term-components.ts";
 
 export {
@@ -124,7 +130,10 @@ export {
     type ColorOutput,
     type ComposerHintState,
     type DesktopNotificationContext,
+    type ProgramResumeCommand,
+    type ProgramStatus,
     type Role,
+    type TailReservationStage,
     type ThemeMode,
 };
 
@@ -157,6 +166,16 @@ export default class TermSurface {
     #started = false;
     #titled = false;
     #lastWasSpacer = false;
+    #progressActive = false;
+    #lastStatusKey = "";
+    #resumeToken: string | undefined;
+    #resumeReported = false;
+    #suspending = false;
+    #suspendSender: () => void = () => {
+        if (process.platform !== "win32") {
+            process.kill(process.pid, "SIGSTOP");
+        }
+    };
 
     constructor(terminal: Terminal = new ProcessTerminal()) {
         getKeybindings().setUserBindings({
@@ -180,6 +199,9 @@ export default class TermSurface {
         this.#screen.addChild(this.#status);
         this.#screen.setFocus(this.editor);
         this.#screen.onTerminalColorSchemeChange((scheme) => this.#askScheme(scheme));
+        this.#screen.setSuspendSignalHandler(() => {
+            void this.suspend();
+        });
     }
 
     get columns(): number {
@@ -214,8 +236,73 @@ export default class TermSurface {
         return this.#dialog !== null;
     }
 
+    get promptHistory(): readonly string[] {
+        return this.#promptHistory;
+    }
+
+    get liveStage(): TailReservationStage {
+        return this.#live.stage;
+    }
+
     requestRender(): void {
         this.#screen.requestRender();
+    }
+
+    forceRedraw(): void {
+        this.#screen.invalidate();
+        this.#screen.requestRender(true);
+    }
+
+    writeRaw(sequence: string): void {
+        this.#terminal.write(sequence);
+    }
+
+    setSuspendSender(sender: () => void): void {
+        this.#suspendSender = sender;
+    }
+
+    setProgramResumeToken(token: string | undefined): void {
+        this.#resumeToken = token !== undefined && token.length > 0 ? token : undefined;
+    }
+
+    reportProgramResume(command: ProgramResumeCommand): void {
+        if (!this.#resumeToken || !this.#started) return;
+        const sender = {
+            token: this.#resumeToken,
+            pid: process.pid,
+            time: Math.floor(Date.now() / 1000),
+        };
+        const encoded = formatProgramResume(command, sender) ?? formatProgramResumeClear(sender);
+        this.#terminal.write(encoded);
+        this.#resumeReported = true;
+    }
+
+    clearProgramResume(): void {
+        if (!this.#resumeToken || !this.#resumeReported) return;
+        const sender = {
+            token: this.#resumeToken,
+            pid: process.pid,
+            time: Math.floor(Date.now() / 1000),
+        };
+        this.#terminal.write(formatProgramResumeClear(sender));
+        this.#resumeReported = false;
+    }
+
+    setProgress(active: boolean): void {
+        if (this.#progressActive === active) return;
+        this.#progressActive = active;
+        if (this.#started) {
+            this.#terminal.setProgress?.(active);
+        }
+    }
+
+    setProgramStatus(status: ProgramStatus): void {
+        const key = `${status.state}:${status.kind ?? ""}:${status.message ?? ""}`;
+        if (this.#lastStatusKey === key) return;
+        this.#lastStatusKey = key;
+        if (this.#started) {
+            this.#terminal.setProgramStatus?.({ app: "plurnk", ...status });
+        }
     }
 
     invalidateTheme(): void {
@@ -330,6 +417,14 @@ export default class TermSurface {
         try {
             this.#screen.renderNow();
         } finally {
+            if (this.#progressActive) {
+                this.#progressActive = false;
+                this.#terminal.setProgress?.(false);
+            }
+            if (this.#lastStatusKey.length > 0 && !this.#lastStatusKey.startsWith("clear:")) {
+                this.#lastStatusKey = "";
+                this.#terminal.setProgramStatus?.({ state: "clear", app: "plurnk" });
+            }
             this.#screen.stop();
             this.clearTitle();
         }
@@ -473,6 +568,27 @@ export default class TermSurface {
         this.#screen.requestRender();
     }
 
+    addImage(base64Data: string, mimeType: string, filename?: string): void {
+        if (base64Data.length === 0) return;
+        if (this.#turnResponses.length > 0) {
+            this.archiveTurn();
+        }
+        const img = new Image(
+            base64Data,
+            mimeType,
+            { fallbackColor: (str: string) => paint(str, "dim") },
+            {
+                maxWidthCells: 60,
+                maxHeightCells: 20,
+                ...(filename !== undefined ? { filename } : {}),
+            },
+        );
+        this.#transcript.addChild(img);
+        this.#lastWasSpacer = false;
+        this.#status.invalidate();
+        this.#screen.requestRender();
+    }
+
     append(text: string): void {
         if (this.#turnResponses.length > 0) {
             this.archiveTurn();
@@ -574,10 +690,26 @@ export default class TermSurface {
         this.#screen.requestRender();
     }
 
-    setLoopActive(active: boolean): void {
-        if (this.#live.reserved === active) return;
-        this.#live.setReserved(active);
+    setLiveStage(stage: TailReservationStage): void {
+        if (this.#live.stage === stage) return;
+        this.#live.setStage(stage);
         this.#screen.requestRender();
+    }
+
+    expandLiveForReasoning(): void {
+        if (this.#live.stage === "activity") {
+            this.setLiveStage("full");
+        }
+    }
+
+    setLoopActive(active: boolean): void {
+        if (!active) {
+            this.setLiveStage("none");
+            return;
+        }
+        if (this.#live.stage === "none") {
+            this.setLiveStage("activity");
+        }
     }
 
     setStatus(text: string): void {
@@ -641,9 +773,43 @@ export default class TermSurface {
         return this.#screen.addInputListener(listener);
     }
 
+    async suspend(sendStop?: () => void): Promise<void> {
+        if (!this.#started || process.platform === "win32" || this.#suspending) return;
+        this.#suspending = true;
+        await this.#terminal.drainInput?.(200, 20);
+        if (this.#progressActive) {
+            this.#terminal.setProgress?.(false);
+        }
+        this.#screen.stop();
+        await new Promise<void>((resolveResume) => {
+            const onCont = (): void => {
+                this.#suspending = false;
+                if (this.#started) {
+                    this.#screen.start();
+                    if (this.#progressActive) {
+                        this.#terminal.setProgress?.(true);
+                    }
+                    this.#screen.setFocus(this.#focus);
+                    this.#screen.invalidate();
+                    this.#screen.requestRender(true);
+                }
+                resolveResume();
+            };
+            process.once("SIGCONT", onCont);
+            try {
+                (sendStop ?? this.#suspendSender)();
+            } catch (err) {
+                process.removeListener("SIGCONT", onCont);
+                onCont();
+                throw err;
+            }
+        });
+    }
+
     async handOff<T>(work: () => Promise<T> | T): Promise<T> {
         const wasStarted = this.#started;
         if (wasStarted) {
+            await this.#terminal.drainInput?.(200, 20);
             this.#screen.stop();
         }
         try {
@@ -652,7 +818,8 @@ export default class TermSurface {
             if (wasStarted && this.#started) {
                 this.#screen.start();
                 this.#screen.setFocus(this.#focus);
-                this.#screen.requestRender();
+                this.#screen.invalidate();
+                this.#screen.requestRender(true);
             }
         }
     }

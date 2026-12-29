@@ -2,7 +2,11 @@
 // ({§cli-color-policy}, {§cli-problems-and-notices}).
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import type { RgbColor, TerminalColorScheme } from "@earendil-works/pi-tui";
 
 // Model-authored text is data, never terminal control ({§cli-problems-and-notices}).
@@ -30,6 +34,24 @@ const outputContext = new AsyncLocalStorage<ColorOutput>();
 export const withColorOutput = <T>(output: ColorOutput, render: () => T): T =>
     outputContext.run(output, render);
 
+export interface LinkContext {
+    readonly projectRoot?: string | null;
+    readonly localDaemon?: boolean;
+    readonly env?: NodeJS.ProcessEnv;
+}
+
+const linkContext = new AsyncLocalStorage<LinkContext>();
+let defaultLinkContext: LinkContext = {};
+
+export const setDefaultLinkContext = (ctx: LinkContext): void => {
+    defaultLinkContext = ctx;
+};
+
+export const getLinkContext = (): LinkContext => linkContext.getStore() ?? defaultLinkContext;
+
+export const withLinkContext = <T>(ctx: LinkContext, render: () => T): T =>
+    linkContext.run(ctx, render);
+
 export const isColorMode = (value: string): value is "always" | "auto" | "never" =>
     value === "always" || value === "auto" || value === "never";
 
@@ -43,7 +65,8 @@ export const colorEnabled = (
     output: ColorOutput = outputContext.getStore() ?? process.stdout,
     env: NodeJS.ProcessEnv = process.env,
 ): boolean => {
-    const mode = env.PLURNK_CLIENT_COLOR;
+    const rawMode = env.PLURNK_CLIENT_COLOR?.trim();
+    const mode = rawMode && rawMode.length > 0 ? rawMode : undefined;
     if (mode === "always") return true;
     if (mode === "never") return false;
     if (mode !== undefined && !isColorMode(mode)) return false;
@@ -149,12 +172,182 @@ export const paint = (text: string, ...roles: Role[]): string => {
     return `\x1b[${roles.map((role) => sgr[role]).join(";")}m${text}\x1b[0m`;
 };
 
-// {§cli-markdown-projection} — OSC 8 hyperlinks when color is enabled.
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const ZERO_WIDTH_CODEPOINT_RE = /^[\p{Mark}\p{Default_Ignorable_Code_Point}\p{Control}]$/u;
+const EMOJI_GRAPHEME_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+
+const isEastAsianWideCodePoint = (cp: number): boolean =>
+    cp >= 0x1100 &&
+    (cp <= 0x115f ||
+        cp === 0x2329 ||
+        cp === 0x232a ||
+        (cp >= 0x2e80 && cp <= 0x3247 && cp !== 0x303f) ||
+        (cp >= 0x3250 && cp <= 0x4dbf) ||
+        (cp >= 0x4e00 && cp <= 0xa4c6) ||
+        (cp >= 0xa960 && cp <= 0xa97c) ||
+        (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe10 && cp <= 0xfe19) ||
+        (cp >= 0xfe30 && cp <= 0xfe6b) ||
+        (cp >= 0xff01 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) ||
+        (cp >= 0x1f000 && cp <= 0x1fbff) ||
+        (cp >= 0x20000 && cp <= 0x3fffd));
+
+const graphemeCellWidth = (cluster: string): number => {
+    if (EMOJI_GRAPHEME_RE.test(cluster)) return 2;
+    let width = 0;
+    for (const ch of cluster) {
+        if (ZERO_WIDTH_CODEPOINT_RE.test(ch)) continue;
+        const cp = ch.codePointAt(0) ?? 0;
+        width = Math.max(width, isEastAsianWideCodePoint(cp) ? 2 : 1);
+    }
+    return width;
+};
+
+export const cellWidth = (text: string): number => {
+    const plain = stripVTControlCharacters(ModelText.plain(text));
+    if (plain.length === 0) return 0;
+    let total = 0;
+    for (const { segment } of GRAPHEME_SEGMENTER.segment(plain)) {
+        total += graphemeCellWidth(segment);
+    }
+    return total;
+};
+
+export const truncateToCells = (text: string, maxCols: number, ellipsis = "…"): string => {
+    const plain = stripVTControlCharacters(ModelText.plain(text));
+    if (maxCols <= 0) return "";
+    if (cellWidth(plain) <= maxCols) return plain;
+    const ellipsisCols = cellWidth(ellipsis);
+    if (maxCols <= ellipsisCols) {
+        let tiny = "";
+        let used = 0;
+        for (const { segment } of GRAPHEME_SEGMENTER.segment(ellipsis)) {
+            const w = graphemeCellWidth(segment);
+            if (used + w > maxCols) break;
+            tiny += segment;
+            used += w;
+        }
+        return tiny;
+    }
+    const budget = maxCols - ellipsisCols;
+    let out = "";
+    let used = 0;
+    for (const { segment } of GRAPHEME_SEGMENTER.segment(plain)) {
+        const w = graphemeCellWidth(segment);
+        if (used + w > budget) break;
+        out += segment;
+        used += w;
+    }
+    return `${out}${ellipsis}`;
+};
+
+const tmuxHyperlinksCache = new Map<string, boolean>();
+const probeTmuxHyperlinks = (tmuxEnv: string): boolean => {
+    const cached = tmuxHyperlinksCache.get(tmuxEnv);
+    if (cached !== undefined) return cached;
+    let supported = false;
+    try {
+        const features = execFileSync("tmux", ["display-message", "-p", "#{client_termfeatures}"], {
+            encoding: "utf8",
+            timeout: 250,
+            stdio: ["ignore", "pipe", "ignore"],
+        });
+        supported = features
+            .split(",")
+            .map((f) => f.trim())
+            .includes("hyperlinks");
+    } catch {
+        supported = false;
+    }
+    tmuxHyperlinksCache.set(tmuxEnv, supported);
+    return supported;
+};
+
+// {§cli-markdown-projection}, {§cli-color-policy} — Capability-gated OSC 8 hyperlinks.
+export const hyperlinksEnabled = (
+    output: ColorOutput = outputContext.getStore() ?? process.stdout,
+    env: NodeJS.ProcessEnv = getLinkContext().env ?? process.env,
+): boolean => {
+    if (!colorEnabled(output, env)) return false;
+    if (env.PI_HYPERLINKS === "0") return false;
+    if (env.PI_HYPERLINKS === "1") return true;
+    if (env.PLURNK_CLIENT_COLOR === "always") return true;
+    const term = env.TERM?.toLowerCase() ?? "";
+    if (term === "dumb" || env.TERMINAL_EMULATOR?.toLowerCase() === "jetbrains-jediterm") {
+        return false;
+    }
+    if (term.startsWith("screen")) {
+        return false;
+    }
+    if (Boolean(env.TMUX) || term.startsWith("tmux")) {
+        return probeTmuxHyperlinks(env.TMUX ?? term);
+    }
+    return true;
+};
+
+export const resolveHyperlinkHref = (
+    rawHref: string,
+    ctx: LinkContext = getLinkContext(),
+): string | null => {
+    const clean = ModelText.plain(rawHref).trim();
+    if (clean.length === 0) return null;
+    if (clean.startsWith("http://") || clean.startsWith("https://")) {
+        return clean;
+    }
+    const env = ctx.env ?? process.env;
+    if (Boolean(env.SSH_CONNECTION) || Boolean(env.SSH_TTY) || ctx.localDaemon === false) {
+        return null;
+    }
+    const projectRoot = ctx.projectRoot;
+    if (typeof projectRoot !== "string" || projectRoot.length === 0) {
+        return null;
+    }
+    let candidatePath: string;
+    if (clean.startsWith("file://")) {
+        try {
+            candidatePath = fileURLToPath(clean);
+        } catch {
+            return null;
+        }
+    } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(clean) || clean.startsWith("#")) {
+        return null;
+    } else {
+        const pathOnly = clean.split(/[?#]/u, 1)[0] ?? "";
+        if (pathOnly.length === 0) return null;
+        candidatePath = isAbsolute(pathOnly) ? pathOnly : resolve(projectRoot, pathOnly);
+    }
+    const resolvedRoot = resolve(projectRoot);
+    const rel = relative(resolvedRoot, candidatePath);
+    if (rel.length === 0 || rel.startsWith("..") || isAbsolute(rel)) {
+        return null;
+    }
+    try {
+        if (existsSync(candidatePath) && statSync(candidatePath).isFile()) {
+            return pathToFileURL(candidatePath).href;
+        }
+    } catch {
+        return null;
+    }
+    return null;
+};
+
 export const hyperlink = (url: string, label: string): string => {
-    if (!colorEnabled()) return label;
-    const clean = ModelText.plain(url);
-    if (!clean.startsWith("http://") && !clean.startsWith("https://")) return label;
-    return `\x1b]8;;${clean}\x1b\\${label}\x1b]8;;\x1b\\`;
+    if (!hyperlinksEnabled()) return label;
+    const resolved = resolveHyperlinkHref(url);
+    if (resolved === null) return label;
+    return `\x1b]8;;${resolved}\x1b\\${label}\x1b]8;;\x1b\\`;
+};
+
+// {§cli-term-mode} — SSH & tmux-safe OSC 52 clipboard sequence.
+export const formatOsc52Copy = (text: string, env: NodeJS.ProcessEnv = process.env): string => {
+    const b64 = Buffer.from(text, "utf8").toString("base64");
+    const osc = `\x1b]52;c;${b64}\x07`;
+    if (env.TMUX) {
+        return `\x1bPtmux;\x1b${osc}\x1b\\`;
+    }
+    return osc;
 };
 
 export const styled = (role: Role) => (text: string): string => paint(text, role);
@@ -189,6 +382,8 @@ export interface DesktopNotificationContext {
     readonly workspace: () => string;
     readonly session: () => string | null | undefined;
     readonly platform?: NodeJS.Platform;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly stream?: { readonly isTTY?: boolean; write(chunk: string): unknown };
     readonly spawnFn?: (command: string, args: readonly string[]) => void;
 }
 
@@ -220,12 +415,57 @@ const attentionMessage = (reason: AttentionReason): string => {
     }
 };
 
+export const formatOscNotification = (
+    summary: string,
+    body: string,
+    env: NodeJS.ProcessEnv = process.env,
+): string | null => {
+    const cleanSummary = ModelText.plain(summary).replace(/[;\r\n]+/gu, " ").trim();
+    const cleanBody = ModelText.plain(body).replace(/[;\r\n]+/gu, " ").trim();
+    const term = env.TERM?.toLowerCase() ?? "";
+    const termProgram = env.TERM_PROGRAM?.toLowerCase() ?? "";
+    if (Boolean(env.KITTY_WINDOW_ID) || term === "xterm-kitty" || termProgram === "kitty") {
+        return `\x1b]99;i=1:d=0;${cleanSummary}\x1b\\\x1b]99;i=1:p=body;${cleanBody}\x1b\\`;
+    }
+    if (term.startsWith("foot") || Boolean(env.VTE_VERSION) || term.includes("rxvt")) {
+        return `\x1b]777;notify;${cleanSummary};${cleanBody}\x1b\\`;
+    }
+    if (
+        termProgram === "ghostty" ||
+        term.includes("ghostty") ||
+        Boolean(env.GHOSTTY_RESOURCES_DIR) ||
+        termProgram === "iterm.app" ||
+        Boolean(env.ITERM_SESSION_ID) ||
+        termProgram === "wezterm" ||
+        Boolean(env.WEZTERM_PANE) ||
+        Boolean(env.WT_SESSION)
+    ) {
+        return `\x1b]9;${cleanSummary}: ${cleanBody}\x1b\\`;
+    }
+    return null;
+};
+
 // {§cli-color-policy} — opt-in desktop notification sink (--notify / PLURNK_CLIENT_NOTIFY=1).
 export const desktopNotification = (ctx: DesktopNotificationContext): AttentionSink => (reason) => {
     const platform = ctx.platform ?? process.platform;
-    const invoke = ctx.spawnFn ?? defaultSpawnDetached;
+    const env = ctx.env ?? (ctx.spawnFn !== undefined ? {} : process.env);
     const summary = ModelText.plain(windowTitle(ctx.workspace(), ctx.session()));
     const body = attentionMessage(reason);
+    const isRemoteOrHeadless =
+        Boolean(env.SSH_CONNECTION) ||
+        Boolean(env.SSH_TTY) ||
+        Boolean(env.CONTAINER) ||
+        (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && ctx.spawnFn === undefined);
+    if (isRemoteOrHeadless) {
+        if (ctx.stream?.isTTY === true) {
+            const osc = formatOscNotification(summary, body, env);
+            if (osc !== null) {
+                ctx.stream.write(osc);
+            }
+        }
+        return;
+    }
+    const invoke = ctx.spawnFn ?? defaultSpawnDetached;
     if (platform === "linux") {
         const urgency = reason === "failed" || reason === "review" || reason === "question" ? "normal" : "low";
         invoke("notify-send", ["--app-name=Plurnk", "--icon=plurnk", `--urgency=${urgency}`, "--", summary, body]);

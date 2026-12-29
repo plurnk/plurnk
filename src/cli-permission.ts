@@ -1,10 +1,6 @@
 // One-shot and interactive proposal review, per-runtime acceptance (`PLURNK_CLIENT_ACCEPT_<runtime>`),
 // colored udiff preview, and elicitation handlers ({§cli-inline-review}).
 
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as readline from "node:readline";
 import {
     CreateElicitationRequest,
@@ -15,6 +11,7 @@ import {
     type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { ModelText, paint, withColorOutput, type ColorOutput } from "./color.ts";
+import { editInExternalEditor } from "./external-editor.ts";
 import { extractRawString, extractTitleTarget } from "./presenter-formatters.ts";
 
 const ACCEPT_ENV_PREFIX = `${["PLURNK", "CLIENT"].join("_")}_ACCEPT_`;
@@ -134,28 +131,14 @@ export const formatProposalDiffPreview = (
     );
 };
 
-const editInExternalEditor = (
+const editProposalInExternalEditor = (
     initialText: string,
     env: Readonly<Record<string, string | undefined>>,
-): string | null => {
-    const editorCmd = env.VISUAL || env.EDITOR || "vi";
-    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-cli-review-"));
-    const tmpFile = join(tmpDir, "proposal.md");
-    try {
-        writeFileSync(tmpFile, initialText, "utf8");
-        const res = spawnSync(editorCmd, [tmpFile], {
-            stdio: "inherit",
-            shell: true,
-            env: env as NodeJS.ProcessEnv,
-        });
-        if (res.status === 0) {
-            return readFileSync(tmpFile, "utf8");
-        }
-        return null;
-    } finally {
-        rmSync(tmpDir, { recursive: true, force: true });
-    }
-};
+): string | null =>
+    editInExternalEditor(initialText, env, {
+        prefix: "plurnk-cli-review-",
+        filename: "proposal.md",
+    });
 
 const promptLineWithAbort = (
     question: string,
@@ -296,7 +279,7 @@ export const createCliPermissionHandler = (
             const initialBody = extractRawString(proposal.body) ?? "";
             const edited = options?.editBody
                 ? await options.editBody(initialBody)
-                : editInExternalEditor(initialBody, env);
+                : editProposalInExternalEditor(initialBody, env);
             if (edited === null || signal.aborted || allowOption === undefined) {
                 return { outcome: { outcome: "cancelled" } };
             }

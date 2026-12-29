@@ -7,18 +7,24 @@ import { resolve } from "node:path";
 import {
     SessionConfigOption,
     ToolCallContent,
+    type SessionUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
     formatBytes,
     formatStorageReclaimReport,
     formatStorageStatusReport,
-    SCHEDULE_USAGE,
+    formatUsageStatusReport,
+    parseModelsArgs as kitParseModelsArgs,
+    renderCommandUsage,
+    type ModelsSortOrder,
+    type ParsedModelsArgs,
 } from "@plurnk/plurnk-client-kit";
 import {
+    isRecord,
     validateWorkspaceName,
 } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
-import { contentBlockToText } from "./acp-session.ts";
+import { AcpSession, contentBlockToText } from "./acp-session.ts";
 import {
     assertSessionAuthority,
     ClientCliError,
@@ -47,15 +53,15 @@ import {
     executeFindCommand,
     executeReadCommand,
     executeStage2ConfigCommand,
+    extractChronologicalHistory,
     formatActionErrorDetail,
     formatExecResultLine,
     formatLogEntries,
     formatModelsRows,
     formatWorkspacesRows,
     resolvePersonasFamilyCommand,
-    writeErrorJsonl,
 } from "./repl-commands.ts";
-import { ACTORS_USAGE_TEXT } from "./client-kit-bridge.ts";
+import { formatRewindConfirmation, resolveRewindCursorId } from "./repl-slash-commands.ts";
 import { runCliAcp, type CliAcpStreams } from "./cli-acp.ts";
 import { runCliCompletion } from "./cli-options.ts";
 import { buildChromiumAppArgs, findChromiumAppBrowser, resolveWebUrl, runCliWeb, type WebLauncher } from "./cli-web.ts";
@@ -95,79 +101,54 @@ const subcommandUsageError = (title: string, detail: string): ClientCliError =>
         64,
     );
 
-export const parseModelsArgs = (args: readonly string[]): {
-    readonly search?: string;
-    readonly provider?: string;
-    readonly all?: boolean;
-    readonly offset?: number;
-    readonly limit: number;
-} => {
-    const requireOpt = (flag: string, val: string | undefined): string => {
-        if (val === undefined) {
-            throw subcommandUsageError("Missing option value", `${flag} requires a value.`);
-        }
-        return val;
-    };
-    const parseIntOpt = (flag: string, raw: string, min: number, max?: number): number => {
-        if (!/^\d+$/u.test(raw)) {
-            throw subcommandUsageError(
-                `Invalid ${flag} value`,
-                `${flag} requires an integer${max !== undefined ? ` between ${String(min)} and ${String(max)}` : ` >= ${String(min)}`}.`,
-            );
-        }
-        const parsed = Number.parseInt(raw, 10);
-        if (!Number.isSafeInteger(parsed) || parsed < min || (max !== undefined && parsed > max)) {
-            throw subcommandUsageError(
-                `Invalid ${flag} value`,
-                `${flag} must be between ${String(min)} and ${String(max ?? "MAX_SAFE_INTEGER")}.`,
-            );
-        }
-        return parsed;
-    };
-
-    let provider: string | undefined;
-    let all = false;
-    let offset: number | undefined;
-    let limit: number | undefined;
-    const searchTerms: string[] = [];
-
-    for (let i = 0; i < args.length; i += 1) {
-        const tok = args[i] ?? "";
-        if (tok === "--provider") {
-            provider = requireOpt("--provider", args[++i]);
-        } else if (tok.startsWith("--provider=")) {
-            provider = tok.slice("--provider=".length);
-        } else if (tok === "--all") {
-            all = true;
-        } else if (tok === "--offset") {
-            offset = parseIntOpt("--offset", requireOpt("--offset", args[++i]), 0);
-        } else if (tok.startsWith("--offset=")) {
-            offset = parseIntOpt("--offset", tok.slice("--offset=".length), 0);
-        } else if (tok === "--limit") {
-            limit = parseIntOpt("--limit", requireOpt("--limit", args[++i]), 1, 100);
-        } else if (tok.startsWith("--limit=")) {
-            limit = parseIntOpt("--limit", tok.slice("--limit=".length), 1, 100);
-        } else if (tok.startsWith("--")) {
-            throw subcommandUsageError(
-                "Unknown models option",
-                `Unknown models option '${tok}'. Expected --provider, --all, --offset, or --limit.`,
-            );
-        } else if (tok.length > 0) {
-            searchTerms.push(tok);
-        }
+const reportCliSubcommandProblem = (
+    problem: {
+        readonly type: string;
+        readonly title: string;
+        readonly status: number;
+        readonly detail: string;
+        readonly diagnostic?: string;
+        readonly recovery?: string;
+    },
+    json: boolean | undefined,
+): number => {
+    const exitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
+    if (json) {
+        process.stdout.write(`${JSON.stringify({ schemaVersion: 6, problem })}\n`);
+    } else {
+        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
     }
-
-    const search = searchTerms.length > 0 ? searchTerms.join(" ") : undefined;
-    return {
-        ...(search !== undefined ? { search } : {}),
-        ...(provider !== undefined && provider.trim().length > 0 ? { provider: provider.trim() } : {}),
-        ...(all ? { all: true } : {}),
-        ...(offset !== undefined ? { offset } : {}),
-        limit: limit ?? COLLECTION_PAGE_SIZE,
-    };
+    return exitCode;
 };
 
-export const runCliListSessions = async (options: CliCommonOptions): Promise<number> => {
+export const parseModelsArgs = (args: readonly string[]): ParsedModelsArgs & { readonly limit: number } => {
+    try {
+        const parsed = kitParseModelsArgs(args, { defaultLimit: COLLECTION_PAGE_SIZE });
+        return {
+            ...parsed,
+            limit: parsed.limit ?? COLLECTION_PAGE_SIZE,
+        };
+    } catch (err) {
+        if (isRecord(err) && isRecord(err.problem)) {
+            const p = err.problem;
+            throw new ClientCliError(
+                {
+                    type: typeof p.type === "string" ? p.type : "https://problems.plurnk.xyz/client/usage",
+                    title: typeof p.title === "string" ? p.title : "Invalid models arguments",
+                    status: typeof p.status === "number" ? p.status : 400,
+                    detail: typeof p.detail === "string" ? p.detail : String(err),
+                },
+                64,
+            );
+        }
+        throw err;
+    }
+};
+
+export const runCliListSessions = async (
+    options: CliCommonOptions,
+    listOptions?: { readonly archived?: "exclude" | "include" | "only" },
+): Promise<number> => {
     const client = new AcpClient({
         url: options.url,
         credential: options.credential,
@@ -176,7 +157,10 @@ export const runCliListSessions = async (options: CliCommonOptions): Promise<num
     try {
         await ensureDaemonConnected(client, options);
         assertSessionAuthority(client);
-        const res = await client.listSessions(options.cwd);
+        const res = await client.listSessions(
+            options.cwd,
+            listOptions?.archived !== undefined ? { archived: listOptions.archived } : undefined,
+        );
         if (options.json) {
             process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
             return 0;
@@ -188,7 +172,12 @@ export const runCliListSessions = async (options: CliCommonOptions): Promise<num
         for (const s of res.sessions) {
             const title = s.title ? `  ${s.title}` : "";
             const updated = s.updatedAt ? `  (${s.updatedAt})` : "";
-            process.stdout.write(`${s.sessionId}\t${s.cwd}${title}${updated}\n`);
+            const archived =
+                (s as { archived?: unknown; archivedAt?: unknown }).archived === true ||
+                typeof (s as { archivedAt?: unknown }).archivedAt === "string"
+                    ? "  [archived]"
+                    : "";
+            process.stdout.write(`${s.sessionId}\t${s.cwd}${title}${updated}${archived}\n`);
         }
         return 0;
     } finally {
@@ -334,6 +323,283 @@ export const runCliForkSession = async (
     }
 };
 
+const resolveTargetCliSessionId = async (
+    client: AcpClient,
+    sessionArg: string | undefined,
+    options: CliCommonOptions,
+): Promise<string> => {
+    if (sessionArg !== undefined && sessionArg.includes("#")) {
+        return sessionArg;
+    }
+    if (sessionArg !== undefined && options.workspace !== undefined && options.workspace.length > 0) {
+        return `${options.workspace}#${sessionArg}`;
+    }
+    if (sessionArg !== undefined) {
+        return sessionArg;
+    }
+    const opened = await openCliSession(client, {
+        ...options,
+        sessionId: options.sessionId ?? options.termSession ?? "session1",
+    });
+    return opened.sessionId;
+};
+
+export const runCliArchiveSession = async (
+    sessionId: string | undefined,
+    archived: boolean,
+    options: CliCommonOptions,
+): Promise<number> => {
+    if (!archived && !sessionId) {
+        throw subcommandUsageError("Missing session id", "plurnk session unarchive requires a <sessionId>.");
+    }
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
+        const targetId = await resolveTargetCliSessionId(client, sessionId, options);
+        if (archived) {
+            await client.archiveSession(targetId);
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify({ archived: targetId }, null, 2)}\n`);
+            } else {
+                process.stdout.write(`Archived ${targetId}\n`);
+            }
+        } else {
+            await client.unarchiveSession(targetId);
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify({ unarchived: targetId }, null, 2)}\n`);
+            } else {
+                process.stdout.write(`Unarchived ${targetId}\n`);
+            }
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};
+
+export const runCliTitleSession = async (
+    sessionId: string | undefined,
+    title: string,
+    options: CliCommonOptions,
+): Promise<number> => {
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length === 0) {
+        throw subcommandUsageError("Missing session title", "plurnk session title requires a non-empty <title>.");
+    }
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
+        const targetId = await resolveTargetCliSessionId(client, sessionId, options);
+        const res = await client.setSessionTitle(targetId, trimmedTitle);
+        const finalTitle = typeof res?.title === "string" && res.title.length > 0 ? res.title : trimmedTitle;
+        if (options.json) {
+            process.stdout.write(`${JSON.stringify({ sessionId: targetId, title: finalTitle }, null, 2)}\n`);
+        } else {
+            process.stdout.write(`${finalTitle}\n`);
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};
+
+export const runCliRewindSession = async (
+    sessionId: string | undefined,
+    rawCursor: string,
+    options: CliCommonOptions,
+): Promise<number> => {
+    if (!rawCursor || rawCursor.trim().length === 0) {
+        throw subcommandUsageError("Missing rewind cursor", "plurnk session rewind requires a <cursor>.");
+    }
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
+        const opened = await openCliSession(
+            client,
+            {
+                ...options,
+                sessionId: sessionId ?? options.sessionId ?? options.termSession ?? "session1",
+            },
+            undefined,
+            true,
+        );
+        const cursorId = resolveRewindCursorId(rawCursor, opened.cursors);
+        const res = await client.rewindSession(opened.sessionId, cursorId);
+        if (options.json) {
+            process.stdout.write(
+                `${JSON.stringify(
+                    {
+                        sessionId: opened.sessionId,
+                        cursorId,
+                        ...(isRecord(res) ? res : {}),
+                    },
+                    null,
+                    2,
+                )}\n`,
+            );
+        } else {
+            process.stdout.write(`${formatRewindConfirmation(cursorId, res)}\n`);
+        }
+        return 0;
+    } finally {
+        client.close();
+    }
+};
+
+export const runCliLoops = async (
+    mode: "list" | "single",
+    requestedSeq: number | undefined,
+    options: CliCommonOptions,
+): Promise<number> => {
+    const client = new AcpClient({
+        url: options.url,
+        credential: options.credential,
+        env: options.env,
+    });
+    try {
+        await ensureDaemonConnected(client, options);
+        assertSessionAuthority(client);
+        const binding = {
+            workspace: options.workspace,
+            session: options.sessionId ?? options.termSession ?? "session1",
+            cwd: options.cwd,
+        };
+        const res = await client.action<{
+            readonly items?: ReadonlyArray<Record<string, unknown>>;
+            readonly updates?: ReadonlyArray<SessionUpdate>;
+        }>(
+            "session.loops",
+            mode === "single" && requestedSeq !== undefined ? { loopSeq: requestedSeq } : {},
+            binding,
+        );
+        const items = [...(res.items ?? [])].toSorted(
+            (a, b) => Number(a.sequence ?? 0) - Number(b.sequence ?? 0),
+        );
+        if (mode === "list") {
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify({ items }, null, 2)}\n`);
+                return 0;
+            }
+            if (items.length === 0) {
+                process.stdout.write("(no loops yet)\n");
+                return 0;
+            }
+            for (const l of items) {
+                const seq = String(l.sequence ?? "");
+                const opening = typeof l.opening === "string" ? l.opening : "";
+                const clipped = opening.length > 240 ? opening.slice(0, 240) : opening;
+                const ellipsis = l.continued === true || opening.length > 240 ? "…" : "";
+                const rawSource = typeof l.source === "string" ? l.source : "";
+                const sender =
+                    rawSource.length > 0 && !rawSource.startsWith("acp:")
+                        ? `${rawSource.replace(/^session:\/\//u, "~")}: `
+                        : "";
+                const status = typeof l.status === "number" ? l.status : 200;
+                const lifecycle = typeof l.lifecycle === "string" ? l.lifecycle : "";
+                const mark =
+                    status === 100 || lifecycle === "queued"
+                        ? " ⏳"
+                        : status === 102 || lifecycle === "running"
+                          ? " ⌛︎"
+                          : status === 202 || lifecycle === "parked"
+                            ? " 💤"
+                            : status === 499 || lifecycle === "cancelled"
+                              ? " 🛑"
+                              : status >= 400 || lifecycle === "failed"
+                                ? " ❌"
+                                : "";
+                process.stdout.write(`${seq}: ${sender}${clipped}${ellipsis}${mark}\n`);
+            }
+            return 0;
+        }
+
+        if (items.length === 0) {
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify({ loopSeq: requestedSeq ?? null, items: [], updates: [] }, null, 2)}\n`);
+            } else {
+                process.stdout.write("(no loops yet)\n");
+            }
+            return 0;
+        }
+        const targetSeq = requestedSeq ?? Number(items.at(-1)?.sequence ?? 1);
+        const targetLoop = items.find((i) => Number(i.sequence) === targetSeq);
+        if (!targetLoop) {
+            return reportCliSubcommandProblem(
+                {
+                    type: "https://problems.plurnk.xyz/client/not-found",
+                    title: "Loop not found",
+                    status: 404,
+                    detail: `Loop ${String(targetSeq)} not found.`,
+                },
+                options.json,
+            );
+        }
+        const detailRes =
+            requestedSeq !== undefined
+                ? res
+                : await client.action<{
+                      readonly items?: ReadonlyArray<Record<string, unknown>>;
+                      readonly updates?: ReadonlyArray<SessionUpdate>;
+                  }>("session.loops", { loopSeq: targetSeq }, binding);
+        if (options.json) {
+            process.stdout.write(`${JSON.stringify({ loopSeq: targetSeq, ...detailRes }, null, 2)}\n`);
+            return 0;
+        }
+        const tempSession = new AcpSession("cli-loop");
+        if (Array.isArray(detailRes.updates)) {
+            for (const u of detailRes.updates) {
+                tempSession.applyUpdate(u);
+            }
+        }
+        const history = [...extractChronologicalHistory(tempSession)];
+        const loopOpening = typeof targetLoop.opening === "string" ? targetLoop.opening : "";
+        if (loopOpening.length > 0 && !history.some((h) => h.kind === "user_message")) {
+            history.unshift({
+                kind: "user_message",
+                id: `loop-${String(targetSeq)}`,
+                text: loopOpening,
+                blocks: [],
+            });
+        }
+        let plainText = `── loop ${String(targetSeq)} ──\n`;
+        if (Array.isArray(detailRes.updates) && history.length > 0) {
+            for (const item of history) {
+                if (item.kind === "user_message") {
+                    plainText += `🎤 ${item.text}\n`;
+                } else if (item.kind === "tool_call") {
+                    plainText += `${item.title ?? item.name ?? item.toolCallId}\n`;
+                } else if (item.kind === "agent_message") {
+                    plainText += `${item.text}\n`;
+                }
+            }
+        } else {
+            const logResult = await client.action<{
+                readonly entries?: ReadonlyArray<Record<string, unknown>>;
+            }>("log.read", { loopSeq: targetSeq, limit: 100 }, binding);
+            plainText += formatLogEntries(logResult.entries ?? []);
+        }
+        process.stdout.write(plainText);
+        return 0;
+    } finally {
+        client.close();
+    }
+};
+
 export const runCliDeleteSession = async (
     sessionId: string,
     options: CliCommonOptions,
@@ -460,6 +726,9 @@ export const runCliModels = async (
     searchTerms: readonly string[],
     query: {
         readonly provider?: string;
+        readonly sort?: ModelsSortOrder;
+        readonly minInputPer1M?: number;
+        readonly maxInputPer1M?: number;
         readonly all?: boolean;
         readonly offset?: number;
         readonly limit?: number;
@@ -476,6 +745,9 @@ export const runCliModels = async (
         const result = await client.action<Record<string, unknown>>("models.list", {
             ...(searchTerms.length > 0 ? { search: searchTerms.join(" ") } : {}),
             ...(query.provider !== undefined ? { provider: query.provider } : {}),
+            ...(query.sort !== undefined ? { sort: query.sort } : {}),
+            ...(query.minInputPer1M !== undefined ? { minInputPer1M: query.minInputPer1M } : {}),
+            ...(query.maxInputPer1M !== undefined ? { maxInputPer1M: query.maxInputPer1M } : {}),
             ...(query.all !== undefined ? { all: query.all } : {}),
             ...(query.offset !== undefined ? { offset: query.offset } : {}),
             limit: query.limit ?? COLLECTION_PAGE_SIZE,
@@ -497,78 +769,8 @@ export const formatStorageStatus = (raw: Readonly<Record<string, unknown>>): str
 export const formatStorageReclaimResult = (raw: Readonly<Record<string, unknown>>): string =>
     `${formatStorageReclaimReport(raw)}\n`;
 
-const formatUsageTokens = (usage: unknown, knownUsage: unknown): string => {
-    const u = usage !== null && typeof usage === "object" ? (usage as Record<string, unknown>) : null;
-    const k = knownUsage !== null && typeof knownUsage === "object" ? (knownUsage as Record<string, unknown>) : null;
-    if (u !== null && typeof u.totalTokens === "number") {
-        const inTok = typeof u.inputTokens === "number" ? `↓${String(u.inputTokens)}` : null;
-        const outTok = typeof u.outputTokens === "number" ? `↑${String(u.outputTokens)}` : null;
-        const breakdown = [inTok, outTok].filter((x): x is string => x !== null).join(" ");
-        return breakdown.length > 0 ? `${String(u.totalTokens)} (${breakdown})` : String(u.totalTokens);
-    }
-    if (k !== null && typeof k.totalTokens === "number") {
-        return `${String(k.totalTokens)}+ ?`;
-    }
-    return "?";
-};
-
-const formatUsageCost = (costUsd: unknown, knownCostUsd: unknown): string => {
-    if (typeof costUsd === "string") return `$${costUsd}`;
-    if (typeof knownCostUsd === "string") return `$${knownCostUsd}+ ?`;
-    return "$?";
-};
-
-export const formatUsageStatus = (raw: Readonly<Record<string, unknown>>): string => {
-    const ws = raw.workspace !== null && typeof raw.workspace === "object"
-        ? (raw.workspace as Record<string, unknown>)
-        : null;
-    const scope = ws !== null && typeof ws.name === "string" ? `workspace ${ws.name}` : "daemon";
-    const from = typeof raw.from === "string" ? raw.from : "";
-    const through = typeof raw.through === "string" ? raw.through : "";
-    const windowDays = typeof raw.windowDays === "number" ? raw.windowDays : 0;
-    const tz = typeof raw.timeZone === "string" ? raw.timeZone : "UTC";
-    const w = raw.window !== null && typeof raw.window === "object" ? (raw.window as Record<string, unknown>) : {};
-    const l = raw.lifetime !== null && typeof raw.lifetime === "object" ? (raw.lifetime as Record<string, unknown>) : {};
-
-    const lines = [
-        `Usage: ${scope} (${from}..${through}, ${String(windowDays)}d, ${tz})`,
-        `  Window:   ${String(w.requests ?? 0)} requests · ${String(w.prompts ?? 0)} prompts · ${String(w.sessions ?? 0)} sessions · ${String(w.activeDays ?? 0)} active days · ${formatUsageTokens(w.usage, w.knownUsage)} tokens · ${formatUsageCost(w.costUsd, w.knownCostUsd)}`,
-        `  Lifetime: ${String(l.requests ?? 0)} requests · ${String(l.prompts ?? 0)} prompts · ${String(l.sessions ?? 0)} sessions · ${String(l.activeDays ?? 0)} active days · ${formatUsageTokens(l.usage, l.knownUsage)} tokens · ${formatUsageCost(l.costUsd, l.knownCostUsd)}`,
-    ];
-
-    const models = Array.isArray(raw.models) ? raw.models : [];
-    if (models.length === 0) {
-        lines.push("  Models: none");
-    } else {
-        lines.push("  Models:");
-        for (const item of models) {
-            const m = item as Record<string, unknown>;
-            const route = `${String(m.provider ?? "")}/${String(m.model ?? "")}`;
-            const today = typeof m.todayTokens === "number" ? String(m.todayTokens) : "?";
-            lines.push(
-                `    ${route}  ${String(m.requests ?? 0)} requests · ${String(m.prompts ?? 0)} prompts · today ${today} · ${formatUsageTokens(m.usage, m.knownUsage)} tokens · ${formatUsageCost(m.costUsd, m.knownCostUsd)}`,
-            );
-        }
-    }
-
-    const days = Array.isArray(raw.days) ? raw.days : [];
-    const activeDays = days.filter((item) => {
-        const d = item as Record<string, unknown>;
-        return Number(d.requests ?? 0) > 0 || Number(d.prompts ?? 0) > 0;
-    });
-    if (activeDays.length === 0) {
-        lines.push("  Daily: none");
-    } else {
-        lines.push("  Daily:");
-        for (const item of activeDays) {
-            const d = item as Record<string, unknown>;
-            lines.push(
-                `    ${String(d.date ?? "")}  ${String(d.requests ?? 0)} requests · ${String(d.prompts ?? 0)} prompts · ${String(d.sessions ?? 0)} sessions · ${formatUsageTokens(d.usage, d.knownUsage)} tokens · ${formatUsageCost(d.costUsd, d.knownCostUsd)}`,
-            );
-        }
-    }
-    return `${lines.join("\n")}\n`;
-};
+export const formatUsageStatus = (raw: Readonly<Record<string, unknown>>): string =>
+    `${formatUsageStatusReport(raw)}\n`;
 
 export const runCliUsage = async (
     query: {
@@ -648,7 +850,11 @@ export const runCliWorkspace = async (
     arg1: string | undefined,
     arg2: string | undefined,
     options: CliCommonOptions,
-    workspaceOptions?: { readonly deleteFiles?: boolean },
+    workspaceOptions?: {
+        readonly deleteFiles?: boolean;
+        readonly includeArchived?: boolean;
+        readonly projectRoot?: string | null;
+    },
 ): Promise<number> => {
     const client = new AcpClient({
         url: options.url,
@@ -658,7 +864,10 @@ export const runCliWorkspace = async (
     try {
         await ensureDaemonConnected(client, options);
         if (sub === "list" || sub === undefined) {
-            const result = await client.action<Record<string, unknown>>("workspace.list", {});
+            const result = await client.action<Record<string, unknown>>(
+                "workspace.list",
+                workspaceOptions?.includeArchived ? { includeArchived: true } : {},
+            );
             if (options.json) {
                 process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
                 return 0;
@@ -666,9 +875,45 @@ export const runCliWorkspace = async (
             process.stdout.write(formatWorkspacesRows(result));
             return 0;
         }
+        if (sub === "create") {
+            if (!arg1) {
+                throw subcommandUsageError(
+                    "Missing workspace name",
+                    "plurnk workspace create requires <name>.",
+                );
+            }
+            const nameValidation = validateWorkspaceName(arg1, "name");
+            if (!nameValidation.ok) {
+                throw subcommandUsageError("Invalid workspace name", nameValidation.detail);
+            }
+            const resolvedRoot =
+                workspaceOptions?.projectRoot === null
+                    ? null
+                    : workspaceOptions?.projectRoot !== undefined
+                      ? resolve(options.cwd, workspaceOptions.projectRoot)
+                      : options.projectRoot === ""
+                        ? null
+                        : options.projectRoot !== undefined
+                          ? resolve(options.cwd, options.projectRoot)
+                          : undefined;
+            const result = await client.action("workspace.create", {
+                name: arg1,
+                ...(resolvedRoot !== undefined ? { projectRoot: resolvedRoot } : {}),
+            });
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+            } else {
+                process.stdout.write(`${result.workspaceName ?? arg1}\n`);
+            }
+            return 0;
+        }
         if (sub === "sessions") {
             const wsName = arg1 ?? options.workspace;
-            const result = await client.action("workspace.sessions", {}, { workspace: wsName });
+            const result = await client.action(
+                "workspace.sessions",
+                workspaceOptions?.includeArchived ? { includeArchived: true } : {},
+                { workspace: wsName },
+            );
             if (options.json) {
                 process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
                 return 0;
@@ -677,7 +922,33 @@ export const runCliWorkspace = async (
             const sessions = Array.isArray(rec.sessions) ? rec.sessions : [];
             for (const s of sessions) {
                 const r = s as Record<string, unknown>;
-                process.stdout.write(`${String(r.name)}\t${String(r.lifecycle ?? "idle")}\n`);
+                const arch =
+                    typeof r.archivedAt === "string" && r.archivedAt.length > 0 ? "\tarchived" : "";
+                const title =
+                    typeof r.title === "string" && r.title.trim().length > 0 ? `\t${r.title.trim()}` : "";
+                process.stdout.write(`${String(r.name)}\t${String(r.lifecycle ?? "idle")}${title}${arch}\n`);
+            }
+            return 0;
+        }
+        if (sub === "archive" || sub === "unarchive") {
+            const targetWs = arg1 ?? (sub === "archive" ? options.workspace : undefined);
+            if (!targetWs) {
+                throw subcommandUsageError(
+                    "Missing workspace name",
+                    `plurnk workspace ${sub} requires <name>.`,
+                );
+            }
+            const result = await client.action(
+                "workspace.archive",
+                { archived: sub === "archive" },
+                { workspace: targetWs },
+            );
+            if (options.json) {
+                process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+            } else {
+                process.stdout.write(
+                    `${sub === "archive" ? "Archived" : "Unarchived"} workspace ${targetWs}\n`,
+                );
             }
             return 0;
         }
@@ -736,7 +1007,7 @@ export const runCliWorkspace = async (
         }
         throw subcommandUsageError(
             "Unknown workspace subcommand",
-            `Unknown workspace subcommand "${String(sub)}". Expected: list, sessions, rename, or delete.`,
+            `Unknown workspace subcommand "${String(sub)}". Expected: list, create, sessions, rename, archive, unarchive, or delete.`,
         );
     } finally {
         client.close();
@@ -746,6 +1017,8 @@ export const runCliWorkspace = async (
 export const runCliLogRead = async (
     filters: {
         readonly loopId?: number;
+        readonly loopSeq?: number;
+        readonly lastLoops?: number;
         readonly turnId?: number;
         readonly sinceId?: number;
         readonly limit?: number;
@@ -764,6 +1037,8 @@ export const runCliLogRead = async (
             "log.read",
             {
                 ...(filters.loopId !== undefined ? { loopId: filters.loopId } : {}),
+                ...(filters.loopSeq !== undefined ? { loopSeq: filters.loopSeq } : {}),
+                ...(filters.lastLoops !== undefined ? { lastLoops: filters.lastLoops } : {}),
                 ...(filters.turnId !== undefined ? { turnId: filters.turnId } : {}),
                 ...(filters.sinceId !== undefined ? { sinceId: filters.sinceId } : {}),
                 limit: filters.limit ?? 100,
@@ -785,10 +1060,22 @@ export const runCliLogRead = async (
     }
 };
 
+const isServiceScopeArgs = (args: readonly string[]): boolean => {
+    for (let i = 0; i < args.length; i += 1) {
+        const tok = args[i] ?? "";
+        if (tok === "--scope" && args[i + 1] === "service") return true;
+        if (tok === "--scope=service") return true;
+    }
+    return false;
+};
+
 export const runCliStage2Config = async (
     stage2Args: readonly string[],
     options: CliCommonOptions,
+    pipedValue?: string,
 ): Promise<number> => {
+    const effectiveArgs =
+        pipedValue !== undefined ? [...stage2Args, pipedValue] : stage2Args;
     const client = new AcpClient({
         url: options.url,
         credential: options.credential,
@@ -796,9 +1083,7 @@ export const runCliStage2Config = async (
     });
     try {
         await ensureDaemonConnected(client, options);
-        const isServiceOnly =
-            stage2Args.includes("service") &&
-            (stage2Args.includes("--scope") || stage2Args.some((t) => t === "--scope=service"));
+        const isServiceOnly = isServiceScopeArgs(effectiveArgs);
         let sessionId: string | undefined;
         if (!isServiceOnly) {
             const session = await openCliSession(client, {
@@ -810,7 +1095,7 @@ export const runCliStage2Config = async (
         let errorExitCode: number | null = null;
         await executeStage2ConfigCommand(
             client,
-            stage2Args,
+            effectiveArgs,
             {
                 ...(sessionId !== undefined ? { sessionId } : {}),
                 workspace: options.workspace,
@@ -821,12 +1106,7 @@ export const runCliStage2Config = async (
                 json: options.json,
                 stdout: process.stdout,
                 onError: (problem) => {
-                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                    if (options.json) {
-                        writeErrorJsonl(process.stderr, problem);
-                    } else {
-                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
-                    }
+                    errorExitCode = reportCliSubcommandProblem(problem, options.json);
                 },
             },
         );
@@ -861,12 +1141,7 @@ export const runCliReadEntry = async (
                 json: options.json,
                 stdout: process.stdout,
                 onError: (problem) => {
-                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                    if (options.json) {
-                        writeErrorJsonl(process.stderr, problem);
-                    } else {
-                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
-                    }
+                    errorExitCode = reportCliSubcommandProblem(problem, options.json);
                 },
             },
         );
@@ -904,12 +1179,7 @@ export const runCliFind = async (
                 json: options.json,
                 stdout: process.stdout,
                 onError: (problem) => {
-                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                    if (options.json) {
-                        writeErrorJsonl(process.stderr, problem);
-                    } else {
-                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
-                    }
+                    errorExitCode = reportCliSubcommandProblem(problem, options.json);
                 },
             },
         );
@@ -959,12 +1229,9 @@ export const runCliFamily = async (
     options: CliCommonOptions,
 ): Promise<number> => {
     if (familyArgs.includes("--help") || familyArgs.includes("-h") || familyArgs[0] === "help") {
-        if (family === "actors") {
-            process.stdout.write(ACTORS_USAGE_TEXT.replace(/^usage: \/?actors\b/u, "usage: plurnk actors"));
-            return 0;
-        }
-        if (family === "schedule") {
-            process.stdout.write(SCHEDULE_USAGE.replace(/^usage: \/?schedule\b/u, "usage: plurnk schedule"));
+        const usage = renderCommandUsage(family, { surface: "cli" });
+        if (usage !== null) {
+            process.stdout.write(usage);
             return 0;
         }
         const extra = family === "mcp" ? "|oauth|secrets|skills|complete" : family === "env" ? "|set|unset|import" : "";
@@ -1016,12 +1283,7 @@ export const runCliFamily = async (
                     surface: "cli",
                     stdout: process.stdout,
                     onError: (problem) => {
-                        errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                        if (effectiveJson) {
-                            writeErrorJsonl(process.stderr, problem);
-                        } else {
-                            process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
-                        }
+                        errorExitCode = reportCliSubcommandProblem(problem, effectiveJson);
                     },
                 },
             );
@@ -1035,16 +1297,12 @@ export const runCliFamily = async (
             resolvePersonasFamilyCommand(familyArgs, options.cwd, "plurnk personas");
         } catch (err) {
             if (err instanceof ClientCliError) {
-                if (options.json) {
-                    writeErrorJsonl(process.stderr, err.problem);
-                } else {
-                    process.stderr.write(`plurnk: ${formatActionErrorDetail(err.problem)}\n`);
-                }
-                return err.exitCode;
+                return reportCliSubcommandProblem(err.problem, options.json);
             }
             throw err;
         }
     }
+    const isServiceOnly = isServiceScopeArgs(familyArgs);
     const client = new AcpClient({
         url: options.url,
         credential: options.credential,
@@ -1052,17 +1310,21 @@ export const runCliFamily = async (
     });
     try {
         await ensureDaemonConnected(client, options);
-        const session = await openCliSession(client, {
-            ...options,
-            sessionId: options.sessionId ?? options.termSession,
-        });
+        let sessionId: string | undefined;
+        if (!isServiceOnly) {
+            const session = await openCliSession(client, {
+                ...options,
+                sessionId: options.sessionId ?? options.termSession,
+            });
+            sessionId = session.sessionId;
+        }
         let errorExitCode: number | null = null;
         await executeFamilyCommand(
             client,
             family,
             familyArgs,
             {
-                sessionId: session.sessionId,
+                ...(sessionId !== undefined ? { sessionId } : {}),
                 workspace: options.workspace,
                 session: options.sessionId ?? options.termSession,
                 cwd: options.cwd,
@@ -1075,12 +1337,7 @@ export const runCliFamily = async (
                 stderr: process.stderr,
                 oauthTimeoutMs: options.oauthTimeoutMs,
                 onError: (problem) => {
-                    errorExitCode = problem.type === "https://problems.plurnk.xyz/client/usage" ? 64 : 1;
-                    if (options.json) {
-                        writeErrorJsonl(process.stderr, problem);
-                    } else {
-                        process.stderr.write(`plurnk: ${formatActionErrorDetail(problem)}\n`);
-                    }
+                    errorExitCode = reportCliSubcommandProblem(problem, options.json);
                 },
             },
         );

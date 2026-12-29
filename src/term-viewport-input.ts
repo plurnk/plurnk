@@ -1,25 +1,42 @@
 // Term viewport keyboard shortcuts, config/command autocomplete cache, composer submission,
 // and external editor handoff ({§cli-term-mode}, {§cli-model-selection}, {§cli-inline-review}, {§cli-interactive-command-discovery}).
 
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, isAbsolute, relative, resolve } from "node:path";
 import type { PassThrough } from "node:stream";
-import { matchesKey } from "@earendil-works/pi-tui";
+import {
+    Container,
+    fuzzyFilter,
+    getNativeClipboard,
+    Input,
+    isKeyRelease,
+    isKeyRepeat,
+    matchesKey,
+    SelectList,
+    Text,
+    type Component,
+    type Focusable,
+    type NativeClipboard,
+    type SelectItem,
+} from "@earendil-works/pi-tui";
+import { extractDirectMcpExpression } from "@plurnk/plurnk-client-kit";
 import type { CliCommonOptions } from "./cli-connection.ts";
-import { extractDirectMcpExpressionCompat } from "./client-kit-bridge.ts";
 import { expandLearnCommand } from "./commands.ts";
+import { editInExternalEditor } from "./external-editor.ts";
+import { stageImageAttachment } from "./repl-commands.ts";
 import type { PresentationFrame, SessionPresenter } from "./session-presenter.ts";
 import { makeAutocompleteProvider } from "./term-completion.ts";
 import type Review from "./term-review.ts";
 import type TermSurface from "./term-surface.ts";
 import {
+    editorTheme,
     ModelText,
     paint,
     renderSubmittedInput,
     type AttentionReason,
 } from "./term-surface.ts";
+
+export { editInExternalEditor };
 
 export const ALT_SHORTCUTS: Readonly<Record<string, string>> = Object.freeze({
     m: "/models",
@@ -38,12 +55,32 @@ export const ALT_SHORTCUTS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 export const altShortcut = (forward: string): string | null => {
+    if (isKeyRelease(forward)) return null;
     const m = forward.match(/^\x1b([a-zA-Z?])$/u);
-    return m ? (ALT_SHORTCUTS[m[1]!] ?? null) : null;
+    if (m !== null) {
+        return ALT_SHORTCUTS[m[1]!] ?? null;
+    }
+    for (const [key, command] of Object.entries(ALT_SHORTCUTS)) {
+        if (key === "?") {
+            if (matchesKey(forward, "alt+?") || matchesKey(forward, "shift+alt+/")) {
+                return command;
+            }
+            continue;
+        }
+        const lower = key.toLowerCase();
+        if (key !== lower) {
+            if (matchesKey(forward, `shift+alt+${lower}` as never)) {
+                return command;
+            }
+        } else if (matchesKey(forward, `alt+${lower}` as never)) {
+            return command;
+        }
+    }
+    return null;
 };
 
 export const backTabShortcut = (forward: string): string | null =>
-    matchesKey(forward, "shift+tab") || forward === "\x1b[Z" ? "/yolo" : null;
+    !isKeyRelease(forward) && (matchesKey(forward, "shift+tab") || forward === "\x1b[Z") ? "/yolo" : null;
 
 export interface TermViewportState {
     readonly options: CliCommonOptions;
@@ -57,6 +94,10 @@ export interface TermViewportState {
     initialPromptPrinted: boolean;
     initialWorkspaceConsumed: boolean;
     boundProjectRoot: string | null;
+    daemonVersion?: string | null;
+    ttftReceived?: boolean;
+    clipboardProvider?: () => NativeClipboard | undefined;
+    workspaceFilesFetcher?: ((query: string) => Promise<readonly string[]>) | null;
     cachedModels: string[];
     cachedEfforts: string[];
     cachedPersonas: string[];
@@ -230,27 +271,230 @@ export const applyConfigOptionsToCache = (
     }
 };
 
-export const editInExternalEditor = (
-    initialText: string,
-    env: Readonly<Record<string, string | undefined>>,
-): string | null => {
-    const editorCmd = env.VISUAL || env.EDITOR || "vi";
-    const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-term-editor-"));
-    const tmpFile = join(tmpDir, "buffer.md");
-    try {
-        writeFileSync(tmpFile, initialText, "utf8");
-        const res = spawnSync(editorCmd, [tmpFile], {
-            stdio: "inherit",
-            shell: true,
-            env: env as NodeJS.ProcessEnv,
-        });
-        if (res.status === 0) {
-            return readFileSync(tmpFile, "utf8");
-        }
-        return null;
-    } finally {
-        rmSync(tmpDir, { recursive: true, force: true });
+const detectImageMimeFromBytes = (bytes: Uint8Array): string => {
+    if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+        return "image/png";
     }
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        return "image/jpeg";
+    }
+    if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+        return "image/gif";
+    }
+    if (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+    ) {
+        return "image/webp";
+    }
+    return "image/png";
+};
+
+const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = Object.freeze({
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+});
+
+export class FilterSelectDialog extends Container implements Focusable {
+    readonly #surface: TermSurface;
+    readonly #title: string;
+    readonly #allItems: readonly SelectItem[];
+    readonly #input: Input;
+    #list: SelectList;
+    readonly #onPick: (item: SelectItem) => void;
+    readonly #onClose: () => void;
+    #lastFilter = "";
+    #focused = false;
+
+    constructor(opts: {
+        readonly surface: TermSurface;
+        readonly title: string;
+        readonly items: readonly SelectItem[];
+        readonly initialValue?: string;
+        readonly placeholder?: string;
+        readonly onPick: (item: SelectItem) => void;
+        readonly onClose: () => void;
+    }) {
+        super();
+        this.#surface = opts.surface;
+        this.#title = opts.title;
+        this.#allItems = opts.items;
+        this.#onPick = opts.onPick;
+        this.#onClose = opts.onClose;
+        this.#input = new Input({
+            prompt: "> ",
+            placeholder: opts.placeholder ?? "Type to filter…",
+            placeholderStyle: (t) => paint(t, "dim"),
+        });
+        this.#list = this.#buildList(this.#allItems, opts.initialValue);
+        this.#rebuildChildren();
+    }
+
+    get focused(): boolean {
+        return this.#focused;
+    }
+
+    set focused(value: boolean) {
+        this.#focused = value;
+        this.#input.focused = value;
+    }
+
+    #buildList(items: readonly SelectItem[], preferredValue?: string): SelectList {
+        const list = new SelectList(
+            [...items],
+            Math.max(3, Math.min(8, Math.floor((this.#surface.rows || 24) / 3))),
+            editorTheme.selectList,
+        );
+        if (preferredValue !== undefined) {
+            const idx = items.findIndex((i) => i.value === preferredValue);
+            if (idx >= 0) list.setSelectedIndex(idx);
+        }
+        list.onSelect = (item) => {
+            this.#onPick(item);
+        };
+        list.onCancel = () => {
+            this.#onClose();
+        };
+        return list;
+    }
+
+    #rebuildChildren(): void {
+        this.clear();
+        this.addChild(new Text(paint(ModelText.plain(this.#title), "bold"), 0, 0));
+        this.addChild(this.#input);
+        this.addChild(this.#list);
+        this.addChild(
+            new Text(
+                paint("Type to filter · ↑/↓: choose · Enter: confirm · Esc: cancel", "dim"),
+                0,
+                0,
+            ),
+        );
+    }
+
+    handleInput(data: string): void {
+        if (isKeyRelease(data)) return;
+        if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c") || matchesKey(data, "ctrl+g")) {
+            this.#onClose();
+            return;
+        }
+        if (
+            matchesKey(data, "up") ||
+            matchesKey(data, "down") ||
+            matchesKey(data, "pageUp") ||
+            matchesKey(data, "pageDown") ||
+            matchesKey(data, "ctrl+n") ||
+            matchesKey(data, "ctrl+p")
+        ) {
+            this.#list.handleInput(data);
+            this.#surface.requestRender();
+            return;
+        }
+        if (matchesKey(data, "enter") || matchesKey(data, "ctrl+enter") || matchesKey(data, "super+enter")) {
+            const selected = this.#list.getSelectedItem();
+            if (selected !== null) {
+                this.#onPick(selected);
+            } else {
+                this.#onClose();
+            }
+            return;
+        }
+        this.#input.handleInput(data);
+        const query = this.#input.getValue().trim();
+        if (query !== this.#lastFilter) {
+            this.#lastFilter = query;
+            const filtered =
+                query.length > 0
+                    ? fuzzyFilter(
+                          [...this.#allItems],
+                          query,
+                          (item) => `${item.label} ${item.value} ${item.description ?? ""}`,
+                      )
+                    : this.#allItems;
+            this.#list = this.#buildList(filtered);
+            this.#rebuildChildren();
+        }
+        this.#surface.requestRender();
+    }
+}
+
+export const pasteFromClipboardIntoComposer = async (state: TermViewportState): Promise<boolean> => {
+    const { surface } = state;
+    if (surface === null) return false;
+    const clipboard = (state.clipboardProvider ?? getNativeClipboard)();
+    if (clipboard === undefined) return false;
+
+    try {
+        const imageBytes = await clipboard.getImage();
+        if (imageBytes !== null && imageBytes !== undefined && imageBytes.byteLength > 0) {
+            const mime = detectImageMimeFromBytes(imageBytes);
+            const staged = stageImageAttachment(Buffer.from(imageBytes).toString("base64"), mime);
+            surface.insertInput(`${staged.marker} `);
+            return true;
+        }
+    } catch {
+        // fall through to file paths / text
+    }
+
+    if (typeof clipboard.getFilePaths === "function") {
+        try {
+            const paths = await clipboard.getFilePaths();
+            if (Array.isArray(paths) && paths.length > 0) {
+                const inserted: string[] = [];
+                for (const filePath of paths) {
+                    const ext = extname(filePath).toLowerCase();
+                    const imgMime = IMAGE_MIME_BY_EXT[ext];
+                    if (imgMime !== undefined) {
+                        try {
+                            if (existsSync(filePath) && statSync(filePath).isFile()) {
+                                const data = readFileSync(filePath).toString("base64");
+                                const staged = stageImageAttachment(data, imgMime);
+                                inserted.push(staged.marker);
+                                continue;
+                            }
+                        } catch {
+                            // fall through to path token
+                        }
+                    }
+                    if (state.boundProjectRoot) {
+                        const rel = relative(resolve(state.boundProjectRoot), resolve(filePath));
+                        if (rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel)) {
+                            inserted.push(`@${rel}`);
+                            continue;
+                        }
+                    }
+                    inserted.push(filePath);
+                }
+                if (inserted.length > 0) {
+                    surface.insertInput(`${inserted.join(" ")} `);
+                    return true;
+                }
+            }
+        } catch {
+            // fall through to text
+        }
+    }
+
+    try {
+        const clipText = await clipboard.getText();
+        if (typeof clipText === "string" && clipText.length > 0) {
+            surface.insertInput(clipText);
+            return true;
+        }
+    } catch {
+        // clipboard read unavailable
+    }
+    return false;
 };
 
 const GATE_VERBS = new Set(["approve", "accept", "reject", "cancel", "edit", "answer"]);
@@ -282,7 +526,7 @@ export const routeAndSendLine = (state: TermViewportState, rawSubmission: string
         slashVerb.includes(":") &&
         state.cachedAvailableCommands.some((c) => c.name.toLowerCase() === slashVerb.toLowerCase());
     const isDirectMcpExpr =
-        extractDirectMcpExpressionCompat(rawSubmission, {
+        extractDirectMcpExpression(rawSubmission, {
             mcpServers: state.cachedEnabledMcpServers ?? [],
         }) !== null;
     const isShellTurn = trimmed.startsWith("!!") && trimmed.slice(2).trim().length > 0;
@@ -294,10 +538,12 @@ export const routeAndSendLine = (state: TermViewportState, rawSubmission: string
         !isDirectMcpExpr &&
         !isLoopOrGateActive(state)
     ) {
+        state.ttftReceived = false;
         state.retireLiveReasoning();
         state.presenter.markTurnStart();
         state.presenter.buildStatusBar();
         state.updateSurfaceStatus();
+        state.surface?.renderNow();
     }
     state.replStdin.write(
         rawSubmission.includes("\n")
@@ -331,6 +577,8 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
         makeAutocompleteProvider({
             cwd: options.cwd,
             getProjectRoot: () => state.boundProjectRoot,
+            searchWorkspaceFiles: async (query) =>
+                state.workspaceFilesFetcher ? await state.workspaceFilesFetcher(query) : [],
             getModels: () => state.cachedModels,
             getProviderModels: async (provider) =>
                 state.providerModelsFetcher !== null ? await state.providerModelsFetcher(provider) : [],
@@ -362,9 +610,58 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
         }),
     );
 
+    const openDraftInExternalEditor = (): void => {
+        const draft = surface.editor.getExpandedText();
+        void surface.handOff(() => editInExternalEditor(draft, options.env)).then((edited) => {
+            if (edited !== null) {
+                surface.setInput(edited.replace(/\r?\n$/u, ""));
+            }
+        });
+    };
+
+    const openInlinePickerDialog = (
+        title: string,
+        items: readonly SelectItem[],
+        initialValue: string | undefined,
+        onChosen: (item: SelectItem) => void,
+    ): void => {
+        if (surface.dialogOpen || items.length === 0) return;
+        const close = (): void => {
+            if (surface.dialogOpen) {
+                surface.setDialog(null);
+            }
+        };
+        const dialog = new FilterSelectDialog({
+            surface,
+            title,
+            items,
+            ...(initialValue !== undefined ? { initialValue } : {}),
+            onPick: (item) => {
+                close();
+                onChosen(item);
+            },
+            onClose: close,
+        });
+        surface.setDialog(dialog);
+    };
+
     const removeInputListener = surface.addInputListener((text) => {
+        if (isKeyRelease(text)) return undefined;
         if (surface.dialogOpen) return undefined;
+        if (process.platform !== "win32" && matchesKey(text, "ctrl+z")) {
+            if (!isKeyRepeat(text)) {
+                void surface.suspend();
+            }
+            return { consume: true };
+        }
+        if (matchesKey(text, "ctrl+l")) {
+            if (!isKeyRepeat(text)) {
+                surface.forceRedraw();
+            }
+            return { consume: true };
+        }
         if (matchesKey(text, "escape")) {
+            if (isKeyRepeat(text)) return { consume: true };
             if (surface.leaveReview()) return { consume: true };
             if (isLoopOrGateActive(state)) {
                 cancelViewportRun(state);
@@ -376,39 +673,75 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
             return { consume: true };
         }
         if (matchesKey(text, "ctrl+c")) {
+            if (isKeyRepeat(text)) return { consume: true };
             if (state.cancelArmed) {
                 state.cancelArmed = false;
+                surface.clearProgramResume();
                 state.replStdin.write("/quit\n");
             } else if (isLoopOrGateActive(state)) {
                 cancelViewportRun(state);
             } else if (surface.editor.getText().length > 0) {
                 surface.setInput("");
             } else {
+                surface.clearProgramResume();
                 state.replStdin.write("/quit\n");
             }
             return { consume: true };
         }
         if (matchesKey(text, "ctrl+d") && !surface.reviewing && surface.editor.getText().length === 0) {
-            state.replStdin.write("/quit\n");
+            if (!isKeyRepeat(text)) {
+                surface.clearProgramResume();
+                state.replStdin.write("/quit\n");
+            }
             return { consume: true };
         }
         const backTab = backTabShortcut(text);
         if (backTab !== null) {
-            state.replStdin.write(`${backTab}\n`);
+            if (!isKeyRepeat(text)) {
+                state.replStdin.write(`${backTab}\n`);
+            }
             return { consume: true };
         }
         if (surface.reviewing) return undefined;
+        if (matchesKey(text, "ctrl+g")) {
+            if (!isKeyRepeat(text)) {
+                openDraftInExternalEditor();
+            }
+            return { consume: true };
+        }
+        if (matchesKey(text, "ctrl+r")) {
+            if (!isKeyRepeat(text)) {
+                const historyNewestFirst = [...surface.promptHistory].toReversed();
+                if (historyNewestFirst.length > 0) {
+                    const seen = new Set<string>();
+                    const historyItems: SelectItem[] = [];
+                    for (const entry of historyNewestFirst) {
+                        if (seen.has(entry)) continue;
+                        seen.add(entry);
+                        const oneLine = entry.replace(/\s+/gu, " ").trim();
+                        historyItems.push({ value: entry, label: oneLine });
+                    }
+                    openInlinePickerDialog("Prompt history", historyItems, undefined, (picked) => {
+                        surface.setInput(picked.value);
+                    });
+                }
+            }
+            return { consume: true };
+        }
+        if (matchesKey(text, "ctrl+v")) {
+            if (!isKeyRepeat(text)) {
+                void pasteFromClipboardIntoComposer(state);
+            }
+            return { consume: true };
+        }
         const shortcut = altShortcut(text);
         if (shortcut !== null) {
-            if (shortcut === "/editor") {
-                const draft = surface.editor.getText();
-                void surface.handOff(() => editInExternalEditor(draft, options.env)).then((edited) => {
-                    if (edited !== null) {
-                        surface.setInput(edited.replace(/\r?\n$/u, ""));
-                    }
-                });
-            } else {
-                state.replStdin.write(`${shortcut}\n`);
+            if (!isKeyRepeat(text)) {
+                if (shortcut === "/editor") {
+                    openDraftInExternalEditor();
+                } else {
+                    state.replStdin.write(`${shortcut}\n`);
+                }
             }
             return { consume: true };
         }
@@ -418,10 +751,55 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
     surface.editor.onSubmit = (rawText: string) => {
         const trimmed = rawText.trim();
         if (trimmed.length === 0) return;
+
+        const pickerMatch = /^\/(model|theme|session|workspace)\s+\?$/iu.exec(trimmed);
+        if (pickerMatch !== null) {
+            const noun = pickerMatch[1]!.toLowerCase();
+            if (noun === "model") {
+                const items = state.cachedModels.map((m) => ({ value: m, label: m }));
+                if (items.length > 0) {
+                    openInlinePickerDialog("Select model", items, presenter.model, (picked) => {
+                        surface.editor.onSubmit?.(`/model ${picked.value}`);
+                    });
+                    return;
+                }
+            } else if (noun === "theme") {
+                const items: SelectItem[] = [
+                    { value: "auto", label: "auto", description: "follow terminal ground" },
+                    { value: "dark", label: "dark", description: "dark-ground accent palette" },
+                    { value: "light", label: "light", description: "light-ground accent palette" },
+                ];
+                openInlinePickerDialog("Select theme", items, options.theme ?? "auto", (picked) => {
+                    surface.editor.onSubmit?.(`/theme ${picked.value}`);
+                });
+                return;
+            } else if (noun === "session") {
+                const items = state.cachedSessions.map((s) => ({ value: s, label: s }));
+                if (items.length > 0) {
+                    openInlinePickerDialog("Select session", items, presenter.sessionName, (picked) => {
+                        surface.editor.onSubmit?.(`/session ${picked.value}`);
+                    });
+                    return;
+                }
+            } else if (noun === "workspace") {
+                const items = state.cachedWorkspaces.map((w) => ({ value: w, label: w }));
+                if (items.length > 0) {
+                    openInlinePickerDialog("Select workspace", items, presenter.workspaceName, (picked) => {
+                        surface.editor.onSubmit?.(`/workspace ${picked.value}`);
+                    });
+                    return;
+                }
+            }
+        }
+
+        if (trimmed === "/quit") {
+            surface.clearProgramResume();
+        }
+
         surface.recordPrompt(rawText);
         const expandedLearn = expandLearnCommand(trimmed, { projectRoot: state.boundProjectRoot });
         const isDirectMcp =
-            extractDirectMcpExpressionCompat(rawText, {
+            extractDirectMcpExpression(rawText, {
                 mcpServers: state.cachedEnabledMcpServers ?? [],
             }) !== null;
         const isShellTurn = trimmed.startsWith("!!") && trimmed.slice(2).trim().length > 0;
@@ -440,11 +818,7 @@ export const attachViewportSurfaceInput = (state: TermViewportState): (() => voi
         }
 
         if (trimmed === "/editor") {
-            void surface.handOff(() => editInExternalEditor("", options.env)).then((edited) => {
-                if (edited !== null) {
-                    surface.setInput(edited.replace(/\r?\n$/u, ""));
-                }
-            });
+            openDraftInExternalEditor();
             return;
         }
 

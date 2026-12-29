@@ -8,6 +8,9 @@ import type {
     ToolCallLocation,
     ToolCallStatus,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { getNativeClipboard } from "@earendil-works/pi-tui";
+import { isLoopbackHost } from "@plurnk/plurnk-contracts";
+import { formatOsc52Copy, setDefaultLinkContext } from "./color.ts";
 import { formatActionErrorDetail } from "./presenter-formatters.ts";
 import { extractMessageActor } from "./session-presenter.ts";
 import { isElicitationGateEvent, isPermissionGateEvent } from "./term-review.ts";
@@ -46,6 +49,29 @@ const extractUpdateBlockText = (b: unknown): string => {
         return `$${(b as { name: string }).name}`;
     }
     return "";
+};
+
+const extractImageBlocksFromContent = (
+    content: unknown,
+): ReadonlyArray<{ readonly data: string; readonly mimeType: string }> => {
+    const out: Array<{ readonly data: string; readonly mimeType: string }> = [];
+    const inspectBlock = (b: unknown): void => {
+        if (!b || typeof b !== "object") return;
+        const rec = b as { type?: unknown; data?: unknown; mimeType?: unknown; content?: unknown };
+        if (rec.type === "image" && typeof rec.data === "string" && typeof rec.mimeType === "string") {
+            out.push({ data: rec.data, mimeType: rec.mimeType });
+            return;
+        }
+        if (rec.type === "content" && rec.content !== undefined) {
+            inspectBlock(rec.content);
+        }
+    };
+    if (Array.isArray(content)) {
+        for (const item of content) inspectBlock(item);
+    } else {
+        inspectBlock(content);
+    }
+    return out;
 };
 
 export const extractUpdateText = (content: unknown): string => {
@@ -114,6 +140,9 @@ export const renderHistoryItemsToSurface = (
                     }
                     surface.append("");
                     surface.append(renderSubmittedInput(rec.text, userActor));
+                    for (const img of extractImageBlocksFromContent(rec.blocks)) {
+                        surface.addImage(img.data, img.mimeType);
+                    }
                     surface.append("");
                 }
             } else if (rec.kind === "tool_call" && typeof rec.toolCallId === "string") {
@@ -208,6 +237,9 @@ export const renderHistoryItemsToSurface = (
                     replyCoord,
                     replyOp,
                 );
+                for (const img of extractImageBlocksFromContent(rec.blocks)) {
+                    surface.addImage(img.data, img.mimeType);
+                }
             }
         }
         surface.archiveTurn(null);
@@ -393,7 +425,11 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
 
     if (event.sessionUpdate === "session_bound") {
         state.cancelArmed = false;
+        state.ttftReceived = false;
         state.retireLiveReasoning();
+        if (typeof event.daemonVersion === "string" && event.daemonVersion.length > 0) {
+            state.daemonVersion = event.daemonVersion;
+        }
         const prevWorkspace = presenter.workspaceName;
         const prevSession = presenter.sessionName;
         const wasStarted = state.initialPromptPrinted;
@@ -406,6 +442,13 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
         if (typeof event.cwd === "string") {
             state.boundProjectRoot = event.cwd.length > 0 ? event.cwd : null;
         }
+        setDefaultLinkContext({
+            projectRoot: state.boundProjectRoot,
+            localDaemon:
+                !options.explicitAcpUrl &&
+                (Boolean(options.env.PLURNK_SOCKET?.trim()) || isLoopbackHost(options.host)),
+            env: options.env,
+        });
         if (Array.isArray(event.sessions)) {
             state.cachedSessions = event.sessions
                 .map((s) => (s && typeof s === "object" ? String((s as { name?: unknown }).name ?? "") : ""))
@@ -481,6 +524,10 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
             state.currentTurns = presenter.turns;
             presenter.buildStatusBar();
             surface.setTitle(windowTitle(presenter.workspaceName, presenter.sessionName));
+            surface.reportProgramResume({
+                argv: ["plurnk", "--workspace", presenter.workspaceName, "--session", presenter.sessionName],
+                cwd: state.boundProjectRoot ?? options.cwd,
+            });
             state.updateSurfaceStatus();
             surface.renderNow();
         } else if (historyLostFrame !== null) {
@@ -529,6 +576,23 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
         return;
     }
 
+    if (event.sessionUpdate === "clipboard_copy") {
+        const copyText = typeof event.text === "string" ? event.text : "";
+        if (copyText.length > 0) {
+            const osc52 = formatOsc52Copy(copyText, options.env);
+            if (surface !== null) {
+                surface.writeRaw(osc52);
+            } else if ((termOut as { isTTY?: boolean }).isTTY === true) {
+                termOut.write(osc52);
+            }
+            if (!options.env.SSH_CONNECTION && !options.env.SSH_TTY) {
+                const clipboard = (state.clipboardProvider ?? getNativeClipboard)();
+                void clipboard?.setText?.(copyText)?.catch(() => undefined);
+            }
+        }
+        return;
+    }
+
     if (event.sessionUpdate === "connection_lost") {
         state.retireLiveReasoning();
         presenter.markDisconnected();
@@ -542,24 +606,28 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
     }
 
     if (event.sessionUpdate === "permission_request") {
+        state.ttftReceived = true;
         state.retireLiveReasoning();
         if (typeof event.id === "string" && event.id.length > 0 && !state.focusedGateIds.includes(event.id)) {
             state.focusedGateIds.push(event.id);
         }
         if (review !== null && isPermissionGateEvent(event)) {
             review.addPermissionGate(event);
+            state.updateSurfaceStatus();
             attend("review");
         }
         return;
     }
 
     if (event.sessionUpdate === "elicitation_request") {
+        state.ttftReceived = true;
         state.retireLiveReasoning();
         if (typeof event.id === "string" && event.id.length > 0 && !state.focusedGateIds.includes(event.id)) {
             state.focusedGateIds.push(event.id);
         }
         if (review !== null && isElicitationGateEvent(event)) {
             review.addElicitationGate(event);
+            state.updateSurfaceStatus();
             attend("question");
         }
         return;
@@ -570,6 +638,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
             const idx = state.focusedGateIds.indexOf(event.id);
             if (idx >= 0) state.focusedGateIds.splice(idx, 1);
             review?.remove(event.id);
+            state.updateSurfaceStatus();
         }
         return;
     }
@@ -678,6 +747,17 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
     ) {
         surface.reserveToolCall(event.toolCallId);
     }
+    if (
+        surface !== null &&
+        (event.sessionUpdate === "agent_message" ||
+            event.sessionUpdate === "agent_message_chunk" ||
+            (event.sessionUpdate === "tool_call_update" &&
+                (event.status === "completed" || event.status === "failed")))
+    ) {
+        for (const img of extractImageBlocksFromContent(event.content)) {
+            surface.addImage(img.data, img.mimeType);
+        }
+    }
     const frames = presenter.apply(event);
     if (event.sessionUpdate === "config_option_update" && Array.isArray(event.configOptions)) {
         applyConfigOptionsToCache(state, event.configOptions);
@@ -711,6 +791,9 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                 break;
             case "status_update":
                 state.currentTurns = presenter.turns;
+                if (presenter.doing?.phase === "working") {
+                    state.ttftReceived = true;
+                }
                 if (frame.newTurn) {
                     state.retireLiveReasoning();
                     surface?.archiveTurn();
@@ -727,6 +810,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                 }
                 break;
             case "reply_chunk":
+                state.ttftReceived = true;
                 state.retireLiveReasoning();
                 state.currentTurns = presenter.turns;
                 if (surface !== null && frame.text.length > 0) {
@@ -745,6 +829,7 @@ const handleViewportEvent = (state: TermViewportState, event: Record<string, unk
                 }
                 break;
             case "tool_call":
+                state.ttftReceived = true;
                 state.retireLiveReasoning();
                 state.currentTurns = presenter.turns;
                 if (surface !== null) {

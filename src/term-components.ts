@@ -110,11 +110,13 @@ export class TranscriptSlot implements Component {
     }
 }
 
+export type TailReservationStage = "none" | "activity" | "full";
+
 // Live reasoning ticker (at most 3 rolling lines) plus 1 active streams/workers strip above the composer ({§cli-markdown-projection}, {§cli-rendering}).
 export class TailText implements Component {
     #text = "";
     #activity = "";
-    #reserved = false;
+    #stage: TailReservationStage = "none";
     readonly #maxLines: () => number;
 
     constructor(maxLines: () => number = () => 3) {
@@ -129,8 +131,12 @@ export class TailText implements Component {
         return this.#activity.length > 0;
     }
 
+    get stage(): TailReservationStage {
+        return this.#stage;
+    }
+
     get reserved(): boolean {
-        return this.#reserved;
+        return this.#stage !== "none";
     }
 
     setText(text: string): void {
@@ -141,8 +147,12 @@ export class TailText implements Component {
         this.#activity = activity;
     }
 
+    setStage(stage: TailReservationStage): void {
+        this.#stage = stage;
+    }
+
     setReserved(reserved: boolean): void {
-        this.#reserved = reserved;
+        this.#stage = reserved ? "full" : "none";
     }
 
     invalidate(): void {}
@@ -161,12 +171,18 @@ export class TailText implements Component {
             const singleActivity = this.#activity.replace(/\t/gu, "   ").split("\n", 1)[0] ?? "";
             activityLine = truncateToWidth(singleActivity, safeWidth, "…");
         }
-        if (this.#reserved) {
+        if (this.#stage === "full") {
             const paddedReasoning = [
                 ...reasoningLines,
                 ...Array.from({ length: Math.max(0, max - reasoningLines.length) }, () => ""),
             ];
             return [...paddedReasoning, activityLine];
+        }
+        if (this.#stage === "activity") {
+            if (reasoningLines.length > 0) {
+                return [...reasoningLines, activityLine];
+            }
+            return [activityLine];
         }
         const out: string[] = [...reasoningLines];
         if (activityLine.length > 0) {
@@ -181,10 +197,14 @@ export interface ComposerHintState {
     readonly mode?: string | null;
     readonly persona?: string | null;
     readonly childModel?: string | null;
+    readonly loopActive?: boolean;
 }
 
 export const formatComposerHint = (state: ComposerHintState = {}): string => {
     const segments: string[] = [];
+    if (state.loopActive === true) {
+        segments.push("Enter: steer · Esc: stop");
+    }
     if (typeof state.persona === "string" && state.persona.length > 0 && state.persona !== "none") {
         segments.push(`persona:${state.persona}`);
     }

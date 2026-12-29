@@ -32,6 +32,7 @@ export interface ReplSessionHooks {
     readonly onProviderModelsFetcher?: (fetcher: (provider: string) => Promise<readonly string[]>) => void;
     readonly onModelSearchFetcher?: (fetcher: (query: string) => Promise<readonly string[]>) => void;
     readonly onModelEffortsFetcher?: (fetcher: (selector: string) => Promise<readonly string[] | null>) => void;
+    readonly onWorkspaceFilesFetcher?: (fetcher: (query: string) => Promise<readonly string[]>) => void;
     readonly openBrowser?: (url: string) => Promise<void>;
 }
 
@@ -213,6 +214,11 @@ export const createReplElicitationHandler =
 export const createReplCatalogFetchers = (
     client: AcpClient,
     hooks?: ReplSessionHooks,
+    getBinding?: () => {
+        readonly sessionId?: string;
+        readonly workspace: string;
+        readonly session: string;
+    },
 ): ReplCatalogHelpers => {
     const providerModelsCache = new Map<string, Promise<readonly string[]>>();
     const effortsBySelector = new Map<string, readonly string[]>();
@@ -309,6 +315,56 @@ export const createReplCatalogFetchers = (
             }
         }
         return null;
+    });
+
+    const workspaceFilesCache = new Map<string, { readonly at: number; readonly promise: Promise<readonly string[]> }>();
+    hooks?.onWorkspaceFilesFetcher?.((rawQuery: string) => {
+        const binding = getBinding?.();
+        const wsKey = `${binding?.workspace ?? ""}\0${rawQuery.trim().toLowerCase()}`;
+        const now = Date.now();
+        const cached = workspaceFilesCache.get(wsKey);
+        if (cached !== undefined && now - cached.at < 3000) {
+            return cached.promise;
+        }
+        const trimmed = rawQuery.trim();
+        const promise = client
+            .action<{
+                readonly files?: ReadonlyArray<{ readonly path?: unknown } | string>;
+            }>(
+                "workspace.files.list",
+                {
+                    ...(trimmed.length > 0 ? { query: trimmed } : {}),
+                    limit: 200,
+                },
+                binding !== undefined
+                    ? {
+                          ...(binding.sessionId !== undefined ? { sessionId: binding.sessionId } : {}),
+                          workspace: binding.workspace,
+                          session: binding.session,
+                      }
+                    : undefined,
+            )
+            .then((res) =>
+                (res.files ?? [])
+                    .map((entry) =>
+                        typeof entry === "string"
+                            ? entry
+                            : entry !== null && typeof entry === "object" && typeof entry.path === "string"
+                              ? entry.path
+                              : "",
+                    )
+                    .filter((p) => p.length > 0),
+            )
+            .catch(() => {
+                workspaceFilesCache.delete(wsKey);
+                return [];
+            });
+        if (workspaceFilesCache.size >= 32) {
+            const oldest = workspaceFilesCache.keys().next().value;
+            if (oldest !== undefined) workspaceFilesCache.delete(oldest);
+        }
+        workspaceFilesCache.set(wsKey, { at: now, promise });
+        return promise;
     });
 
     return { aliasTargetByName, recordCatalogItems };

@@ -17,7 +17,7 @@ import {
     type CliCommonOptions,
     type ClientCliProblem,
 } from "./cli-connection.ts";
-import { formatShellTurnPromptCompat } from "./client-kit-bridge.ts";
+import { formatShellTurnPrompt } from "@plurnk/plurnk-client-kit";
 import { usageError } from "./cli-options.ts";
 import {
     createCliElicitationHandler,
@@ -26,6 +26,7 @@ import {
     matchesRuntimeAcceptance,
     type CliPermissionHandlerOptions,
 } from "./cli-permission.ts";
+import { isAtifJsonDestination } from "./cli-share.ts";
 import {
     downloadShareToPath,
     formatConfigOption,
@@ -478,7 +479,7 @@ export const runCliPrompt = async (
                 }
                 return firstExec.status === 499 ? 3 : 4;
             }
-            effectivePromptText = formatShellTurnPromptCompat(shellTurnCmd, firstExec);
+            effectivePromptText = formatShellTurnPrompt(shellTurnCmd, firstExec);
         }
 
         const startedAt = Date.now();
@@ -528,10 +529,13 @@ export const runCliPrompt = async (
                     sessionMeta: session.meta,
                     workspace: options.workspace,
                 });
+                const postRunFormat =
+                    options.shareFormat ??
+                    (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
                 await downloadShareToPath(client, options, {
                     dest: options.shareFolder,
-                    format: "digest-tar",
-                    forceMode: "directory",
+                    format: postRunFormat,
+                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
                     ...scope,
                 });
             }

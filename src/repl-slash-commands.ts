@@ -1,16 +1,21 @@
 // Interactive `/` command dispatch for Term sessions
 // ({§cli-term-mode}, {§cli-subcommands}, {§cli-interactive-command-discovery}).
 
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
     ForkSessionResponse,
     SessionUpdate,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
+    extractCopyTarget,
     formatServiceUpdateReport,
+    formatUsageStatusReport,
+    formatVersionReport,
+    parseCopyArgs,
+    parseModelsArgs,
+    parseUsageArgs,
+    renderCommandUsage,
     tokenizeSlashArgs,
 } from "@plurnk/plurnk-client-kit";
 import {
@@ -21,18 +26,18 @@ import { AcpClient } from "./acp-client.ts";
 import { AcpSession } from "./acp-session.ts";
 import type { CliCommonOptions } from "./cli-connection.ts";
 import { readVersion } from "./cli-options.ts";
-import { formatVersionReportCompat } from "./client-kit-bridge.ts";
+import { parseShareFormatOption } from "./cli-share.ts";
 import {
     downloadShareToPath,
     formatConfigOption,
     formatStorageReclaimResult,
     formatStorageStatus,
-    parseModelsArgs,
     resolveSessionShareScope,
     SHARE_UNREDACTED_NOTICE,
 } from "./cli-subcommands.ts";
 import { INTERACTIVE_COMMANDS, renderCommandReference } from "./commands.ts";
-import { formatThemeStatus, isThemeMode, resolveScheme, setThemeMode } from "./color.ts";
+import { formatOsc52Copy, formatThemeStatus, isThemeMode, resolveScheme, setThemeMode } from "./color.ts";
+import { editInExternalEditor, resolveExternalEditorCommand } from "./external-editor.ts";
 import {
     createOAuthTimeoutSignal,
     executeActorsCommand,
@@ -288,15 +293,30 @@ export const dispatchSlashCommand = async (
         if (cmd === "help") {
             const topic = args[0]?.replace(/^\//u, "").toLowerCase();
             if (topic) {
-                const matches = INTERACTIVE_COMMANDS.filter((c) =>
-                    c.usage.toLowerCase().startsWith(`/${topic}`),
-                );
+                const detailed = renderCommandUsage(topic, { surface: "slash" });
+                if (detailed !== null) {
+                    streams.stdout.write(detailed.endsWith("\n") ? detailed : `${detailed}\n`);
+                    return "continue";
+                }
+                const exact = INTERACTIVE_COMMANDS.find((c) => c.name === topic);
+                if (exact !== undefined) {
+                    streams.stdout.write(`${exact.usage.padEnd(34, " ")} ${exact.summary}\n`);
+                    return "continue";
+                }
+                const matches = INTERACTIVE_COMMANDS.filter((c) => c.name.startsWith(topic));
                 if (matches.length > 0) {
                     for (const m of matches) {
-                        streams.stdout.write(`${m.usage.padEnd(30, " ")} ${m.summary}\n`);
+                        streams.stdout.write(`${m.usage.padEnd(34, " ")} ${m.summary}\n`);
                     }
                     return "continue";
                 }
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/unknown-command",
+                    title: "Unknown command",
+                    status: 400,
+                    detail: `Unknown interactive command: /${topic}`,
+                });
+                return "continue";
             }
             streams.stdout.write(`${renderCommandReference()}\n`);
             return "continue";
@@ -314,13 +334,79 @@ export const dispatchSlashCommand = async (
             }
             const info = client.initializeResponse?.info;
             streams.stdout.write(
-                `${formatVersionReportCompat({
+                `${formatVersionReport({
                     clientName: "@plurnk/plurnk",
                     clientVersion: readVersion(),
                     daemonName: info?.name,
                     daemonVersion: info?.version,
                 })}\n`,
             );
+            return "continue";
+        }
+
+        if (cmd === "usage") {
+            const rawTail = line.replace(/^\/\S+(?:\s+)?/u, "");
+            let usageParams: ReturnType<typeof parseUsageArgs>;
+            try {
+                const tokenized = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
+                usageParams = parseUsageArgs(tokenized);
+            } catch (err) {
+                if (isRecord(err) && isRecord(err.problem)) {
+                    writeErrorJsonl(streams.stderr, err.problem);
+                    return "continue";
+                }
+                throw err;
+            }
+            const result = await client.action<Record<string, unknown>>("service.usage.status", {
+                ...(usageParams.workspace !== undefined ? { workspace: usageParams.workspace } : {}),
+                ...(usageParams.days !== undefined ? { days: usageParams.days } : {}),
+                ...(usageParams.timeZone !== undefined ? { timeZone: usageParams.timeZone } : {}),
+            });
+            streams.stdout.write(`${formatUsageStatusReport(result)}\n`);
+            return "continue";
+        }
+
+        if (cmd === "copy") {
+            let copySpec: ReturnType<typeof parseCopyArgs>;
+            try {
+                copySpec = parseCopyArgs(args);
+            } catch (err) {
+                if (isRecord(err) && isRecord(err.problem)) {
+                    writeErrorJsonl(streams.stderr, err.problem);
+                    return "continue";
+                }
+                throw err;
+            }
+            const replies: string[] = [];
+            for (const item of extractChronologicalHistory(ctx.getSession())) {
+                if (item.kind === "agent_message") {
+                    replies.push(item.text);
+                }
+            }
+            const target = extractCopyTarget(replies, copySpec);
+            if (target === null) {
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/not-found",
+                    title: copySpec.mode === "code" ? "No code block to copy" : "No reply to copy",
+                    status: 404,
+                    detail:
+                        copySpec.mode === "code"
+                            ? "No fenced code block found in the session transcript."
+                            : "No delivered assistant reply found in the session transcript.",
+                });
+                return "continue";
+            }
+            writeEventJsonl(streams.events, {
+                sessionUpdate: "clipboard_copy",
+                kind: target.kind,
+                text: target.text,
+                ...(target.language !== undefined ? { language: target.language } : {}),
+            });
+            if (!ctx.hasCustomEventsStream && (streams.stdout as { isTTY?: boolean }).isTTY === true) {
+                streams.stdout.write(formatOsc52Copy(target.text, options.env));
+            }
+            const label = target.kind === "code" ? "code block" : "reply";
+            streams.stdout.write(`copied ${label} (${String(target.text.length)} chars)\n`);
             return "continue";
         }
 
@@ -383,6 +469,49 @@ export const dispatchSlashCommand = async (
         }
 
         if (cmd === "sessions") {
+            let archivedFilter: "exclude" | "include" | "only" = "exclude";
+            for (let i = 0; i < args.length; i += 1) {
+                const tok = args[i] ?? "";
+                if (tok.length === 0) continue;
+                if (tok === "--archived") {
+                    const next = args[i + 1];
+                    if (next !== undefined && !next.startsWith("--")) {
+                        if (next !== "include" && next !== "only" && next !== "exclude") {
+                            writeErrorJsonl(streams.stderr, {
+                                type: "https://problems.plurnk.xyz/client/usage",
+                                title: "Invalid --archived value",
+                                status: 400,
+                                detail: "usage: /sessions [--archived [include|only|exclude]]",
+                            });
+                            return "continue";
+                        }
+                        archivedFilter = next;
+                        i += 1;
+                    } else {
+                        archivedFilter = "include";
+                    }
+                } else if (tok.startsWith("--archived=")) {
+                    const val = tok.slice("--archived=".length);
+                    if (val !== "include" && val !== "only" && val !== "exclude") {
+                        writeErrorJsonl(streams.stderr, {
+                            type: "https://problems.plurnk.xyz/client/usage",
+                            title: "Invalid --archived value",
+                            status: 400,
+                            detail: "usage: /sessions [--archived [include|only|exclude]]",
+                        });
+                        return "continue";
+                    }
+                    archivedFilter = val;
+                } else {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Invalid /sessions arguments",
+                        status: 400,
+                        detail: "usage: /sessions [--archived [include|only|exclude]]",
+                    });
+                    return "continue";
+                }
+            }
             const currentSessionName = ctx.getSessionName();
             const currentLifecycle = ctx.getLifecycle();
             try {
@@ -390,10 +519,30 @@ export const dispatchSlashCommand = async (
                     readonly sessions?: ReadonlyArray<{
                         readonly name: string;
                         readonly lifecycle?: string;
+                        readonly archivedAt?: string | null;
+                        readonly title?: string | null;
                     }>;
-                }>("workspace.sessions", {}, bindingContext());
-                const list = res.sessions ?? [];
+                }>(
+                    "workspace.sessions",
+                    archivedFilter === "only"
+                        ? { archived: true }
+                        : archivedFilter === "include"
+                          ? { includeArchived: true }
+                          : {},
+                    bindingContext(),
+                );
+                const rawList = res.sessions ?? [];
+                const list =
+                    archivedFilter === "only"
+                        ? rawList.filter((s) => typeof s.archivedAt === "string" && s.archivedAt.length > 0)
+                        : archivedFilter === "exclude"
+                          ? rawList.filter((s) => !s.archivedAt)
+                          : rawList;
                 if (list.length === 0) {
+                    if (archivedFilter === "only") {
+                        streams.stdout.write("(no archived sessions)\n");
+                        return "continue";
+                    }
                     const glyph =
                         currentLifecycle !== "idle" ? ` ${lifecycleGlyphFor(currentLifecycle)}` : "";
                     streams.stdout.write(`● ${currentSessionName}${glyph}\n`);
@@ -407,7 +556,11 @@ export const dispatchSlashCommand = async (
                         effLifecycle && effLifecycle !== "idle" && effLifecycle !== "completed"
                             ? ` ${lifecycleGlyphFor(effLifecycle)}`
                             : "";
-                    streams.stdout.write(`${mark} ${s.name}${glyph}\n`);
+                    const titleNote =
+                        typeof s.title === "string" && s.title.trim().length > 0 ? ` — ${s.title.trim()}` : "";
+                    const archNote =
+                        typeof s.archivedAt === "string" && s.archivedAt.length > 0 ? " (archived)" : "";
+                    streams.stdout.write(`${mark} ${s.name}${glyph}${titleNote}${archNote}\n`);
                 }
             } catch {
                 const glyph = currentLifecycle !== "idle" ? ` ${lifecycleGlyphFor(currentLifecycle)}` : "";
@@ -416,15 +569,96 @@ export const dispatchSlashCommand = async (
             return "continue";
         }
 
-        if (cmd === "session") {
-            const targetName = args[0];
-            if (!targetName) {
+        const resolveWorkspaceSessionId = (sessionNameArg: string): string => {
+            if (sessionNameArg.includes("#")) return sessionNameArg;
+            const boundId = ctx.getSession().sessionId;
+            const hashIdx = boundId.indexOf("#");
+            const prefix = hashIdx > 0 ? boundId.slice(0, hashIdx) : ctx.getWorkspace();
+            return `${prefix}#${sessionNameArg}`;
+        };
+
+        if (cmd === "title") {
+            const rawTitle = line.replace(/^\/title(?:\s+)?/iu, "").trim();
+            if (rawTitle.length === 0) {
+                const currentTitle = ctx.getSession().title;
                 streams.stdout.write(
-                    `session: ${ctx.getSessionName()} [/~/${ctx.getWorkspace()}#${ctx.getSessionName()}]\n`,
+                    currentTitle && currentTitle.length > 0
+                        ? `title: ${currentTitle}\n`
+                        : "title: (untitled)\n",
                 );
                 return "continue";
             }
-            ctx.setSession(await ctx.bindSession(ctx.getWorkspace(), targetName));
+            const res = await client.setSessionTitle(ctx.getSession().sessionId, rawTitle);
+            const applied = typeof res?.title === "string" && res.title.length > 0 ? res.title : rawTitle;
+            ctx.getSession().title = applied;
+            streams.stdout.write(`title: ${applied}\n`);
+            return "continue";
+        }
+
+        if (cmd === "session") {
+            const subOrTarget = args[0];
+            if (!subOrTarget) {
+                const titleSuffix =
+                    ctx.getSession().title && ctx.getSession().title!.length > 0
+                        ? ` — ${ctx.getSession().title}`
+                        : "";
+                streams.stdout.write(
+                    `session: ${ctx.getSessionName()} [/~/${ctx.getWorkspace()}#${ctx.getSessionName()}]${titleSuffix}\n`,
+                );
+                return "continue";
+            }
+            if (subOrTarget === "archive") {
+                if (args.length > 2) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Invalid /session archive arguments",
+                        status: 400,
+                        detail: "usage: /session archive [<name>]",
+                    });
+                    return "continue";
+                }
+                const targetName = args[1] ?? ctx.getSessionName();
+                const targetId =
+                    targetName === ctx.getSessionName()
+                        ? ctx.getSession().sessionId
+                        : resolveWorkspaceSessionId(targetName);
+                await client.archiveSession(targetId);
+                streams.stdout.write(`session: ${targetName} (archived)\n`);
+                return "continue";
+            }
+            if (subOrTarget === "unarchive") {
+                const targetName = args[1];
+                if (!targetName || args.length > 2) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Missing session name",
+                        status: 400,
+                        detail: "usage: /session unarchive <name>",
+                    });
+                    return "continue";
+                }
+                await client.unarchiveSession(resolveWorkspaceSessionId(targetName));
+                streams.stdout.write(`session: ${targetName} (unarchived)\n`);
+                return "continue";
+            }
+            if (subOrTarget === "title") {
+                const rawTitle = line.replace(/^\/session\s+title(?:\s+)?/iu, "").trim();
+                if (rawTitle.length === 0) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Missing session title",
+                        status: 400,
+                        detail: "usage: /session title <title>",
+                    });
+                    return "continue";
+                }
+                const res = await client.setSessionTitle(ctx.getSession().sessionId, rawTitle);
+                const applied = typeof res?.title === "string" && res.title.length > 0 ? res.title : rawTitle;
+                ctx.getSession().title = applied;
+                streams.stdout.write(`title: ${applied}\n`);
+                return "continue";
+            }
+            ctx.setSession(await ctx.bindSession(ctx.getWorkspace(), subOrTarget));
             streams.stdout.write(`session: ${ctx.getSessionName()} (bound)\n`);
             return "continue";
         }
@@ -448,18 +682,137 @@ export const dispatchSlashCommand = async (
         }
 
         if (cmd === "workspaces") {
-            const result = await client.action<Record<string, unknown>>("workspace.list", {});
+            const filteredArgs = args.filter((a) => a.length > 0);
+            if (
+                filteredArgs.length > 1 ||
+                (filteredArgs.length === 1 && filteredArgs[0] !== "--archived")
+            ) {
+                writeErrorJsonl(streams.stderr, {
+                    type: "https://problems.plurnk.xyz/client/usage",
+                    title: "Invalid /workspaces arguments",
+                    status: 400,
+                    detail: "usage: /workspaces [--archived]",
+                });
+                return "continue";
+            }
+            const includeArchived = filteredArgs[0] === "--archived";
+            const result = await client.action<Record<string, unknown>>(
+                "workspace.list",
+                includeArchived ? { includeArchived: true } : {},
+            );
             streams.stdout.write(formatWorkspacesRows(result));
             return "continue";
         }
 
         if (cmd === "workspace") {
-            const targetWs = args[0];
-            if (!targetWs) {
+            const subOrWs = args[0];
+            if (!subOrWs) {
                 streams.stdout.write(`workspace: ${ctx.getWorkspace()}\n`);
                 return "continue";
             }
-            ctx.setSession(await ctx.bindSession(targetWs, options.termSession || "session1"));
+            if (subOrWs === "create") {
+                const rawTail = line.replace(/^\/workspace\s+create(?:\s+)?/iu, "");
+                let createTokens: readonly string[];
+                try {
+                    createTokens = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
+                } catch (err) {
+                    if (isRecord(err) && isRecord(err.problem)) {
+                        writeErrorJsonl(streams.stderr, err.problem);
+                        return "continue";
+                    }
+                    throw err;
+                }
+                let newName: string | undefined;
+                let projectRootOpt: string | null | undefined;
+                for (let i = 0; i < createTokens.length; i += 1) {
+                    const tok = createTokens[i] ?? "";
+                    if (tok === "--no-project-root") {
+                        projectRootOpt = null;
+                    } else if (tok === "--project-root") {
+                        const val = createTokens[++i];
+                        if (val === undefined) {
+                            writeErrorJsonl(streams.stderr, {
+                                type: "https://problems.plurnk.xyz/client/usage",
+                                title: "Missing --project-root value",
+                                status: 400,
+                                detail: "usage: /workspace create <name> [--project-root <path>|--no-project-root]",
+                            });
+                            return "continue";
+                        }
+                        projectRootOpt = val.length === 0 ? null : resolve(options.cwd, val);
+                    } else if (tok.startsWith("--project-root=")) {
+                        const val = tok.slice("--project-root=".length);
+                        projectRootOpt = val.length === 0 ? null : resolve(options.cwd, val);
+                    } else if (tok.startsWith("--") || newName !== undefined) {
+                        writeErrorJsonl(streams.stderr, {
+                            type: "https://problems.plurnk.xyz/client/usage",
+                            title: "Invalid /workspace create arguments",
+                            status: 400,
+                            detail: "usage: /workspace create <name> [--project-root <path>|--no-project-root]",
+                        });
+                        return "continue";
+                    } else {
+                        newName = tok;
+                    }
+                }
+                if (!newName) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Missing workspace name",
+                        status: 400,
+                        detail: "usage: /workspace create <name> [--project-root <path>|--no-project-root]",
+                    });
+                    return "continue";
+                }
+                const nameCheck = validateWorkspaceName(newName, "name");
+                if (!nameCheck.ok) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Invalid workspace name",
+                        status: 400,
+                        detail: nameCheck.detail,
+                    });
+                    return "continue";
+                }
+                await client.action("workspace.create", {
+                    name: newName,
+                    ...(projectRootOpt !== undefined ? { projectRoot: projectRootOpt } : {}),
+                });
+                ctx.setSession(await ctx.bindSession(newName, options.termSession || "session1"));
+                streams.stdout.write(`workspace: ${ctx.getWorkspace()} (created)\n`);
+                return "continue";
+            }
+            if (subOrWs === "archive") {
+                if (args.length > 2) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Invalid /workspace archive arguments",
+                        status: 400,
+                        detail: "usage: /workspace archive [<name>]",
+                    });
+                    return "continue";
+                }
+                const targetName = args[1] ?? ctx.getWorkspace();
+                await client.action("workspace.archive", { archived: true }, { workspace: targetName });
+                streams.stdout.write(`workspace: ${targetName} (archived)\n`);
+                return "continue";
+            }
+            if (subOrWs === "unarchive") {
+                const targetName = args[1];
+                if (!targetName || args.length > 2) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Missing workspace name",
+                        status: 400,
+                        detail: "usage: /workspace unarchive <name>",
+                    });
+                    return "continue";
+                }
+                await client.action("workspace.archive", { archived: false }, { workspace: targetName });
+                streams.stdout.write(`workspace: ${targetName} (unarchived)\n`);
+                return "continue";
+            }
+            ctx.setSession(await ctx.bindSession(subOrWs, options.termSession || "session1"));
             streams.stdout.write(`workspace: ${ctx.getWorkspace()}\n`);
             return "continue";
         }
@@ -501,7 +854,7 @@ export const dispatchSlashCommand = async (
             let modelsParams: ReturnType<typeof parseModelsArgs>;
             try {
                 const tokenized = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
-                modelsParams = parseModelsArgs(tokenized);
+                modelsParams = parseModelsArgs(tokenized, { defaultLimit: 10 });
             } catch (err) {
                 if (isRecord(err) && isRecord(err.problem)) {
                     writeErrorJsonl(streams.stderr, err.problem);
@@ -509,7 +862,7 @@ export const dispatchSlashCommand = async (
                 }
                 throw err;
             }
-            const result = await client.action<Record<string, unknown>>("models.list", modelsParams);
+            const result = await client.action<Record<string, unknown>>("models.list", { ...modelsParams });
             streams.stdout.write(formatModelsRows(result));
             return "continue";
         }
@@ -654,24 +1007,70 @@ export const dispatchSlashCommand = async (
         }
 
         if (cmd === "share") {
-            const folder = args[0];
-            if (!folder) {
-                writeErrorJsonl(streams.stderr, {
-                    type: "https://problems.plurnk.xyz/client/usage",
-                    title: "Missing share folder",
-                    status: 400,
-                    detail: "usage: /share <folder>",
-                });
-                return "continue";
+            const rawTail = line.replace(/^\/share(?:\s+)?/iu, "");
+            let shareTokens: readonly string[];
+            try {
+                shareTokens = rawTail.length > 0 ? tokenizeSlashArgs(rawTail) : [];
+            } catch (err) {
+                if (isRecord(err) && isRecord(err.problem)) {
+                    writeErrorJsonl(streams.stderr, err.problem);
+                    return "continue";
+                }
+                throw err;
+            }
+            let dest: string | undefined;
+            let rawFormat: string | undefined;
+            for (let i = 0; i < shareTokens.length; i += 1) {
+                const tok = shareTokens[i] ?? "";
+                if (tok === "--format") {
+                    const next = shareTokens[++i];
+                    if (next === undefined) {
+                        writeErrorJsonl(streams.stderr, {
+                            type: "https://problems.plurnk.xyz/client/usage",
+                            title: "Missing --format value",
+                            status: 400,
+                            detail: "usage: /share [<dest>] [--format sqlite|digest-tar|atif]",
+                        });
+                        return "continue";
+                    }
+                    rawFormat = next;
+                } else if (tok.startsWith("--format=")) {
+                    rawFormat = tok.slice("--format=".length);
+                } else if (tok.startsWith("--") || dest !== undefined) {
+                    writeErrorJsonl(streams.stderr, {
+                        type: "https://problems.plurnk.xyz/client/usage",
+                        title: "Invalid /share arguments",
+                        status: 400,
+                        detail: "usage: /share [<dest>] [--format sqlite|digest-tar|atif]",
+                    });
+                    return "continue";
+                } else {
+                    dest = tok;
+                }
+            }
+            let format: ReturnType<typeof parseShareFormatOption>;
+            try {
+                format = parseShareFormatOption(rawFormat);
+            } catch (err) {
+                if (isRecord(err) && isRecord(err.problem)) {
+                    writeErrorJsonl(streams.stderr, err.problem);
+                    return "continue";
+                }
+                throw err;
             }
             const active = ctx.getSession();
-            const scope = resolveSessionShareScope({
-                sessionId: active.sessionId,
-                sessionMeta: active.meta,
-                workspace: ctx.getWorkspace(),
-            });
+            const scope =
+                format === "sqlite"
+                    ? {}
+                    : resolveSessionShareScope({
+                          sessionId: active.sessionId,
+                          sessionMeta: active.meta,
+                          workspace: ctx.getWorkspace(),
+                          session: ctx.getSessionName(),
+                      });
             const saved = await downloadShareToPath(client, options, {
-                dest: folder,
+                ...(dest !== undefined ? { dest } : {}),
+                ...(format !== undefined ? { format } : {}),
                 ...scope,
             });
             streams.stdout.write(`${saved.path}\n${SHARE_UNREDACTED_NOTICE}\n`);
@@ -722,7 +1121,7 @@ export const dispatchSlashCommand = async (
         }
 
         if (cmd === "editor") {
-            const editorCmd = options.env.VISUAL || options.env.EDITOR || (process.stdin.isTTY ? "vi" : "");
+            const editorCmd = resolveExternalEditorCommand(options.env, process.stdin.isTTY ? "vi" : "");
             if (!editorCmd) {
                 writeErrorJsonl(streams.stderr, {
                     type: "https://problems.plurnk.xyz/client/editor-unavailable",
@@ -732,29 +1131,22 @@ export const dispatchSlashCommand = async (
                 });
                 return "continue";
             }
-            const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-editor-"));
-            const tmpFile = join(tmpDir, "prompt.md");
-            try {
-                writeFileSync(tmpFile, ctx.getStagedComposerText(), "utf8");
-                const res = spawnSync(editorCmd, [tmpFile], {
-                    stdio: "inherit",
-                    shell: true,
-                    env: options.env as NodeJS.ProcessEnv,
+            const editedRaw = editInExternalEditor(ctx.getStagedComposerText(), options.env, {
+                prefix: "plurnk-editor-",
+                filename: "prompt.md",
+                fallbackEditor: process.stdin.isTTY ? "vi" : "",
+            });
+            if (editedRaw !== null) {
+                const edited = editedRaw.trim();
+                ctx.setStagedComposerText("");
+                writeEventJsonl(streams.events, {
+                    sessionUpdate: "composer_updated",
+                    source: "editor",
+                    text: edited,
                 });
-                if (res.status === 0) {
-                    const edited = readFileSync(tmpFile, "utf8").trim();
-                    ctx.setStagedComposerText("");
-                    writeEventJsonl(streams.events, {
-                        sessionUpdate: "composer_updated",
-                        source: "editor",
-                        text: edited,
-                    });
-                    if (edited.length > 0) {
-                        return await ctx.dispatchLine(edited);
-                    }
+                if (edited.length > 0) {
+                    return await ctx.dispatchLine(edited);
                 }
-            } finally {
-                rmSync(tmpDir, { recursive: true, force: true });
             }
             return "continue";
         }

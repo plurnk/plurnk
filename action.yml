@@ -11,7 +11,7 @@ inputs:
     required: false
     default: "latest"
   provider-env:
-    description: "Optional newline-separated KEY=VALUE provider secrets or daemon settings stored via plurnk daemon config set without exporting them into later workflow steps."
+    description: "Optional newline-separated KEY=VALUE provider secrets or daemon settings stored via plurnk config --scope service set over /acp without exporting them into later workflow steps."
     required: false
     default: ""
   prompt:
@@ -115,7 +115,7 @@ runs:
                             printf 'plurnk action: provider-env entry has empty key before =\n' >&2
                             exit 1
                         fi
-                        printf '%s' "$val" | plurnk daemon config set "$key"
+                        printf '%s' "$val" | plurnk config --scope service set "$key"
                         ;;
                     *)
                         printf 'plurnk action: invalid provider-env line (expected KEY=VALUE)\n' >&2
@@ -194,9 +194,17 @@ runs:
             printf '\n%s\n' "$eof_delim"
         } >> "$GITHUB_OUTPUT"
         if [ "$rc" -ne 0 ] && [ -n "${PLURNK_ACTION_SHARE_ON_FAILURE:-}" ]; then
-            share_out="$(plurnk share "$PLURNK_ACTION_SHARE_ON_FAILURE" 2>/dev/null || true)"
-            if [ -n "$share_out" ]; then
-                printf 'share-path=%s\n' "$share_out" >> "$GITHUB_OUTPUT"
+            share_err_file="$(mktemp "${TMPDIR:-/tmp}/plurnk-action-share-err.XXXXXX")"
+            if share_out="$(plurnk share "$PLURNK_ACTION_SHARE_ON_FAILURE" 2>"$share_err_file")"; then
+                if [ -n "$share_out" ]; then
+                    printf 'share-path=%s\n' "$share_out" >> "$GITHUB_OUTPUT"
+                fi
+            else
+                share_rc=$?
+                share_err="$(tr '\r\n' '  ' < "$share_err_file")"
+                cat "$share_err_file" >&2
+                printf '::warning::plurnk share (%s) exited with status %s: %s\n' "$PLURNK_ACTION_SHARE_ON_FAILURE" "$share_rc" "$share_err"
             fi
+            rm -f "$share_err_file"
         fi
         exit "$rc"

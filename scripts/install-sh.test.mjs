@@ -266,6 +266,12 @@ test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 2
         assert.equal(svcOut.serviceNode, process.versions.node);
         assert.deepEqual(svcOut.argv, ["config", "check"]);
 
+        assert.equal(existsSync(join(xdgDataHome, "man", "man1", "plurnk.1")), true, "rootless install stages plurnk.1 under XDG_DATA_HOME");
+        assert.equal(existsSync(join(xdgDataHome, "man", "man1", "plurnk-service.1")), true, "rootless install stages plurnk-service.1 under XDG_DATA_HOME");
+        assert.equal(existsSync(join(xdgDataHome, "bash-completion", "completions", "plurnk")), true, "rootless install stages bash completion");
+        assert.equal(existsSync(join(xdgDataHome, "zsh", "site-functions", "_plurnk")), true, "rootless install stages zsh completion");
+        assert.equal(existsSync(join(xdgDataHome, "fish", "vendor_completions.d", "plurnk.fish")), true, "rootless install stages fish completion");
+
         if (process.platform === "linux") {
             const desktopFile = join(xdgDataHome, "applications", "plurnk.desktop");
             assert.equal(existsSync(desktopFile), true, "Linux install writes plurnk.desktop");
@@ -300,6 +306,31 @@ test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 2
             assert.equal(existsSync(join(optOutData, "applications", "plurnk.desktop")), false);
             assert.equal(existsSync(join(optOutData, "icons")), false);
         }
+
+        // --uninstall removes installed app/wrappers/manpages/completions/desktop while preserving user plurnk.db (#373)
+        mkdirSync(installHome, { recursive: true });
+        const userDb = join(installHome, "plurnk.db");
+        writeFileSync(userDb, "SQLite format 3\0keep-me", "utf8");
+        const uninstallRes = spawnSync("sh", [INSTALL_SH, "--uninstall"], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                HOME: tmp,
+                XDG_DATA_HOME: xdgDataHome,
+                PLURNK_INSTALL_HOME: installHome,
+                PLURNK_BIN_DIR: binDir,
+            },
+        });
+        assert.equal(uninstallRes.status, 0, `stdout: ${uninstallRes.stdout}\nstderr: ${uninstallRes.stderr}`);
+        assert.equal(existsSync(wrapper), false, "--uninstall removes plurnk wrapper");
+        assert.equal(existsSync(serviceWrapper), false, "--uninstall removes plurnk-service wrapper");
+        assert.equal(existsSync(join(installHome, "app")), false, "--uninstall removes app tree");
+        assert.equal(existsSync(join(xdgDataHome, "man", "man1", "plurnk.1")), false, "--uninstall removes manpage");
+        assert.equal(existsSync(join(xdgDataHome, "bash-completion", "completions", "plurnk")), false, "--uninstall removes bash completion");
+        if (process.platform === "linux") {
+            assert.equal(existsSync(join(xdgDataHome, "applications", "plurnk.desktop")), false, "--uninstall removes desktop entry");
+        }
+        assert.equal(existsSync(userDb), true, "--uninstall MUST NEVER delete operator plurnk.db");
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

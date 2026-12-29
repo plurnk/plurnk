@@ -15,9 +15,13 @@ import { ClientCliError, ensureDaemonConnected, type CliCommonOptions } from "./
 export const SHARE_UNREDACTED_NOTICE =
     "share: this holds what the models saw and wrote, unredacted; review it before sending.";
 
+export type ClientShareFormat = ShareExportFormat | "atif";
+
 const isSqliteDestination = (rawPath: string): boolean => /\.(?:db|sqlite|sqlite3)$/iu.test(rawPath);
 
 const isTarArchiveDestination = (rawPath: string): boolean => /\.(?:tar\.gz|tgz)$/iu.test(rawPath);
+
+export const isAtifJsonDestination = (rawPath: string): boolean => /\.json$/iu.test(rawPath);
 
 const formatShareTimestamp = (date = new Date()): string =>
     date.toISOString().replace(/[-:]/gu, "").replace(/\.\d{3}Z$/u, "Z");
@@ -36,25 +40,39 @@ export const resolveSessionShareScope = (args: {
     readonly sessionId?: string;
     readonly sessionMeta?: Readonly<Record<string, unknown>>;
     readonly workspace?: string;
-}): { readonly workspaceId?: number; readonly workspace?: string } => {
+    readonly session?: string;
+}): { readonly workspaceId?: number; readonly workspace?: string; readonly session?: string } => {
     const plurnkMeta = isRecord(args.sessionMeta?.plurnk) ? args.sessionMeta.plurnk : undefined;
     const wsMeta = isRecord(plurnkMeta?.workspace) ? plurnkMeta.workspace : undefined;
+    const sessMeta = isRecord(plurnkMeta?.session) ? plurnkMeta.session : undefined;
+    let resolvedSession: string | undefined;
+    if (typeof sessMeta?.name === "string" && sessMeta.name.length > 0) {
+        resolvedSession = sessMeta.name;
+    } else if (typeof args.session === "string" && args.session.length > 0) {
+        resolvedSession = args.session;
+    } else if (typeof args.sessionId === "string") {
+        const hashIdx = args.sessionId.indexOf("#");
+        if (hashIdx >= 0 && hashIdx + 1 < args.sessionId.length) {
+            resolvedSession = args.sessionId.slice(hashIdx + 1);
+        }
+    }
+    const sessionField = resolvedSession !== undefined ? { session: resolvedSession } : {};
     if (typeof wsMeta?.id === "number" && Number.isSafeInteger(wsMeta.id) && wsMeta.id > 0) {
-        return { workspaceId: wsMeta.id };
+        return { workspaceId: wsMeta.id, ...sessionField };
     }
     if (typeof args.sessionId === "string") {
         const match = /^([1-9]\d*)#/u.exec(args.sessionId);
         if (match !== null) {
-            return { workspaceId: Number.parseInt(match[1]!, 10) };
+            return { workspaceId: Number.parseInt(match[1]!, 10), ...sessionField };
         }
     }
     if (typeof wsMeta?.name === "string" && wsMeta.name.length > 0) {
-        return { workspace: wsMeta.name };
+        return { workspace: wsMeta.name, ...sessionField };
     }
     if (typeof args.workspace === "string" && args.workspace.length > 0) {
-        return { workspace: args.workspace };
+        return { workspace: args.workspace, ...sessionField };
     }
-    return {};
+    return sessionField;
 };
 
 const parseContentDispositionFilename = (headerValue: string | null): string | null => {
@@ -137,10 +155,11 @@ const readShareProblem = async (res: Response): Promise<ClientCliError> => {
 
 export interface ShareDownloadResult {
     readonly path: string;
-    readonly format: ShareExportFormat;
+    readonly format: ClientShareFormat;
     readonly mode: "file" | "directory";
     readonly workspace?: string;
     readonly workspaceId?: number;
+    readonly session?: string;
 }
 
 export const downloadShareToPath = async (
@@ -148,32 +167,45 @@ export const downloadShareToPath = async (
     options: Pick<CliCommonOptions, "cwd" | "env">,
     request: {
         readonly dest?: string;
-        readonly format?: ShareExportFormat;
+        readonly format?: ClientShareFormat;
         readonly forceMode?: "file" | "directory";
         readonly workspaceId?: number;
         readonly workspace?: string;
+        readonly session?: string;
     },
 ): Promise<ShareDownloadResult> => {
     const rawDest = request.dest?.trim();
-    const format: ShareExportFormat =
+    const format: ClientShareFormat =
         request.format ??
         (rawDest !== undefined && rawDest.length > 0
-            ? (isSqliteDestination(rawDest) && request.forceMode !== "directory" ? "sqlite" : "digest-tar")
+            ? isSqliteDestination(rawDest) && request.forceMode !== "directory"
+                ? "sqlite"
+                : isAtifJsonDestination(rawDest) && request.forceMode !== "directory"
+                  ? "atif"
+                  : "digest-tar"
             : request.workspaceId !== undefined || (request.workspace !== undefined && request.workspace.length > 0)
               ? "digest-tar"
               : "sqlite");
 
     const mode: "file" | "directory" =
-        request.forceMode ??
-        (format === "sqlite"
+        format === "atif" || format === "sqlite"
             ? "file"
-            : rawDest !== undefined && rawDest.length > 0 && isTarArchiveDestination(rawDest)
-              ? "file"
-              : "directory");
+            : (request.forceMode ??
+              (rawDest !== undefined && rawDest.length > 0 && isTarArchiveDestination(rawDest)
+                  ? "file"
+                  : "directory"));
 
     let preResolvedPath: string | undefined;
     if (rawDest !== undefined && rawDest.length > 0) {
-        preResolvedPath = expandSharePath(rawDest, options);
+        const expanded = expandSharePath(rawDest, options);
+        if (format === "atif" && !isAtifJsonDestination(rawDest)) {
+            if (existsSync(expanded) && !statSync(expanded).isDirectory()) {
+                throw shareExistsError(`Share destination '${expanded}' already exists and is not a directory.`);
+            }
+            preResolvedPath = join(expanded, "trajectory.json");
+        } else {
+            preResolvedPath = expanded;
+        }
         assertTargetAvailable(preResolvedPath, mode);
     }
 
@@ -186,6 +218,9 @@ export const downloadShareToPath = async (
               : request.workspace !== undefined && request.workspace.length > 0
                 ? { workspace: request.workspace }
                 : {}),
+        ...(format === "atif" && request.session !== undefined && request.session.length > 0
+            ? { session: request.session }
+            : {}),
     });
 
     const res = await client.fetch(shareHref, { method: "GET" });
@@ -209,7 +244,12 @@ export const downloadShareToPath = async (
         const headerFilename = parseContentDispositionFilename(res.headers.get("content-disposition"));
         const stamp = formatShareTimestamp();
         if (mode === "file") {
-            const fallbackName = format === "sqlite" ? `plurnk-${stamp}.db` : `plurnk-${stamp}-digest.tar.gz`;
+            const fallbackName =
+                format === "sqlite"
+                    ? `plurnk-${stamp}.db`
+                    : format === "atif"
+                      ? "trajectory.json"
+                      : `plurnk-${stamp}-digest.tar.gz`;
             finalPath = resolve(options.cwd, headerFilename ?? fallbackName);
         } else {
             const dirBase =
@@ -250,13 +290,16 @@ export const downloadShareToPath = async (
         mode,
         ...(request.workspaceId !== undefined ? { workspaceId: request.workspaceId } : {}),
         ...(request.workspace !== undefined && request.workspace.length > 0 ? { workspace: request.workspace } : {}),
+        ...(format === "atif" && request.session !== undefined && request.session.length > 0
+            ? { session: request.session }
+            : {}),
     };
 };
 
-export const parseShareFormatOption = (rawFormat: string | undefined): ShareExportFormat | undefined => {
+export const parseShareFormatOption = (rawFormat: string | undefined): ClientShareFormat | undefined => {
     if (rawFormat === undefined) return undefined;
     const trimmed = rawFormat.trim();
-    if (trimmed === "sqlite" || trimmed === "digest-tar") {
+    if (trimmed === "sqlite" || trimmed === "digest-tar" || trimmed === "atif") {
         return trimmed;
     }
     throw new ClientCliError(
@@ -264,7 +307,7 @@ export const parseShareFormatOption = (rawFormat: string | undefined): ShareExpo
             type: "https://problems.plurnk.xyz/client/usage",
             title: "Invalid --format value",
             status: 400,
-            detail: `--format must be "sqlite" or "digest-tar" (got ${JSON.stringify(rawFormat)}).`,
+            detail: `--format must be "sqlite", "digest-tar", or "atif" (got ${JSON.stringify(rawFormat)}).`,
         },
         64,
     );
@@ -275,16 +318,20 @@ export const runCliShare = async (
         readonly dest?: string;
         readonly format?: string;
         readonly explicitWorkspace?: string;
+        readonly explicitSession?: string;
     },
     options: CliCommonOptions,
 ): Promise<number> => {
     const format = parseShareFormatOption(shareOptions.format);
     const explicitWorkspace = shareOptions.explicitWorkspace?.trim();
+    const explicitSession = shareOptions.explicitSession?.trim();
+    const trimmedDest = shareOptions.dest?.trim();
     const inferredSqlite =
         format === "sqlite" ||
-        (format === undefined &&
-            shareOptions.dest !== undefined &&
-            isSqliteDestination(shareOptions.dest.trim()));
+        (format === undefined && trimmedDest !== undefined && isSqliteDestination(trimmedDest));
+    const inferredAtif =
+        format === "atif" ||
+        (format === undefined && trimmedDest !== undefined && isAtifJsonDestination(trimmedDest));
 
     if (inferredSqlite && explicitWorkspace !== undefined && explicitWorkspace.length > 0) {
         throw new ClientCliError(
@@ -293,7 +340,19 @@ export const runCliShare = async (
                 title: "Incompatible share options",
                 status: 400,
                 detail:
-                    "--format sqlite exports the whole database and cannot be combined with --workspace; use --format digest-tar for workspace exports.",
+                    "--format sqlite exports the whole database and cannot be combined with --workspace; use --format digest-tar or --format atif for workspace exports.",
+            },
+            64,
+        );
+    }
+
+    if (!inferredAtif && explicitSession !== undefined && explicitSession.length > 0) {
+        throw new ClientCliError(
+            {
+                type: "https://problems.plurnk.xyz/client/usage",
+                title: "Incompatible share options",
+                status: 400,
+                detail: "--session is only supported with --format atif (or a .json trajectory destination).",
             },
             64,
         );
@@ -302,6 +361,9 @@ export const runCliShare = async (
     const effectiveWorkspace = inferredSqlite
         ? undefined
         : (explicitWorkspace !== undefined && explicitWorkspace.length > 0 ? explicitWorkspace : options.workspace);
+    const effectiveSession = inferredAtif
+        ? (explicitSession !== undefined && explicitSession.length > 0 ? explicitSession : options.sessionId)
+        : undefined;
 
     const client = new AcpClient({
         url: options.url,
@@ -314,6 +376,7 @@ export const runCliShare = async (
             ...(shareOptions.dest !== undefined ? { dest: shareOptions.dest } : {}),
             ...(format !== undefined ? { format } : {}),
             ...(effectiveWorkspace !== undefined ? { workspace: effectiveWorkspace } : {}),
+            ...(effectiveSession !== undefined ? { session: effectiveSession } : {}),
         });
         if (options.json) {
             process.stdout.write(
@@ -323,6 +386,7 @@ export const runCliShare = async (
                         ...(saved.mode === "directory" ? { folder: saved.path } : {}),
                         format: saved.format,
                         ...(saved.workspace !== undefined ? { workspace: saved.workspace } : {}),
+                        ...(saved.session !== undefined ? { session: saved.session } : {}),
                         unredacted: true,
                         notice: SHARE_UNREDACTED_NOTICE,
                     },

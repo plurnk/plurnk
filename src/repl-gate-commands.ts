@@ -12,6 +12,12 @@ import type {
     ElicitationGateController,
     PermissionGateController,
 } from "@plurnk/plurnk-acp/client";
+import {
+    coerceElicitationAnswer,
+    selectPendingGate,
+    type SelectPendingGateOptions,
+} from "@plurnk/plurnk-client-kit";
+import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession } from "./acp-session.ts";
 import {
@@ -50,34 +56,28 @@ export interface GateSlashContext {
     clearForceReviewNextRun(): void;
 }
 
-const resolveRequiredGate = (
+const resolveTargetGate = (
     streams: ClientStreams,
     pendingGates: Map<string, PendingGate>,
     cmdName: string,
-    usage: string,
     rawTarget: string | undefined,
+    options?: SelectPendingGateOptions,
 ): PendingGate | undefined => {
-    if (!rawTarget || !rawTarget.startsWith("@") || rawTarget.length < 2) {
+    try {
+        return selectPendingGate([...pendingGates.values()], rawTarget, cmdName, options);
+    } catch (err) {
+        if (isRecord(err) && isRecord(err.problem)) {
+            writeErrorJsonl(streams.stderr, err.problem);
+            return undefined;
+        }
         writeErrorJsonl(streams.stderr, {
             type: "https://problems.plurnk.xyz/client/usage",
-            title: "Missing gate identifier",
+            title: "Invalid gate target",
             status: 400,
-            detail: `usage: ${usage} (/${cmdName} requires @<id>; inspect pending gates with /review).`,
+            detail: err instanceof Error ? err.message : String(err),
         });
         return undefined;
     }
-    const id = rawTarget.slice(1);
-    const gate = pendingGates.get(id);
-    if (!gate) {
-        writeErrorJsonl(streams.stderr, {
-            type: "https://problems.plurnk.xyz/client/gate-not-found",
-            title: "Gate not found",
-            status: 404,
-            detail: `No pending gate with id @${id}.`,
-        });
-        return undefined;
-    }
-    return gate;
 };
 
 export const dispatchGateSlashCommand = async (
@@ -147,9 +147,10 @@ export const dispatchGateSlashCommand = async (
     }
 
     if (cmd === "approve" || cmd === "accept") {
-        const gate = resolveRequiredGate(streams, pendingGates, cmd, `/${cmd} @<id> [optionId]`, args[0]);
+        const hasAtTarget = args[0] !== undefined && args[0].startsWith("@");
+        const gate = resolveTargetGate(streams, pendingGates, cmd, hasAtTarget ? args[0] : undefined);
         if (!gate) return true;
-        const explicitOptionId = args[1];
+        const explicitOptionId = hasAtTarget ? args[1] : args[0];
         if (gate.kind === "permission") {
             const chosen =
                 (explicitOptionId
@@ -173,9 +174,10 @@ export const dispatchGateSlashCommand = async (
     }
 
     if (cmd === "reject") {
-        const gate = resolveRequiredGate(streams, pendingGates, cmd, "/reject @<id> [optionId]", args[0]);
+        const hasAtTarget = args[0] !== undefined && args[0].startsWith("@");
+        const gate = resolveTargetGate(streams, pendingGates, cmd, hasAtTarget ? args[0] : undefined);
         if (!gate) return true;
-        const explicitOptionId = args[1];
+        const explicitOptionId = hasAtTarget ? args[1] : args[0];
         if (gate.kind === "permission") {
             const chosen =
                 (explicitOptionId
@@ -198,7 +200,8 @@ export const dispatchGateSlashCommand = async (
     }
 
     if (cmd === "cancel") {
-        const gate = resolveRequiredGate(streams, pendingGates, cmd, "/cancel @<id>", args[0]);
+        const hasAtTarget = args[0] !== undefined && args[0].startsWith("@");
+        const gate = resolveTargetGate(streams, pendingGates, cmd, hasAtTarget ? args[0] : undefined);
         if (!gate) return true;
         if (gate.kind === "permission") {
             gate.resolveGate({ outcome: { outcome: "cancelled" } });
@@ -209,18 +212,14 @@ export const dispatchGateSlashCommand = async (
     }
 
     if (cmd === "edit") {
-        const gate = resolveRequiredGate(streams, pendingGates, cmd, "/edit @<id> <body...>", args[0]);
-        if (!gate) return true;
-        if (gate.kind !== "permission") {
-            writeErrorJsonl(streams.stderr, {
-                type: "https://problems.plurnk.xyz/client/gate-not-found",
-                title: "Gate not found",
-                status: 404,
-                detail: `Gate @${gate.id} is not a permission gate.`,
-            });
-            return true;
-        }
-        const afterTargetMatch = rawLine.match(/^\/\S+\s+\S+(?:\r?\n|[ \t])([\s\S]*)$/u);
+        const hasAtTarget = args[0] !== undefined && args[0].startsWith("@");
+        const gate = resolveTargetGate(streams, pendingGates, cmd, hasAtTarget ? args[0] : undefined, {
+            expectedKind: "permission",
+        });
+        if (!gate || gate.kind !== "permission") return true;
+        const afterTargetMatch = hasAtTarget
+            ? rawLine.match(/^\/\S+\s+\S+(?:\r?\n|[ \t])([\s\S]*)$/u)
+            : rawLine.match(/^\/\S+(?:\r?\n|[ \t])([\s\S]*)$/u);
         const editedBody = afterTargetMatch?.[1] ?? "";
         const allowOpt =
             gate.request.options.find(
@@ -236,31 +235,18 @@ export const dispatchGateSlashCommand = async (
     }
 
     if (cmd === "answer") {
-        const gate = resolveRequiredGate(streams, pendingGates, cmd, "/answer @<id> <json>", args[0]);
-        if (!gate) return true;
-        if (gate.kind !== "elicitation") {
-            writeErrorJsonl(streams.stderr, {
-                type: "https://problems.plurnk.xyz/client/gate-not-found",
-                title: "Gate not found",
-                status: 404,
-                detail: `Gate @${gate.id} is not an elicitation gate.`,
-            });
-            return true;
-        }
-        const afterTargetMatch = rawLine.match(/^\/\S+\s+\S+(?:\r?\n|[ \t])([\s\S]*)$/u);
+        const hasAtTarget = args[0] !== undefined && args[0].startsWith("@");
+        const gate = resolveTargetGate(streams, pendingGates, cmd, hasAtTarget ? args[0] : undefined, {
+            expectedKind: "elicitation",
+        });
+        if (!gate || gate.kind !== "elicitation") return true;
+        const afterTargetMatch = hasAtTarget
+            ? rawLine.match(/^\/\S+\s+\S+(?:\r?\n|[ \t])([\s\S]*)$/u)
+            : rawLine.match(/^\/\S+(?:\r?\n|[ \t])([\s\S]*)$/u);
         const rawPayload = (afterTargetMatch?.[1] ?? "").trim();
-        let content: Record<string, unknown> = {};
-        if (rawPayload.length > 0) {
-            try {
-                const parsed = JSON.parse(rawPayload) as unknown;
-                content =
-                    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-                        ? (parsed as Record<string, unknown>)
-                        : { answer: parsed };
-            } catch {
-                content = { answer: rawPayload };
-            }
-        }
+        const schema =
+            "requestedSchema" in gate.request ? gate.request.requestedSchema : undefined;
+        const content = coerceElicitationAnswer(rawPayload, schema);
         gate.resolveGate({
             action: "accept",
             content: content as Record<string, ElicitationContentValue>,

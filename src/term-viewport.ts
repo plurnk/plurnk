@@ -3,9 +3,12 @@
 
 import * as readline from "node:readline";
 import { PassThrough } from "node:stream";
-import { wrapTextWithAnsi, type Terminal } from "@earendil-works/pi-tui";
+import { wrapTextWithAnsi, type NativeClipboard, type Terminal } from "@earendil-works/pi-tui";
 import stringWidth from "string-width";
 import type { CliCommonOptions } from "./cli-connection.ts";
+import { detectDaemonVersionSkew } from "./cli-daemon-auth.ts";
+import { setDefaultLinkContext } from "./color.ts";
+import { consumeStartupProgramResumeToken } from "./dispatcher.ts";
 import { runReplSession, type ClientStreams } from "./repl-session.ts";
 import {
     formatModelRoute,
@@ -17,6 +20,7 @@ import TermSurface, {
     attention,
     bell,
     buildHeader,
+    colorEnabled,
     desktopNotification,
     formatComposerHint,
     ModelText,
@@ -26,6 +30,7 @@ import TermSurface, {
     renderOperationBlock,
     renderReasoning,
     windowTitle,
+    type ProgramStatus,
 } from "./term-surface.ts";
 import { attachViewportOutputListeners } from "./term-viewport-events.ts";
 import {
@@ -40,7 +45,12 @@ import {
 
 export { ALT_SHORTCUTS, altShortcut, backTabShortcut };
 
-const createLiveReasoningController = (surface: TermSurface | null) => {
+const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
+const createLiveReasoningController = (
+    surface: TermSurface | null,
+    onFirstReasoningChunk?: () => void,
+) => {
     const liveReasoningLines: string[] = [];
     let liveReasoningPending = "";
     let liveReasoningTurnEnded = false;
@@ -61,6 +71,7 @@ const createLiveReasoningController = (surface: TermSurface | null) => {
                 ? [...liveReasoningLines, trailing].slice(-3)
                 : liveReasoningLines.slice(-3);
         if (lines.length === 0) return;
+        surface.expandLiveForReasoning();
         const rendered = renderReasoning(lines.join("\n"));
         surface.setLive(rendered.length > 0 ? rendered : null);
     };
@@ -89,6 +100,8 @@ const createLiveReasoningController = (surface: TermSurface | null) => {
             ) {
                 return;
             }
+            onFirstReasoningChunk?.();
+            surface.expandLiveForReasoning();
             liveReasoningPending += cleanChunk;
             const maxLineCols = Math.max(20, surface.columns - 3);
             let advanced = false;
@@ -154,6 +167,7 @@ export const runTermViewport = async (
     options: CliCommonOptions,
     outerStreams?: Partial<Pick<ClientStreams, "stdin" | "stdout" | "stderr">> & {
         readonly terminal?: Terminal;
+        readonly clipboard?: NativeClipboard;
     },
 ): Promise<number> => {
     const replStdin = new PassThrough();
@@ -170,6 +184,9 @@ export const runTermViewport = async (
         outerStreams?.terminal !== undefined ||
         (outerStreams === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true);
     const surface = useSurface ? new TermSurface(outerStreams?.terminal) : null;
+    if (surface !== null) {
+        surface.setProgramResumeToken(consumeStartupProgramResumeToken(options.env));
+    }
 
     const presenter = new SessionPresenter({
         workspaceName: options.workspace ?? "default",
@@ -185,6 +202,8 @@ export const runTermViewport = async (
                   desktopNotification({
                       workspace: () => presenter.workspaceName,
                       session: () => presenter.sessionName,
+                      env: options.env,
+                      stream: termOut as { readonly isTTY?: boolean; write(chunk: string): unknown },
                   }),
               ]
             : []),
@@ -205,7 +224,19 @@ export const runTermViewport = async (
               })
             : null;
 
-    const reasoning = createLiveReasoningController(surface);
+    let brailleIdx = 0;
+    let ttftTimer: ReturnType<typeof setInterval> | null = null;
+    const stopTtftTimer = (): void => {
+        if (ttftTimer !== null) {
+            clearInterval(ttftTimer);
+            ttftTimer = null;
+        }
+    };
+
+    const reasoning = createLiveReasoningController(surface, () => {
+        state.ttftReceived = true;
+        stopTtftTimer();
+    });
 
     const state: TermViewportState = {
         options,
@@ -219,6 +250,10 @@ export const runTermViewport = async (
         initialPromptPrinted: false,
         initialWorkspaceConsumed: false,
         boundProjectRoot: options.projectRoot ?? options.cwd,
+        daemonVersion: null,
+        ttftReceived: false,
+        ...(outerStreams?.clipboard !== undefined ? { clipboardProvider: () => outerStreams.clipboard } : {}),
+        workspaceFilesFetcher: null,
         cachedModels: [],
         cachedEfforts: ["low", "medium", "high"],
         cachedPersonas: ["none"],
@@ -253,8 +288,80 @@ export const runTermViewport = async (
                 presenter.lifecycle === "parked" ||
                 presenter.lifecycle === "requires_action";
             surface.setLoopActive(isLoopActive);
+            const isWorkingOrQueued =
+                presenter.lifecycle === "running" || presenter.lifecycle === "queued";
+            const isBlockedOnUser =
+                state.focusedGateIds.length > 0 ||
+                state.activeLocalOAuth ||
+                presenter.lifecycle === "requires_action";
+            surface.setProgress(isWorkingOrQueued && !isBlockedOnUser);
+
+            const progStatus: ProgramStatus = isBlockedOnUser
+                ? {
+                      state: "blocked",
+                      kind: state.activeLocalOAuth
+                          ? "auth"
+                          : review?.currentGateKind === "question"
+                            ? "question"
+                            : "permission",
+                  }
+                : isWorkingOrQueued
+                  ? { state: "working" }
+                  : presenter.lifecycle === "failed" ||
+                      (presenter.lastLoopStatus !== null &&
+                          presenter.lastLoopStatus >= 400 &&
+                          presenter.lastLoopStatus !== 499)
+                    ? { state: "error" }
+                    : presenter.lastLoopStatus === 200
+                      ? { state: "done" }
+                      : { state: "idle" };
+            surface.setProgramStatus(progStatus);
+
+            const inTtftWindow =
+                isWorkingOrQueued &&
+                !isBlockedOnUser &&
+                !state.ttftReceived &&
+                options.env.TERM !== "dumb" &&
+                colorEnabled({ isTTY: true }, options.env);
+            if (inTtftWindow) {
+                if (ttftTimer === null) {
+                    ttftTimer = setInterval(() => {
+                        if (
+                            state.ttftReceived ||
+                            (presenter.lifecycle !== "running" && presenter.lifecycle !== "queued")
+                        ) {
+                            stopTtftTimer();
+                            return;
+                        }
+                        brailleIdx = (brailleIdx + 1) % BRAILLE_FRAMES.length;
+                        state.updateSurfaceStatus();
+                    }, 120);
+                    ttftTimer.unref();
+                }
+            } else {
+                stopTtftTimer();
+            }
+
             const activeLine = renderActiveLiveLine(presenter.activeLiveEntries, surface.columns);
-            surface.setLiveActivity(activeLine.length > 0 ? activeLine : null);
+            let phaseLine = activeLine;
+            if (phaseLine.length === 0 && isLoopActive) {
+                const glyph = inTtftWindow
+                    ? BRAILLE_FRAMES[brailleIdx]!
+                    : presenter.lifecycle === "parked"
+                      ? "💤"
+                      : "⌛︎";
+                const phaseLabel = isBlockedOnUser
+                    ? "awaiting review…"
+                    : presenter.lifecycle === "queued"
+                      ? "queued…"
+                      : presenter.lifecycle === "parked"
+                        ? "parked…"
+                        : presenter.doing?.phase === "working" && presenter.doing.op
+                          ? `${presenter.doing.op}${presenter.doing.target ? ` ${presenter.doing.target}` : ""}…`
+                          : "awaiting model…";
+                phaseLine = paint(`  ${glyph} ${phaseLabel}`, "dim");
+            }
+            surface.setLiveActivity(phaseLine.length > 0 ? phaseLine : null);
             const loopNum = presenter.loopSeq ?? 1;
             const turns = presenter.turns > 0 ? presenter.turns : state.currentTurns;
             const yoloLead = presenter.yolo || state.currentMode === "accept" ? "🔥 " : "";
@@ -277,6 +384,7 @@ export const runTermViewport = async (
                           mode: state.currentMode,
                           persona: state.currentPersona,
                           childModel: presenter.childModel,
+                          loopActive: isLoopActive,
                       }),
             );
         },
@@ -284,7 +392,9 @@ export const runTermViewport = async (
             if (surface === null || state.initialPromptPrinted) return;
             state.initialPromptPrinted = true;
             surface.start();
+            const skew = detectDaemonVersionSkew(state.daemonVersion, options);
             const header = buildHeader({
+                ...(skew !== null ? { versionNotice: skew.headerNotice } : {}),
                 workspaceName: presenter.workspaceName,
                 sessionName: presenter.sessionName,
                 modelSelector: presenter.model,
@@ -384,9 +494,14 @@ export const runTermViewport = async (
             onModelEffortsFetcher: (fetcher) => {
                 state.modelEffortsFetcher = fetcher;
             },
+            onWorkspaceFilesFetcher: (fetcher) => {
+                state.workspaceFilesFetcher = fetcher;
+            },
         });
     } finally {
+        stopTtftTimer();
         reasoning.clearTimer();
+        setDefaultLinkContext({});
         if (statusTicker !== null) {
             clearInterval(statusTicker);
         }

@@ -1,5 +1,12 @@
 # @plurnk/plurnk
 
+## 14.5.0
+
+### Minor Changes
+
+- **`plurnk render` & Harbor `ATIF-v1.7` `share --format=atif`:** Add offline `plurnk render [file] [--color=auto|always|never]` Markdown/Mermaid terminal rendering (`#367`, `#373`), and add `--format=atif` (plus `.json` destination auto-inference) across `plurnk share` and `/share` for zero-daemon Harbor `ATIF-v1.7` trajectory export (`#368`).
+- **v14 Client-Kit Parity, Shim Erasure, & Front-Door Polish:** Erase retired compatibility shims and align `@plurnk/plurnk-client-kit` v14 command parity (`#363`, `#364`, `#365`, `#366`, `#369`, `#370`, `#371`, `#372`), showcase *Practicing Plurnk* skill mounting and cover links in `README.md` (`#361`, `#362`), and retire hosted `.github/workflows/ci.yml` (`#374`).
+
 ## 14.4.0
 
 ### Minor Changes

@@ -22,28 +22,162 @@ else
     RUNTIME_HOME="${INSTALL_HOME#"$DESTDIR_ROOT"}"
     RUNTIME_BIN_DIR="${BIN_DIR#"$DESTDIR_ROOT"}"
 fi
-NODE_DIST_URL="${PLURNK_NODE_DIST_URL:-https://nodejs.org/dist/latest-v26.x}"
+NODE_DIST_URL_OVERRIDE="${PLURNK_NODE_DIST_URL:-}"
 NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-@plurnk/plurnk}"
 FORCE_ISOLATED="${PLURNK_ISOLATED_NODE:-0}"
 INSTALL_DESKTOP="${PLURNK_INSTALL_DESKTOP:-1}"
 INSTALL_SYSTEMD="${PLURNK_INSTALL_SYSTEMD:-1}"
 
+print_usage() {
+    cat <<'EOF'
+usage: install.sh [--version <X.Y.Z>] [--node-version <26.Y.Z>] [--uninstall]
+
+options:
+  --version <X.Y.Z>       Install exact @plurnk/plurnk SemVer release (env: PLURNK_VERSION)
+  --node-version <26.Y.Z> Download exact isolated Node.js >= 26 release (env: PLURNK_NODE_VERSION)
+  --uninstall             Remove installed binaries, runtime, manpages, completions, and desktop files
+  -h, --help              Print this help message and exit
+
+environment:
+  PLURNK_VERSION          Exact @plurnk/plurnk SemVer version to install
+  PLURNK_NODE_VERSION     Exact isolated Node.js SemVer version (>= 26.0.0)
+  PLURNK_NODE_SHA256      Expected 64-hex SHA-256 digest of the Node.js archive
+  PLURNK_INSTALL_LIBC     Override Linux libc detection (musl or glibc)
+  PLURNK_NODE_DIST_URL    Node.js distribution base URL
+  PLURNK_INSTALL_HOME     Installation root directory
+  PLURNK_BIN_DIR          Executable wrapper directory
+EOF
+}
+
 UNINSTALL_MODE=0
-for _arg in "$@"; do
-    case "$_arg" in
+HAS_VERSION_PIN=0
+RAW_VERSION=""
+HAS_NODE_VERSION_PIN=0
+RAW_NODE_VERSION=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --uninstall)
             UNINSTALL_MODE=1
+            shift
+            ;;
+        --version)
+            if [ "$#" -lt 2 ]; then
+                printf 'plurnk install: --version requires a SemVer value (X.Y.Z)\n' >&2
+                exit 64
+            fi
+            HAS_VERSION_PIN=1
+            RAW_VERSION="$2"
+            shift 2
+            ;;
+        --version=*)
+            HAS_VERSION_PIN=1
+            RAW_VERSION="${1#--version=}"
+            shift
+            ;;
+        --node-version)
+            if [ "$#" -lt 2 ]; then
+                printf 'plurnk install: --node-version requires a SemVer value (26.Y.Z)\n' >&2
+                exit 64
+            fi
+            HAS_NODE_VERSION_PIN=1
+            RAW_NODE_VERSION="$2"
+            shift 2
+            ;;
+        --node-version=*)
+            HAS_NODE_VERSION_PIN=1
+            RAW_NODE_VERSION="${1#--node-version=}"
+            shift
             ;;
         -h|--help)
-            printf 'usage: install.sh [--uninstall]\n'
+            print_usage
             exit 0
             ;;
         *)
-            printf 'plurnk install: unknown option: %s (usage: install.sh [--uninstall])\n' "$_arg" >&2
+            printf 'plurnk install: unknown option: %s (usage: install.sh [--version <X.Y.Z>] [--node-version <26.Y.Z>] [--uninstall])\n' "$1" >&2
             exit 64
             ;;
     esac
 done
+
+if [ "$HAS_VERSION_PIN" -eq 0 ] && [ -n "${PLURNK_VERSION:-}" ]; then
+    HAS_VERSION_PIN=1
+    RAW_VERSION="$PLURNK_VERSION"
+fi
+if [ "$HAS_NODE_VERSION_PIN" -eq 0 ] && [ -n "${PLURNK_NODE_VERSION:-}" ]; then
+    HAS_NODE_VERSION_PIN=1
+    RAW_NODE_VERSION="$PLURNK_NODE_VERSION"
+fi
+
+PINNED_VERSION=""
+PINNED_NODE_VERSION=""
+PINNED_NODE_SHA256=""
+LIBC_OVERRIDE="${PLURNK_INSTALL_LIBC:-}"
+
+if [ "$UNINSTALL_MODE" -eq 0 ]; then
+    if [ "$HAS_VERSION_PIN" -eq 1 ]; then
+        case "$RAW_VERSION" in
+            v*) PINNED_VERSION="${RAW_VERSION#v}" ;;
+            *)  PINNED_VERSION="$RAW_VERSION" ;;
+        esac
+        if ! printf '%s\n' "$PINNED_VERSION" | awk '
+            NR == 1 && $0 ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/ { ok = 1 }
+            NR > 1 { ok = 0 }
+            END { exit(ok ? 0 : 1) }
+        '; then
+            printf 'plurnk install: invalid --version / PLURNK_VERSION %s (expected clean SemVer X.Y.Z)\n' "$RAW_VERSION" >&2
+            exit 64
+        fi
+        NPM_PACKAGE="@plurnk/plurnk@${PINNED_VERSION}"
+    fi
+
+    if [ "$HAS_NODE_VERSION_PIN" -eq 1 ]; then
+        case "$RAW_NODE_VERSION" in
+            v*) PINNED_NODE_VERSION="${RAW_NODE_VERSION#v}" ;;
+            *)  PINNED_NODE_VERSION="$RAW_NODE_VERSION" ;;
+        esac
+        if ! printf '%s\n' "$PINNED_NODE_VERSION" | awk '
+            NR == 1 && $0 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ {
+                split($0, parts, ".")
+                if ((parts[1] + 0) >= 26) ok = 1
+            }
+            NR > 1 { ok = 0 }
+            END { exit(ok ? 0 : 1) }
+        '; then
+            printf 'plurnk install: invalid --node-version / PLURNK_NODE_VERSION %s (expected X.Y.Z with major >= 26)\n' "$RAW_NODE_VERSION" >&2
+            exit 64
+        fi
+    fi
+
+    if [ -n "${PLURNK_NODE_SHA256:-}" ]; then
+        if ! PINNED_NODE_SHA256="$(printf '%s\n' "$PLURNK_NODE_SHA256" | awk '
+            NR == 1 && $0 ~ /^[0-9A-Fa-f]{64}$/ { ok = 1; out = tolower($0) }
+            NR > 1 { ok = 0 }
+            END { if (ok) print out; else exit 1 }
+        ')"; then
+            printf 'plurnk install: invalid PLURNK_NODE_SHA256 (expected 64-character hex SHA-256 digest)\n' >&2
+            exit 64
+        fi
+    fi
+
+    if [ -n "$LIBC_OVERRIDE" ]; then
+        case "$LIBC_OVERRIDE" in
+            musl|glibc) ;;
+            *)
+                printf 'plurnk install: invalid PLURNK_INSTALL_LIBC: %s (expected musl or glibc)\n' "$LIBC_OVERRIDE" >&2
+                exit 64
+                ;;
+        esac
+    fi
+fi
+
+if [ -n "$NODE_DIST_URL_OVERRIDE" ]; then
+    NODE_DIST_URL="$NODE_DIST_URL_OVERRIDE"
+elif [ -n "$PINNED_NODE_VERSION" ]; then
+    NODE_DIST_URL="https://nodejs.org/dist/v${PINNED_NODE_VERSION}"
+else
+    NODE_DIST_URL="https://nodejs.org/dist/latest-v26.x"
+fi
 
 STAGE_DIR=""
 cleanup() {
@@ -180,13 +314,24 @@ if [ "$UNINSTALL_MODE" -eq 1 ]; then
 fi
 
 ISOLATED=1
-if [ "$FORCE_ISOLATED" != "1" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+if [ "$FORCE_ISOLATED" != "1" ] && [ -z "$PINNED_NODE_VERSION" ] && [ -z "$PINNED_NODE_SHA256" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
     NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || printf '0')"
     case "$NODE_MAJOR" in
         ''|*[!0-9]*) NODE_MAJOR=0 ;;
     esac
     if [ "$NODE_MAJOR" -ge 26 ]; then
         ISOLATED=0
+    fi
+fi
+
+LIBC_SUFFIX=""
+if [ "$OS" = "linux" ]; then
+    if [ "$LIBC_OVERRIDE" = "musl" ]; then
+        LIBC_SUFFIX="-musl"
+    elif [ "$LIBC_OVERRIDE" = "glibc" ]; then
+        LIBC_SUFFIX=""
+    elif [ -f /etc/alpine-release ] || { ldd --version 2>&1 || true; } | grep -qi musl; then
+        LIBC_SUFFIX="-musl"
     fi
 fi
 
@@ -207,26 +352,47 @@ if [ "$ISOLATED" -eq 1 ]; then
     DIST_BASE="${NODE_DIST_URL%/}"
     fetch_url "$DIST_BASE/SHASUMS256.txt" "$STAGE_DIR/SHASUMS256.txt"
 
-    MATCH_LINE="$(awk -v os="$OS" -v arch="$ARCH" '
-        $2 ~ ("^\\*?node-v26\\.[0-9]+\\.[0-9]+-" os "-" arch "\\.tar\\.gz$") {
-            sub(/^\*/, "", $2)
-            print tolower($1) " " $2
-            exit
+    MATCH_LINE="$(awk -v os="$OS" -v arch="$ARCH" -v libc="$LIBC_SUFFIX" -v ver="$PINNED_NODE_VERSION" '
+        NF >= 2 {
+            file = $2
+            sub(/^\*/, "", file)
+            if (ver != "") {
+                if (file == ("node-v" ver "-" os "-" arch libc ".tar.gz")) {
+                    print tolower($1) " " file
+                    exit
+                }
+            } else if (file ~ ("^node-v26\\.[0-9]+\\.[0-9]+-" os "-" arch libc "\\.tar\\.gz$")) {
+                print tolower($1) " " file
+                exit
+            }
         }
     ' "$STAGE_DIR/SHASUMS256.txt")"
 
     if [ -z "$MATCH_LINE" ]; then
-        printf 'plurnk install: could not find node-v26.*-%s-%s.tar.gz in %s/SHASUMS256.txt\n' "$OS" "$ARCH" "$DIST_BASE" >&2
+        if [ -n "$PINNED_NODE_VERSION" ]; then
+            printf 'plurnk install: could not find node-v%s-%s-%s%s.tar.gz in %s/SHASUMS256.txt\n' "$PINNED_NODE_VERSION" "$OS" "$ARCH" "$LIBC_SUFFIX" "$DIST_BASE" >&2
+        else
+            printf 'plurnk install: could not find node-v26.*-%s-%s%s.tar.gz in %s/SHASUMS256.txt\n' "$OS" "$ARCH" "$LIBC_SUFFIX" "$DIST_BASE" >&2
+        fi
         exit 1
     fi
 
     EXPECTED_SHA="${MATCH_LINE%% *}"
     ARCHIVE_NAME="${MATCH_LINE#* }"
+    if [ -n "$PINNED_NODE_SHA256" ] && [ "$EXPECTED_SHA" != "$PINNED_NODE_SHA256" ]; then
+        printf 'plurnk install: SHA-256 verification failed for %s in SHASUMS256.txt (pinned PLURNK_NODE_SHA256 %s, listed %s)\n' "$ARCHIVE_NAME" "$PINNED_NODE_SHA256" "$EXPECTED_SHA" >&2
+        exit 1
+    fi
+
     fetch_url "$DIST_BASE/$ARCHIVE_NAME" "$STAGE_DIR/$ARCHIVE_NAME"
 
     ACTUAL_SHA="$(sha256_file "$STAGE_DIR/$ARCHIVE_NAME")"
     if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
         printf 'plurnk install: SHA-256 verification failed for %s (expected %s, got %s)\n' "$ARCHIVE_NAME" "$EXPECTED_SHA" "$ACTUAL_SHA" >&2
+        exit 1
+    fi
+    if [ -n "$PINNED_NODE_SHA256" ] && [ "$ACTUAL_SHA" != "$PINNED_NODE_SHA256" ]; then
+        printf 'plurnk install: SHA-256 verification failed for %s (pinned PLURNK_NODE_SHA256 %s, got %s)\n' "$ARCHIVE_NAME" "$PINNED_NODE_SHA256" "$ACTUAL_SHA" >&2
         exit 1
     fi
 

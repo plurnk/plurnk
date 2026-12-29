@@ -27,7 +27,9 @@ import {
     formatProposalDiffPreview,
     matchesRuntimeAcceptance,
     openCliSession,
+    runCliDaemon,
     runCliPrompt,
+    runCliWeb,
     type CliCommonOptions,
 } from "./cli-runner.ts";
 import { runReplSession } from "./repl-session.ts";
@@ -1702,7 +1704,7 @@ test("{§cli-sessions-topology} {§cli-term-mode}: interactive /fork <name> pass
     }
 });
 
-test("{§cli-invocation} {§cli-subcommands} {§cli-conformance}: ensureDaemonConnected rejects PLURNK_PORT=0 autostart with 64 port-unshareable, polls 503 service-starting without duplicate spawns, and install-sandbox packs outside repo root", async () => {
+test("{§cli-invocation} {§cli-subcommands} {§cli-conformance}: daemon start rejects PLURNK_PORT=0 with 64 port-unshareable, plurnk web refuses ephemeral autostart, 503 service-starting polls without duplicate spawns, and install-sandbox packs outside repo root", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-conn-sandbox-test-"));
     try {
         const markerPath = path.join(tmp, "spawned.txt");
@@ -1738,7 +1740,7 @@ test("{§cli-invocation} {§cli-subcommands} {§cli-conformance}: ensureDaemonCo
             ...overrides,
         });
 
-        // 1. Missing serviceBin on port 0 exits 127 not-installed; installed serviceBin on port 0 exits 64 port-unshareable
+        // 1. Missing serviceBin on port 0 exits 127 not-installed; persistent daemon start on port 0 exits 64 port-unshareable; plurnk web refuses ephemeral autostart
         const missingClient = new AcpClient({ url: "http://127.0.0.1:0/acp", token: "t" });
         await assert.rejects(
             () => ensureDaemonConnected(missingClient, baseOpts({ serviceBin: path.join(tmp, "missing-service.mjs") })),
@@ -1753,9 +1755,8 @@ test("{§cli-invocation} {§cli-subcommands} {§cli-conformance}: ensureDaemonCo
         );
         missingClient.close();
 
-        const portZeroClient = new AcpClient({ url: "http://127.0.0.1:0/acp", token: "t" });
         await assert.rejects(
-            () => ensureDaemonConnected(portZeroClient, baseOpts({})),
+            () => runCliDaemon(["start"], baseOpts({})),
             (err: unknown) => {
                 assert.equal((err as { exitCode?: number }).exitCode, 64);
                 assert.equal(
@@ -1765,7 +1766,17 @@ test("{§cli-invocation} {§cli-subcommands} {§cli-conformance}: ensureDaemonCo
                 return true;
             },
         );
-        portZeroClient.close();
+        await assert.rejects(
+            () => runCliWeb({ printUrl: true }, baseOpts({})),
+            (err: unknown) => {
+                assert.equal((err as { exitCode?: number }).exitCode, 1);
+                assert.equal(
+                    (err as { problem?: { type?: string } }).problem?.type,
+                    "https://problems.plurnk.xyz/client/connection/refused",
+                );
+                return true;
+            },
+        );
         assert.equal(fs.existsSync(markerPath), false);
 
         // 2. 503 service-starting polls until ready for BOTH !autostart and autostart without spawning a duplicate daemon

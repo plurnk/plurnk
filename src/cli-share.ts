@@ -10,7 +10,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { isRecord } from "@plurnk/plurnk-contracts";
 import { extractTarGzStream, type ShareExportFormat } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
-import { ClientCliError, ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
+import { ClientCliError, closeClient, ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
 
 export const SHARE_UNREDACTED_NOTICE =
     "share: this holds what the models saw and wrote, unredacted; review it before sending.";
@@ -400,6 +400,6 @@ export const runCliShare = async (
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };

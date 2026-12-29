@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { AcpClient } from "./acp-client.ts";
-import { ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
+import { closeClient, ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
 
 const LINUX_APP_BROWSERS = [
     "chromium",
@@ -129,9 +129,9 @@ export const runCliWeb = async (
         env: options.env,
     });
     try {
-        await ensureDaemonConnected(client, options);
+        await ensureDaemonConnected(client, options, { allowEphemeral: false });
     } finally {
-        client.close();
+        await closeClient(client);
     }
 
     const webUrl = resolveWebUrl(options);

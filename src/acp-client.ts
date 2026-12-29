@@ -119,9 +119,10 @@ export {
 };
 
 export class AcpClient {
-    readonly #url: string;
-    readonly #fetchImpl: typeof globalThis.fetch;
-    readonly #useUnixSocket: boolean;
+    #url: string;
+    #socketPath: string | null;
+    #fetchImpl: typeof globalThis.fetch;
+    #useUnixSocket: boolean;
     readonly #credential: Credential | null;
     readonly #cookieStore: AcpCookieStore;
     readonly #staticHeaders: Record<string, string>;
@@ -132,6 +133,8 @@ export class AcpClient {
     #hasConnected = false;
     #explicitlyClosed = false;
     #reconnectPromise: Promise<ClientConnection> | null = null;
+    readonly #closeHooks: Array<() => Promise<void> | void> = [];
+    #closeCleanupPromise: Promise<void> | null = null;
     readonly #boundSessions = new Map<string, BoundSessionEntry>();
     readonly #updateListeners = new Set<SessionUpdateHandler>();
     readonly #authStatusListeners = new Set<AuthStatusUpdateHandler>();
@@ -152,8 +155,9 @@ export class AcpClient {
             options.socketPath?.trim() ??
             (explicitRemoteAcpUrl ? "" : (options.env?.PLURNK_SOCKET?.trim() ?? ""));
         this.#url = normalizeAcpUrl(unixUrl !== null ? `${unixUrl.origin}${unixUrl.path}` : options.url);
-        this.#useUnixSocket = resolvedSocketPath.length > 0;
-        this.#fetchImpl = this.#useUnixSocket ? createUnixSocketFetch(resolvedSocketPath) : globalThis.fetch;
+        this.#socketPath = resolvedSocketPath.length > 0 ? resolvedSocketPath : null;
+        this.#useUnixSocket = this.#socketPath !== null;
+        this.#fetchImpl = this.#useUnixSocket ? createUnixSocketFetch(this.#socketPath!) : globalThis.fetch;
         this.#credential = options.credential ?? (options.token ? null : new Credential(options.env));
         this.#cookieStore = new MemoryAcpCookieStore();
         this.#staticHeaders = {
@@ -185,6 +189,27 @@ export class AcpClient {
 
     get url(): string {
         return this.#url;
+    }
+
+    get socketPath(): string | null {
+        return this.#socketPath;
+    }
+
+    setUrl(url: string, socketPath?: string): void {
+        if (this.#connection !== null) {
+            this.disconnect();
+        }
+        const unixUrl = parseUnixSocketUrl(url);
+        const resolvedSocketPath = unixUrl?.socketPath ?? socketPath?.trim() ?? "";
+        this.#url = normalizeAcpUrl(unixUrl !== null ? `${unixUrl.origin}${unixUrl.path}` : url);
+        this.#socketPath = resolvedSocketPath.length > 0 ? resolvedSocketPath : null;
+        this.#useUnixSocket = this.#socketPath !== null;
+        this.#fetchImpl = this.#useUnixSocket ? createUnixSocketFetch(this.#socketPath!) : globalThis.fetch;
+        this.#explicitlyClosed = false;
+    }
+
+    onClose(hook: () => Promise<void> | void): void {
+        this.#closeHooks.push(hook);
     }
 
     get wsUrl(): string {
@@ -770,7 +795,7 @@ export class AcpClient {
         );
     }
 
-    close(): void {
+    disconnect(): void {
         this.#explicitlyClosed = true;
         this.#hasConnected = false;
         this.#boundSessions.clear();
@@ -778,6 +803,30 @@ export class AcpClient {
             this.#connection.close();
             this.#connection = null;
             this.#initResponse = null;
+        }
+    }
+
+    #startCloseCleanup(): Promise<void> {
+        if (this.#closeCleanupPromise === null) {
+            const hooks = this.#closeHooks.splice(0);
+            this.#closeCleanupPromise = (async () => {
+                for (const hook of hooks) {
+                    await hook();
+                }
+            })();
+        }
+        return this.#closeCleanupPromise;
+    }
+
+    async closeAsync(): Promise<void> {
+        this.disconnect();
+        await this.#startCloseCleanup();
+    }
+
+    close(): void {
+        this.disconnect();
+        if (this.#closeHooks.length > 0 || this.#closeCleanupPromise !== null) {
+            void this.#startCloseCleanup().catch(() => undefined);
         }
     }
 }

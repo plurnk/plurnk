@@ -6,6 +6,8 @@ import { AcpClient } from "./acp-client.ts";
 import { contentBlockToText, type AcpSession } from "./acp-session.ts";
 import {
     assertSessionAuthority,
+    ClientCliError,
+    closeClient,
     ensureDaemonConnected,
     type CliCommonOptions,
 } from "./cli-connection.ts";
@@ -376,28 +378,12 @@ export const runReplSession = async (
         let session = await bindSession(options.workspace, state.currentSessionName, { initial: true });
         streams.stdout.write(`workspace: ${state.currentWorkspace}\n`);
 
-        const exitCode = await runReplInputLoop({
-            state,
-            client,
-            hasCustomEventsStream: customStreams?.events !== undefined,
-            getSession: () => session,
-            setSession: (next) => {
-                session = next;
-            },
-            bindSession,
-            adoptForkedSession: (forked, requestedName) =>
-                adoptForkedReplSession(
-                    state,
-                    client,
-                    handleSessionUpdate,
-                    emitSessionBound,
-                    forked,
-                    requestedName,
-                ),
-            emitSessionBound: (targetSession) => emitSessionBound(targetSession),
-            flushReasoningNewline,
-        });
-        if (options.shareFolder !== undefined && options.shareFolder.length > 0) {
+        let shareAttempted = false;
+        const exportSessionShare = async (bestEffort: boolean): Promise<void> => {
+            if (shareAttempted || options.shareFolder === undefined || options.shareFolder.length === 0) {
+                return;
+            }
+            shareAttempted = true;
             const scope = resolveSessionShareScope({
                 sessionId: session.sessionId,
                 sessionMeta: session.meta,
@@ -407,20 +393,63 @@ export const runReplSession = async (
             const postRunFormat =
                 options.shareFormat ??
                 (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
-            await downloadShareToPath(client, options, {
-                dest: options.shareFolder,
-                format: postRunFormat,
-                ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
-                ...scope,
+            try {
+                await downloadShareToPath(client, options, {
+                    dest: options.shareFolder,
+                    format: postRunFormat,
+                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
+                    ...scope,
+                });
+            } catch (shareErr) {
+                if (!bestEffort) {
+                    throw shareErr;
+                }
+                const shareProblem =
+                    shareErr instanceof ClientCliError
+                        ? shareErr.problem
+                        : {
+                              type: "https://problems.plurnk.xyz/client/share-failed",
+                              title: "Share export failed",
+                              status: 500,
+                              detail: shareErr instanceof Error ? shareErr.message : String(shareErr),
+                          };
+                writeErrorJsonl(streams.stderr, shareProblem);
+            }
+        };
+
+        try {
+            const exitCode = await runReplInputLoop({
+                state,
+                client,
+                hasCustomEventsStream: customStreams?.events !== undefined,
+                getSession: () => session,
+                setSession: (next) => {
+                    session = next;
+                },
+                bindSession,
+                adoptForkedSession: (forked, requestedName) =>
+                    adoptForkedReplSession(
+                        state,
+                        client,
+                        handleSessionUpdate,
+                        emitSessionBound,
+                        forked,
+                        requestedName,
+                    ),
+                emitSessionBound: (targetSession) => emitSessionBound(targetSession),
+                flushReasoningNewline,
             });
+            await exportSessionShare(false);
+            return exitCode;
+        } finally {
+            await exportSessionShare(true);
         }
-        return exitCode;
     } finally {
         setThemeMode(prevThemeOverride);
         state.activeSession?.dispose();
         if (streams.stdin === process.stdin) {
             process.stdin.pause();
         }
-        client.close();
+        await closeClient(client);
     }
 };

@@ -1,7 +1,7 @@
 // CLI daemon passthrough, catalog `update`, and OIDC `login`/`logout` subcommands
 // ({§cli-subcommands}, {§cli-problems-and-notices}).
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -10,8 +10,10 @@ import { isLoopbackHost, isRecord } from "@plurnk/plurnk-contracts";
 import { AcpClient } from "./acp-client.ts";
 import {
     ClientCliError,
+    closeClient,
     ensureDaemonConnected,
     resolveServiceCommand,
+    startPersistentDaemon,
     type CliCommonOptions,
 } from "./cli-connection.ts";
 import { readVersion } from "./cli-options.ts";
@@ -105,6 +107,24 @@ export const detectDaemonVersionSkew = (
     return null;
 };
 
+const probeOfflineServiceVersion = (options: Pick<CliCommonOptions, "serviceBin" | "env" | "daemonTimeoutMs">): string | null => {
+    const fromManifest = readInstalledServiceVersion(options.serviceBin);
+    if (fromManifest !== null) return fromManifest;
+    const cmd = resolveServiceCommand(options.serviceBin, ["--version"]);
+    try {
+        const out = execFileSync(cmd.file, cmd.args, {
+            encoding: "utf8",
+            env: { ...process.env, ...options.env },
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: options.daemonTimeoutMs,
+        }).trim();
+        const verMatch = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/u.exec(out);
+        return verMatch !== null ? verMatch[1]! : null;
+    } catch {
+        return null;
+    }
+};
+
 export const runCliVersion = async (options: CliCommonOptions): Promise<number> => {
     const clientVersion = readVersion();
     const client = new AcpClient({
@@ -113,7 +133,46 @@ export const runCliVersion = async (options: CliCommonOptions): Promise<number> 
         env: options.env,
     });
     try {
-        await ensureDaemonConnected(client, options);
+        try {
+            await ensureDaemonConnected(client, options, { allowEphemeral: false });
+        } catch (err) {
+            if (
+                err instanceof ClientCliError &&
+                err.problem.type === "https://problems.plurnk.xyz/client/connection/refused"
+            ) {
+                const offlineVersion = probeOfflineServiceVersion(options);
+                if (options.json) {
+                    process.stdout.write(
+                        `${JSON.stringify(
+                            {
+                                client: { name: "@plurnk/plurnk", version: clientVersion },
+                                daemon: {
+                                    name: "@plurnk/plurnk-service",
+                                    version: offlineVersion,
+                                    protocolVersion: null,
+                                    running: false,
+                                },
+                            },
+                            null,
+                            2,
+                        )}\n`,
+                    );
+                } else {
+                    const daemonLabel =
+                        offlineVersion !== null ? `${offlineVersion} (not running)` : "not running";
+                    process.stdout.write(
+                        `${formatVersionReport({
+                            clientName: "@plurnk/plurnk",
+                            clientVersion,
+                            daemonName: "@plurnk/plurnk-service",
+                            daemonVersion: daemonLabel,
+                        })}\n`,
+                    );
+                }
+                return 0;
+            }
+            throw err;
+        }
         const init = client.initializeResponse;
         const daemonName = init?.info?.name ?? "@plurnk/plurnk-service";
         const daemonVersion = init?.info?.version ?? null;
@@ -148,7 +207,7 @@ export const runCliVersion = async (options: CliCommonOptions): Promise<number> 
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -182,7 +241,7 @@ export const runCliUpdate = async (options: CliCommonOptions): Promise<number> =
         }
         return 0;
     } finally {
-        client.close();
+        await closeClient(client);
     }
 };
 
@@ -232,7 +291,7 @@ export const runCliLogout = async (options: CliCommonOptions): Promise<number> =
     } catch {
         // best-effort ACP logout before local grant revocation
     } finally {
-        client.close();
+        await closeClient(client);
     }
     const { revoked, origin } = await options.credential.logout(options.url);
     if (options.json) {
@@ -285,8 +344,28 @@ export const runCliDaemon = async (
     options: CliCommonOptions,
 ): Promise<number> => {
     const sub = daemonArgs[0];
+    const effectiveJson = options.json || daemonArgs.slice(1).includes("--json");
+    if (sub === "start") {
+        const rest = daemonArgs.slice(1).filter((a) => a !== "--json");
+        if (rest.includes("--foreground")) {
+            const forwardArgs = ["start", ...rest.filter((a) => a !== "--foreground")];
+            return await spawnServiceForeground(forwardArgs, options);
+        }
+        const status = await startPersistentDaemon(options, rest);
+        if (effectiveJson) {
+            process.stdout.write(`${JSON.stringify({ status, url: options.url }, null, 2)}\n`);
+        } else {
+            process.stdout.write(
+                status === "already_running"
+                    ? `daemon: already running (${options.url})\n`
+                    : `daemon: started (${options.url})\n`,
+            );
+        }
+        return 0;
+    }
     if (sub === "restart") {
-        if (daemonArgs.length > 1) {
+        const rest = daemonArgs.slice(1).filter((a) => a !== "--json");
+        if (rest.length > 0) {
             throw new ClientCliError(
                 {
                     type: "https://problems.plurnk.xyz/client/usage",
@@ -299,17 +378,8 @@ export const runCliDaemon = async (
         }
         const stopCode = await spawnServiceForeground(["stop"], options);
         if (stopCode !== 0) return stopCode;
-        const client = new AcpClient({
-            url: options.url,
-            credential: options.credential,
-            env: options.env,
-        });
-        try {
-            await ensureDaemonConnected(client, { ...options, autostart: true });
-        } finally {
-            client.close();
-        }
-        if (options.json) {
+        await startPersistentDaemon(options);
+        if (effectiveJson) {
             process.stdout.write(`${JSON.stringify({ status: "restarted", url: options.url }, null, 2)}\n`);
         } else {
             process.stdout.write(`daemon: restarted (${options.url})\n`);

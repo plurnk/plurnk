@@ -115,7 +115,7 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk login [--json]
        plurnk logout [--json]
 
-Connects to plurnk-service at its configured address, starting the installed service there when nothing listens; it keeps running after this client (plurnk daemon stop ends it). Run a single prompt one-shot (positional args, piped stdin, or both — positionals come first, stdin is appended after a blank line). With no positionals and a TTY stdin, enters the scrollback-native interactive terminal. Read-only subcommands (models / workspace list / log read / read <coord>) inspect daemon state without running a loop.
+Connects to plurnk-service at its configured address; when nothing listens locally, runs an ephemeral private-socket service for this invocation and shuts it down on exit (use plurnk daemon start or OS supervision for a persistent shared daemon). Run a single prompt one-shot (positional args, piped stdin, or both — positionals come first, stdin is appended after a blank line). With no positionals and a TTY stdin, enters the scrollback-native interactive terminal. Read-only subcommands (models / workspace list / log read / read <coord>) inspect daemon state without running a loop.
 
 env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.env
      < $XDG_CONFIG_HOME/plurnk/.env.local < repeated --env-file flags (last wins) < shell):
@@ -128,9 +128,11 @@ env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.en
   PLURNK_ACP_URL       the whole URL instead, when the daemon is reached through a
                         remote ACP portal.
   PLURNK_CLIENT_AUTOSTART
-                        1 (default): start the installed service on local
-                        connection refusal and leave it running. 0: attach only.
-                        Explicit ACP URLs and remote hosts are always attach-only.
+                        1 (default): run an ephemeral private-socket service for
+                        this command when nothing listens locally and shut it down
+                        on exit; plurnk daemon start or OS supervision runs a
+                        persistent shared daemon. 0: attach only. Explicit ACP URLs,
+                        remote hosts, and plurnk web are always attach-only.
 
 options:
   -h, --help              print this message and exit
@@ -178,8 +180,8 @@ options:
                           comma-separated variable names or trailing-* prefix globs
                           removed from what --env-inherit carries. Overrides
                           PLURNK_CLIENT_ENV_EXCLUDE.
-      --autostart <0|1>   start the installed service when nothing listens at the
-                          configured address (1), or require attachment (0).
+      --autostart <0|1>   run an ephemeral private-socket service when nothing
+                          listens locally (1), or require attachment (0).
       --daemon-timeout-ms <n> positive connection/startup deadline in milliseconds.
       --oauth-timeout-ms <n> positive browser OAuth callback deadline in milliseconds.
       --cancel-grace-ms <n> positive grace after cancellation before hanging up on the run, in milliseconds.
@@ -260,7 +262,7 @@ options:
 subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, backup, config, ...)
   acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
-  web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
+  web [--app|--print-url] attach to the running daemon and open the web interface (or print its URL)
   share [<dest>]          download a consistent SQLite snapshot, unredacted digest, or Harbor ATIF-v1.7 trajectory over GET /share
   version                 show the client and connected daemon versions
   update                  update the model catalog and show how to update Plurnk packages

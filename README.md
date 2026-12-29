@@ -27,14 +27,14 @@ connect to on port 1066. Exactly how you deploy the daemon is up to you.
 
 ```sh
 npm install -g --ignore-scripts @plurnk/plurnk
-plurnk # starts the background daemon on first launch
+plurnk # runs immediately; use 'plurnk daemon start' for a persistent shared daemon
 ```
 
 ### Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
-plurnk # starts the background daemon on first launch
+plurnk # runs immediately; use 'plurnk daemon start' for a persistent shared daemon
 
 # Reproducible version + Node.js SHA-256 pinned install (glibc and Alpine/musl):
 curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | \

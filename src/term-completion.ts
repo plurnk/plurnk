@@ -2,14 +2,12 @@
 
 import { readdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
+import { fuzzyFilter, type AutocompleteItem, type AutocompleteProvider } from "@earendil-works/pi-tui";
 import {
+    completeInteractiveCommand,
     longestCommonPrefix as contractsLongestCommonPrefix,
+    PLURNK_BUILTIN_TOOLS,
 } from "@plurnk/plurnk-client-kit";
-import {
-    BUILTIN_VM_TOOLS,
-    completeInteractiveCommandCompat,
-} from "./client-kit-bridge.ts";
 
 export const longestCommonPrefix = contractsLongestCommonPrefix;
 
@@ -52,7 +50,7 @@ export const dslOpPartial = (line: string): DslOpPartial | null => {
 export const completeOps = ({ prefix, typed }: DslOpPartial): [string[], string] => {
     const lower = typed.toLowerCase();
     return [
-        BUILTIN_VM_TOOLS
+        PLURNK_BUILTIN_TOOLS
             .filter((operation) => operation.startsWith(lower))
             .map((operation) => `${prefix}${operation}`),
         `${prefix}${typed}`,
@@ -154,6 +152,7 @@ const namespace = (
 export interface CompletionContext {
     readonly cwd: string;
     readonly getProjectRoot: () => string | null;
+    readonly searchWorkspaceFiles?: (query: string) => Promise<readonly string[]>;
     readonly getModels?: () => readonly string[];
     readonly getProviderModels?: (provider: string) => Promise<readonly string[]>;
     readonly searchModels?: (query: string) => Promise<readonly string[]>;
@@ -267,6 +266,37 @@ export const completeInput = async (
 
     const partial = pathPartial(line);
     if (partial !== null) {
+        if (partial.kind === "reference" && ctx.searchWorkspaceFiles !== undefined) {
+            const remoteCandidates = await ctx.searchWorkspaceFiles(partial.partial);
+            if (remoteCandidates.length > 0) {
+                const ranked =
+                    partial.partial.length > 0
+                        ? fuzzyFilter([...remoteCandidates], partial.partial, (item) => item)
+                        : [...remoteCandidates];
+                if (ranked.length > 0) {
+                    const allSharePrefix =
+                        partial.partial.length > 0 && ranked.every((item) => item.startsWith(partial.partial));
+                    const lcp = allSharePrefix ? longestCommonPrefix(ranked) : "";
+                    const hasStrictLcp = allSharePrefix && ranked.length > 1 && lcp.length > partial.partial.length;
+                    if (options?.force && hasStrictLcp) {
+                        return {
+                            suggestions: [makeSuggestion(lcp, undefined, lcp)],
+                            prefix: partial.partial,
+                        };
+                    }
+                    return {
+                        suggestions: ranked.map((value, idx) =>
+                            makeSuggestion(
+                                value,
+                                undefined,
+                                idx === 0 && hasStrictLcp && value !== lcp ? lcp : undefined,
+                            ),
+                        ),
+                        prefix: partial.partial,
+                    };
+                }
+            }
+        }
         const [values, prefix] = await completeAddressPath(partial, ctx.cwd, ctx.getProjectRoot());
         return namespace(values, prefix, () => undefined, options);
     }
@@ -356,7 +386,7 @@ export const completeInput = async (
         description: adv.description,
     }));
 
-    const contractResult = completeInteractiveCommandCompat(normalizedLine, {
+    const contractResult = completeInteractiveCommand(normalizedLine, {
         surface: "term",
         projectRoot: ctx.getProjectRoot(),
         models: ctx.getModels?.() ?? [],

@@ -284,11 +284,11 @@ test("{§cli-inline-review} {§cli-term-mode}: dispatchGateSlashCommand and inte
         clearForceReviewNextRun: () => {},
     };
 
-    // Empty /review, missing @id, unknown @id
+    // Empty /review, 0-pending bare /approve, unknown @id
     await dispatchGateSlashCommand("review", [], "/review", gateCtx);
     assert.match(outBuf, /review: none/u);
     await dispatchGateSlashCommand("approve", [], "/approve", gateCtx);
-    assert.match(errBuf, /Missing gate identifier/u);
+    assert.match(errBuf, /No pending gates/u);
     await dispatchGateSlashCommand("approve", ["@deadbeef"], "/approve @deadbeef", gateCtx);
     assert.match(errBuf, /No pending gate with id @deadbeef/u);
 
@@ -812,6 +812,7 @@ test("{§cli-term-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "/loop 99",
             "/loop 1",
             "/loop 2",
+            "/share --format invalid",
             "/share",
             "/share ~/shared-out",
             "/rewind",
@@ -833,7 +834,6 @@ test("{§cli-term-mode} {§cli-sessions-topology} {§cli-subcommands}: runReplSe
             "!",
             "! echo direct",
             'await plurnk.read({"target":"a.ts"})',
-            "... follow up",
             "? careful question",
             ": literal text",
             "/learn --scope invalid",
@@ -1085,9 +1085,9 @@ test("{§cli-sessions-topology} {§cli-configuration-source} {§cli-problems-and
 
     assert.equal(INTERACTIVE_COMMANDS.some((c) => c.usage === "/rewind <cursor>"), true);
     assert.equal(INTERACTIVE_COMMANDS.some((c) => c.usage === "/version"), true);
-    const { formatVersionReportCompat } = await import("./client-kit-bridge.ts");
+    const { formatVersionReport } = await import("@plurnk/plurnk-client-kit");
     assert.equal(
-        formatVersionReportCompat({
+        formatVersionReport({
             clientName: "@plurnk/plurnk",
             clientVersion: "14.3.0",
             daemonVersion: "14.6.0",

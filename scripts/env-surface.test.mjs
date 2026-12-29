@@ -22,13 +22,13 @@ const FOREIGN = new Map([
     ["PLURNK_SERVICE_GIT_ALLOWED", "@plurnk/plurnk-service — workspace config key sent by --no-git"],
     ["PLURNK_SERVICE_MAX_COMMANDS", "@plurnk/plurnk-service — workspace config key sent by --max-commands and named in usage"],
     ["PLURNK_SERVICE_STATE_ROOT", "@plurnk/plurnk-service — daemon state root resolving local workload-signing-key.json (#156)"],
-    ["PLURNK_ACTORS_POLICY", "@plurnk/plurnk-acp — workspace actor admission policy managed by actors policy (#347)"],
     ["PLURNK_PERSONA", "ambient persona selector shorthand alongside PLURNK_CLIENT_PERSONA (#228)"],
 ]);
 
 // `PLURNK_*` strings that are not knobs.
 const NOT_A_KNOB = new Map([
     ["PLURNK_OPS", "the language's operation alphabet, imported from contracts"],
+    ["PLURNK_BUILTIN_TOOLS", "built-in plurnk.* tool alphabet, imported from client-kit (#371)"],
 ]);
 
 // Options that are not standing choices, each with its reason. Every other option mirrors a knob.
@@ -58,6 +58,13 @@ const ARGUMENTS = new Map([
     ["secret", "an argument of `config set` (#347)"],
     ["channel", "an argument of `read` (#347)"],
     ["pattern", "an argument of `find` (#347)"],
+    ["sort", "an argument of `models` (#372)"],
+    ["min-cost", "an argument of `models` (#372)"],
+    ["max-cost", "an argument of `models` (#372)"],
+    ["archived", "an argument of `workspace list` and `session list` (#372)"],
+    ["no-project-root", "an argument of `workspace create` (#372)"],
+    ["loop-seq", "an argument of `log read` (#372)"],
+    ["last-loops", "an argument of `log read` (#372)"],
 ]);
 
 // Numeric constants whose names confess duration, size, count, or pacing, and why each is mechanism.
@@ -68,6 +75,8 @@ const MECHANISM = new Map([
     ["src/runtime-floor.ts:NODE_MAJOR_FLOOR", "package.json engines.node floor"],
     ["src/cli-connection.ts:DAEMON_POLL_MS", "loopback socket readiness polling cadence under PLURNK_CLIENT_DAEMON_TIMEOUT_MS"],
     ["src/cli-subcommands.ts:COLLECTION_PAGE_SIZE", "shared 10-item collection browsing page size"],
+    ["src/acp-client-transport.ts:MAX_INLINE_RESOURCE_BYTES", "256 KiB safety ceiling for inline textual resource_link hydration (#370)"],
+    ["src/repl-commands.ts:MAX_STAGED_IMAGES", "ring-buffer capacity for in-memory staged clipboard image attachments (#366)"],
 ]);
 
 const tracked = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "src"], { cwd: ROOT, encoding: "utf8" })

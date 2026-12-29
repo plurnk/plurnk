@@ -22,7 +22,9 @@ const runRenderCli = async (
         const mergedEnv: NodeJS.ProcessEnv = {
             ...process.env,
             NO_COLOR: "",
-            FORCE_COLOR: "1",
+            FORCE_COLOR: "",
+            CLICOLOR_FORCE: "",
+            PLURNK_CLIENT_COLOR: "",
             PLURNK_ACP_URL: "http://127.0.0.1:1/acp",
             ...env,
         };
@@ -110,11 +112,14 @@ describe("renderMarkdown", () => {
         assert.equal(await renderMarkdown("", 60), "");
     });
 
-    it("{§cli-markdown-projection} {§cli-rendering} {§cli-color-policy} CLI `plurnk render` runs daemon-free, ANSI-free, and honors --mermaid-timeout-ms", async () => {
+    it("{§cli-markdown-projection} {§cli-rendering} {§cli-color-policy} CLI `plurnk render` runs daemon-free, defaults ANSI-free on pipes, and honors --color, FORCE_COLOR, and --mermaid-timeout-ms", async () => {
         const help = await runRenderCli(["render", "--help"]);
         assert.equal(help.code, 0);
         assert.equal(help.stderr, "");
-        assert.match(help.stdout, /^usage: plurnk render \[--width <columns>\] \[--mermaid-timeout-ms <n>\]\n/u);
+        assert.match(
+            help.stdout,
+            /^usage: plurnk render \[--width <columns>\] \[--color <always\|auto\|never>\] \[--theme <auto\|dark\|light>\] \[--mermaid-timeout-ms <n>\]\n/u,
+        );
         assert.doesNotMatch(help.stdout, /Connects to plurnk-service/u);
 
         const source = "```mermaid\ngraph TD\nA-->B\n```";
@@ -123,7 +128,22 @@ describe("renderMarkdown", () => {
         });
         assert.equal(invalid.code, 0, invalid.stderr);
         assert.match(invalid.stdout, /💻 mermaid — diagram failed to render: PLURNK_CLIENT_MERMAID_TIMEOUT_MS/u);
-        assert.doesNotMatch(invalid.stdout, /\x1b/u, "FORCE_COLOR=1 never leaks ANSI into plurnk render");
+        assert.doesNotMatch(invalid.stdout, /\x1b/u, "piped plurnk render defaults to plain Unicode");
+
+        const colored = await runRenderCli(
+            ["render", "--color=always"],
+            "# Title\n\n```ts\nconst x = 42;\n```\n\n```mermaid\ngraph TD\nA-->B\n```",
+        );
+        assert.equal(colored.code, 0, colored.stderr);
+        assert.match(colored.stdout, /\x1b\[/u, "--color=always emits 16-color ANSI SGR");
+
+        const forceColored = await runRenderCli(["render"], "# Title", { FORCE_COLOR: "1" });
+        assert.equal(forceColored.code, 0, forceColored.stderr);
+        assert.match(forceColored.stdout, /\x1b\[/u, "FORCE_COLOR=1 enables ANSI on piped plurnk render");
+
+        const neverColored = await runRenderCli(["render", "--color=never"], "# Title", { FORCE_COLOR: "1" });
+        assert.equal(neverColored.code, 0, neverColored.stderr);
+        assert.doesNotMatch(neverColored.stdout, /\x1b/u, "--color=never suppresses FORCE_COLOR=1");
 
         const overridden = await runRenderCli(["render", "--mermaid-timeout-ms=1000"], source, {
             PLURNK_CLIENT_MERMAID_TIMEOUT_MS: "invalid",

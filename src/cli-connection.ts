@@ -51,6 +51,7 @@ export interface CliCommonOptions {
     readonly json: boolean;
     readonly interactive?: boolean;
     readonly shareFolder?: string;
+    readonly shareFormat?: "sqlite" | "digest-tar" | "atif";
     readonly previewLines: number;
     readonly historyEntries: number;
     readonly mermaidTimeoutMs: number;

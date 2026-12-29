@@ -223,7 +223,7 @@ test("{§cli-interactive-command-discovery} completeInput suggests list, discove
     const modelsFlags = await completeInput("/models --", ctx);
     assert.deepEqual(
         modelsFlags.suggestions.map((s) => s.value),
-        ["--provider", "--all", "--offset", "--limit"],
+        ["--provider", "--sort", "--min-cost", "--max-cost", "--all", "--offset", "--limit"],
     );
     const modelSelectors = await completeInput("/models ", ctx);
     assert.deepEqual(

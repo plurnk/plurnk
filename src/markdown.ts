@@ -7,7 +7,7 @@ import { Script } from "node:vm";
 import { Markdown, type MarkdownOptions, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { renderMermaidASCII, type AsciiRenderOptions } from "beautiful-mermaid";
 import stringWidth from "string-width";
-import { colorEnabled, hyperlink, ModelText, paint, styled } from "./color.ts";
+import { colorEnabled, hyperlink, ModelText, paint, resolveHyperlinkHref, styled } from "./color.ts";
 import { CLIENT_DEFAULTS_PATH, parseDefaults } from "./envdefaults.ts";
 import {
     formatActiveOperationLead,
@@ -18,6 +18,158 @@ import {
 import type { ActiveLiveEntry } from "./session-presenter.ts";
 
 export const displayWidth = (text: string): number => stringWidth(text);
+
+const PLAIN_CODE_LANGS = new Set(["text", "plain", "plaintext", "txt", "raw"]);
+const DIFF_CODE_LANGS = new Set(["diff", "patch", "udiff"]);
+const HASH_COMMENT_LANGS = new Set([
+    "py",
+    "python",
+    "python3",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "shell",
+    "yaml",
+    "yml",
+    "toml",
+    "rb",
+    "ruby",
+    "makefile",
+    "dockerfile",
+    "conf",
+    "ini",
+]);
+
+const CODE_KEYWORDS = new Set([
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "def",
+    "default",
+    "delete",
+    "do",
+    "elif",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "finally",
+    "fn",
+    "for",
+    "from",
+    "func",
+    "function",
+    "if",
+    "impl",
+    "import",
+    "in",
+    "interface",
+    "let",
+    "loop",
+    "match",
+    "mod",
+    "new",
+    "of",
+    "package",
+    "private",
+    "protected",
+    "pub",
+    "public",
+    "readonly",
+    "return",
+    "select",
+    "static",
+    "struct",
+    "switch",
+    "then",
+    "throw",
+    "trait",
+    "try",
+    "type",
+    "typeof",
+    "use",
+    "var",
+    "where",
+    "while",
+    "with",
+    "yield",
+]);
+
+const CODE_LITERALS = new Set(["true", "false", "null", "undefined", "None", "True", "False", "nil"]);
+
+const CODE_TOKEN_RE =
+    /(\/\/.*$|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:0x[0-9a-fA-F_]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gu;
+
+const highlightCodeLine = (line: string, normalizedLang: string): string => {
+    if (line.length === 0) return line;
+    if (HASH_COMMENT_LANGS.has(normalizedLang)) {
+        const trimmed = line.trimStart();
+        if (trimmed.startsWith("#")) {
+            return paint(line, "dim", "italic");
+        }
+    }
+    if (normalizedLang === "sql" && line.trimStart().startsWith("--")) {
+        return paint(line, "dim", "italic");
+    }
+    let out = "";
+    let cursor = 0;
+    for (const match of line.matchAll(CODE_TOKEN_RE)) {
+        const token = match[0];
+        const idx = match.index ?? 0;
+        if (idx > cursor) {
+            out += line.slice(cursor, idx);
+        }
+        if (token.startsWith("//") || token.startsWith("/*")) {
+            out += paint(token, "dim", "italic");
+        } else if (token.startsWith('"') || token.startsWith("'") || token.startsWith("`")) {
+            const after = line.slice(idx + token.length).trimStart();
+            if (normalizedLang === "json" && token.startsWith('"') && after.startsWith(":")) {
+                out += paint(token, "reference");
+            } else {
+                out += paint(token, "tip");
+            }
+        } else if (/^(?:0x|\d)/u.test(token) || CODE_LITERALS.has(token)) {
+            out += paint(token, "warning");
+        } else if (CODE_KEYWORDS.has(token)) {
+            out += paint(token, "important");
+        } else if (/^[A-Z][A-Za-z0-9_]*$/u.test(token)) {
+            out += paint(token, "reference");
+        } else {
+            out += token;
+        }
+        cursor = idx + token.length;
+    }
+    if (cursor < line.length) {
+        out += line.slice(cursor);
+    }
+    return out;
+};
+
+// {§cli-markdown-projection}, {§cli-color-policy} — Lean 16-color ANSI SGR lexical syntax highlighting.
+export const highlightCodeBlock = (code: string, lang?: string): string[] => {
+    const lines = code.split("\n");
+    if (!colorEnabled()) return lines;
+    const normalizedLang = (lang ?? "").trim().toLowerCase();
+    if (PLAIN_CODE_LANGS.has(normalizedLang)) {
+        return lines;
+    }
+    if (DIFF_CODE_LANGS.has(normalizedLang)) {
+        return lines.map((line) => {
+            if (line.startsWith("+++") || line.startsWith("---")) return paint(line, "bold");
+            if (line.startsWith("+")) return paint(line, "added");
+            if (line.startsWith("-")) return paint(line, "removed");
+            if (line.startsWith("@@")) return paint(line, "reference");
+            return line;
+        });
+    }
+    return lines.map((line) => highlightCodeLine(line, normalizedLang));
+};
 
 export const markdownTheme: MarkdownTheme = {
     heading: (text) => paint(text, "bold"),
@@ -34,6 +186,7 @@ export const markdownTheme: MarkdownTheme = {
     italic: (text) => paint(text, "italic"),
     strikethrough: (text) => paint(text, "strike"),
     underline: (text) => text,
+    highlightCode: (code, lang) => highlightCodeBlock(code, lang),
 };
 
 const MARKDOWN_OPTIONS: MarkdownOptions = {
@@ -96,7 +249,11 @@ const resolveMermaidTimeoutMs = (override?: number | string): number => {
 };
 
 const renderMermaidLines = (source: string): string[] => {
-    const lines = renderMermaidASCII(source, MERMAID_OPTIONS)
+    const options: AsciiRenderOptions = {
+        ...MERMAID_OPTIONS,
+        colorMode: colorEnabled() ? "ansi16" : "none",
+    };
+    const lines = renderMermaidASCII(source, options)
         .replaceAll("\r\n", "\n")
         .split("\n")
         .map((line) => line.trimEnd());
@@ -192,7 +349,8 @@ const customize = (markdown: Markdown, mermaidTimeoutMs?: number | string): Mark
                 if (token.type !== "link") return token;
                 const link = token as NativeLink;
                 const text = renderInlineTokens(link.tokens ?? [], styleContext);
-                const label = hyperlink(link.href, styled("reference")(text));
+                const resolvedHref = resolveHyperlinkHref(link.href);
+                const label = hyperlink(resolvedHref ?? link.href, styled("reference")(text));
                 const hrefForComparison = link.href.startsWith("mailto:") ? link.href.slice(7) : link.href;
                 const sameTarget = link.text === link.href || link.text === hrefForComparison;
                 return {

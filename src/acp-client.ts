@@ -285,9 +285,10 @@ export class AcpClient {
     }
 
     shareUrl(query?: {
-        readonly format?: ShareExportFormat;
+        readonly format?: ShareExportFormat | "atif";
         readonly workspaceId?: number;
         readonly workspace?: string;
+        readonly session?: string;
     }): string {
         const parsed = new URL(this.#url);
         if (parsed.protocol === "ws:") {
@@ -307,6 +308,9 @@ export class AcpClient {
             parsed.searchParams.set("workspaceId", String(query.workspaceId));
         } else if (query?.workspace !== undefined && query.workspace.length > 0) {
             parsed.searchParams.set("workspace", query.workspace);
+        }
+        if (query?.session !== undefined && query.session.length > 0) {
+            parsed.searchParams.set("session", query.session);
         }
         return parsed.href;
     }
@@ -561,9 +565,15 @@ export class AcpClient {
         return res;
     }
 
-    async listSessions(cwd?: string): Promise<ListSessionsResponse> {
+    async listSessions(
+        cwd?: string,
+        options?: { readonly archived?: "exclude" | "include" | "only" },
+    ): Promise<ListSessionsResponse> {
         return await this.#withAutoReconnect((conn) =>
-            conn.agent.request(methods.agent.session.list, { ...(cwd !== undefined ? { cwd } : {}) }),
+            conn.agent.request(methods.agent.session.list, {
+                ...(cwd !== undefined ? { cwd } : {}),
+                ...(options?.archived !== undefined ? { archived: options.archived } : {}),
+            }),
         );
     }
 

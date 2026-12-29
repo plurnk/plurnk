@@ -10,7 +10,9 @@ import {
     isRecord,
     Validator,
 } from "@plurnk/plurnk-contracts";
-import TermSurface, { ModelText, editorTheme, paint } from "./term-surface.ts";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import { formatProposalDiffPreview } from "./cli-permission.ts";
+import TermSurface, { colorEnabled, ModelText, editorTheme, paint } from "./term-surface.ts";
 
 export type QuestionAnswer =
     | { kind: "next" }
@@ -348,6 +350,7 @@ export interface PermissionGateEvent {
     readonly sessionUpdate?: "permission_request";
     readonly id: string;
     readonly title: string;
+    readonly description?: string;
     readonly options?: ReadonlyArray<{
         readonly optionId: string;
         readonly name: string;
@@ -438,6 +441,12 @@ export default class Review extends Container implements Focusable {
         return this.#requests.keys().next().value;
     }
 
+    get currentGateKind(): "permission" | "question" | null {
+        const cur = this.#current;
+        if (cur === undefined) return null;
+        return cur.kind === "permission" ? "permission" : "question";
+    }
+
     get #current(): GateRequest | undefined {
         return this.#requests.values().next().value;
     }
@@ -446,29 +455,61 @@ export default class Review extends Container implements Focusable {
         if (this.#requests.has(event.id)) return;
         const plurnkMeta = (event._meta?.plurnk ?? {}) as Record<string, unknown>;
         const proposal = (plurnkMeta.proposal ?? plurnkMeta) as Record<string, unknown>;
-        const initialBody = typeof proposal.body === "string" ? proposal.body : "";
+        const initialBody =
+            typeof proposal.body === "string"
+                ? proposal.body
+                : typeof proposal.patch === "string"
+                  ? proposal.patch
+                  : typeof proposal.diff === "string"
+                    ? proposal.diff
+                    : "";
+        const rawPreview = formatProposalDiffPreview(
+            event as unknown as RequestPermissionRequest,
+            { isTTY: colorEnabled() },
+        );
+        const maxPreviewLines = Math.max(6, Math.min(20, Math.floor((this.#surface.rows || 24) * 0.4)));
+        let details = rawPreview;
+        if (rawPreview.length > 0) {
+            const lines = rawPreview.split("\n");
+            if (lines.length > maxPreviewLines) {
+                const hidden = lines.length - maxPreviewLines;
+                details = `${lines.slice(0, maxPreviewLines).join("\n")}\n${paint(
+                    `  … +${String(hidden)} more lines (choose Edit to inspect full body in $EDITOR)`,
+                    "dim",
+                )}`;
+            }
+        }
+        const allowOnceOpt = event.options?.find((o) => o.kind === "allow_once");
+        const allowAlwaysOpts = (event.options ?? []).filter(
+            (o) => o.kind === "allow_always" && o.optionId !== allowOnceOpt?.optionId,
+        );
+        const selectItems = [
+            { value: "accept", label: allowOnceOpt?.name ? ModelText.plain(allowOnceOpt.name) : "Accept" },
+            ...allowAlwaysOpts.map((opt) => ({
+                value: `option:${opt.optionId}`,
+                label: ModelText.plain(opt.name || "Always allow"),
+            })),
+            { value: "edit", label: "Edit", description: "$VISUAL / $EDITOR" },
+            { value: "reject", label: "Reject" },
+            { value: "cancel", label: "Cancel" },
+        ];
         const control = new SelectList(
-            [
-                { value: "accept", label: "Accept" },
-                { value: "edit", label: "Edit", description: "$VISUAL / $EDITOR" },
-                { value: "reject", label: "Reject" },
-                { value: "cancel", label: "Cancel" },
-            ],
-            4,
+            selectItems,
+            Math.min(6, selectItems.length),
             editorTheme.selectList,
         );
         const req: GateRequest = {
             id: event.id,
             kind: "permission",
             title: `@${event.id} · ${event.title}`,
-            details: initialBody.length > 0 ? ModelText.plain(initialBody) : "",
+            details,
             initialBody,
             control,
             error: "",
             busy: false,
         };
         control.onSelect = ({ value }) => {
-            void this.#decidePermission(req, value as "accept" | "edit" | "reject" | "cancel");
+            void this.#decidePermission(req, value);
         };
         this.#requests.set(req.id, req);
         this.#show();
@@ -534,13 +575,18 @@ export default class Review extends Container implements Focusable {
 
     async #decidePermission(
         req: GateRequest & { kind: "permission" },
-        action: "accept" | "edit" | "reject" | "cancel",
+        action: string,
     ): Promise<void> {
         if (req.busy || !this.#requests.has(req.id)) return;
         req.busy = true;
         req.error = "";
         this.#show();
         try {
+            if (action.startsWith("option:")) {
+                const optionId = action.slice("option:".length);
+                this.#actions.sendStdin(`/approve @${req.id} ${optionId}\n`);
+                return;
+            }
             if (action === "edit") {
                 const edited = await this.#actions.editBody(req.initialBody);
                 if (!this.#requests.has(req.id)) return;
@@ -718,20 +764,24 @@ export default class Review extends Container implements Focusable {
         }
         if (current?.kind === "permission" && this.#control instanceof SelectList) {
             const ch = (data.length === 1 ? data : decodeKittyPrintable(data))?.toLowerCase();
-            const shortcutIndex =
+            const targetValue =
                 ch === "y" || ch === "a"
-                    ? 0
+                    ? "accept"
                     : ch === "e"
-                      ? 1
+                      ? "edit"
                       : ch === "n" || ch === "r"
-                        ? 2
+                        ? "reject"
                         : ch === "c"
-                          ? 3
+                          ? "cancel"
                           : undefined;
-            if (shortcutIndex !== undefined) {
-                this.#control.setSelectedIndex(shortcutIndex);
-                this.#surface.requestRender();
-                return;
+            if (targetValue !== undefined) {
+                for (let idx = 0; idx < 8; idx += 1) {
+                    this.#control.setSelectedIndex(idx);
+                    if (this.#control.getSelectedItem()?.value === targetValue) {
+                        this.#surface.requestRender();
+                        return;
+                    }
+                }
             }
         }
         this.#control?.handleInput(data);

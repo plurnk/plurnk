@@ -1,16 +1,16 @@
 // Interactive input framing (bracketed paste, multiline MCP fences, backslash continuations),
-// submission dispatch (`!`, MCP expressions, `...`, `?`, `:`, `/stop`, `/quit`, `/learn`), and SIGINT loop
+// submission dispatch (`!`, MCP expressions, `?`, `:`, `/stop`, `/quit`, `/learn`), and SIGINT loop
 // ({§cli-term-mode}, {§cli-output-channels}, {§cli-sessions-topology}, {§cli-problems-and-notices}).
 
 import * as readline from "node:readline";
 import type { ForkSessionResponse } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import {
+    extractDirectMcpExpression,
+    extractEnabledMcpCatalog,
+    formatShellTurnPrompt,
+} from "@plurnk/plurnk-client-kit";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession } from "./acp-session.ts";
-import {
-    extractDirectMcpExpressionCompat,
-    extractEnabledMcpCatalog,
-    formatShellTurnPromptCompat,
-} from "./client-kit-bridge.ts";
 import { resolveLearnCommand } from "./commands.ts";
 import {
     buildPromptBlocks,
@@ -366,7 +366,7 @@ export const dispatchReplSubmission = async (
                 ) {
                     return "continue";
                 }
-                return sendPromptLine(formatShellTurnPromptCompat(shellCmd, first), false);
+                return sendPromptLine(formatShellTurnPrompt(shellCmd, first), false);
             }
         } catch (err) {
             const extracted = extractActionProblem(err);
@@ -384,7 +384,7 @@ export const dispatchReplSubmission = async (
     }
 
     const { mcpServers: enabledMcpServers } = extractEnabledMcpCatalog(session.configOptions);
-    const directExpr = extractDirectMcpExpressionCompat(rawLine, { mcpServers: enabledMcpServers });
+    const directExpr = extractDirectMcpExpression(rawLine, { mcpServers: enabledMcpServers });
     if (directExpr?.kind === "statement-empty") {
         writeErrorJsonl(streams.stderr, {
             type: "https://problems.plurnk.xyz/client/usage",
@@ -413,37 +413,6 @@ export const dispatchReplSubmission = async (
                 ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
             });
         }
-        return "continue";
-    }
-
-    if (line.startsWith("...")) {
-        const injected = line.slice(3).trimStart();
-        if (injected.length === 0) return "continue";
-        const injectedOpenPaths = extractOpenPaths(injected, state.currentProjectRoot);
-        void client
-            .prompt(session.sessionId, buildPromptBlocks(injected, session.availableCommands), {
-                plurnk: {
-                    interactive: !options.auto,
-                    tools: !options.auto ? ["question", "mcp_input_required"] : [],
-                    descendants: true,
-                    control: true,
-                    ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
-                    ...(options.auto ? { envelope: { auto: true } } : {}),
-                    ...(injectedOpenPaths.length > 0 ? { openPaths: injectedOpenPaths } : {}),
-                },
-            })
-            .catch((err) => {
-                const extracted = extractActionProblem(err);
-                writeErrorJsonl(streams.stderr, {
-                    type: "https://problems.plurnk.xyz/client/prompt-failed",
-                    title: extracted?.title ?? "Prompt failed",
-                    status: extracted?.status ?? 500,
-                    detail: extracted !== null ? extracted.detail : formatActionErrorDetail(err),
-                    ...(extracted?.diagnostic !== undefined ? { diagnostic: extracted.diagnostic } : {}),
-                    ...(extracted?.recovery !== undefined ? { recovery: extracted.recovery } : {}),
-                    ...(extracted?.retryable !== undefined ? { retryable: extracted.retryable } : {}),
-                });
-            });
         return "continue";
     }
 

@@ -70,6 +70,13 @@ export const CLIENT_OPTIONS = {
     secret: { type: "boolean" },
     channel: { type: "string" },
     pattern: { type: "string" },
+    sort: { type: "string" },
+    "min-cost": { type: "string" },
+    "max-cost": { type: "string" },
+    archived: { type: "boolean" },
+    "no-project-root": { type: "boolean" },
+    "loop-seq": { type: "string" },
+    "last-loops": { type: "string" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
@@ -77,21 +84,20 @@ export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <na
        plurnk daemon [start|stop|restart|reload|status|backup|config|...]
        plurnk acp [options]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
-       plurnk share [<dest>] [--format sqlite|digest-tar] [--workspace <name>] [--json]
+       plurnk share [<dest>] [--format sqlite|digest-tar|atif] [--workspace <name>] [--session <name>] [--json]
        plurnk version [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
        plurnk usage [--days <n>] [--workspace <name>] [--tz <iana>] [--json]
-       plurnk models [search...] [--provider <name>] [--all] [--offset <n>] [--limit <n>] [--json]
-       plurnk workspace list [--json]
-       plurnk workspace sessions <name> [--json]
-       plurnk workspace rename <name> <newname> [--json]
-       plurnk workspace delete <name> [--delete-files|--keep-files] [--json]
-       plurnk session [list|new|resume <id>|fork <id>|delete <id>] [--workspace <name>] [--json]
+       plurnk models [search...] [--provider <name>] [--sort <order>] [--min-cost <usd>] [--max-cost <usd>] [--all] [--offset <n>] [--limit <n>] [--json]
+       plurnk workspace [list [--archived]|create <name> [--project-root <p>|--no-project-root]|sessions [<name>] [--archived]|rename <name> <newname>|archive [<name>]|unarchive <name>|delete <name> [--delete-files|--keep-files]] [--json]
+       plurnk session [list [--archived [include|only]]|new|resume <id>|fork <id>|title [<id>] <title>|rewind [<id>] <cursor>|archive [<id>]|unarchive <id>|delete <id>|loops|loop [<n>]] [--workspace <name>] [--json]
+       plurnk loops [--workspace <name>] [--session <name>] [--json]
+       plurnk loop [<n>] [--workspace <name>] [--session <name>] [--json]
        plurnk config [<id> [<value>]] [--workspace <name>] [--session <name>] [--json]
        plurnk config [--scope session|workspace|service] [list|get|set|unset] [--secret] [--all] [<KEY>[=<VALUE>]] [<VALUE>] [--json]
        plurnk log read --workspace <name> [--session <name>]
-                       [--loop <id>] [--turn <id>] [--since <id>] [--limit <n>] [--json]
+                       [--loop <id>] [--loop-seq <n>] [--last-loops <n>] [--turn <id>] [--since <id>] [--limit <n>] [--json]
        plurnk read <uri|path|L/T/S> [--channel <name>] [--offset <n>] [--workspace <name>] [--session <name>] [--json]
        plurnk find <uri-glob|path> [pattern] [--pattern <pat>] [--limit <n>] [--workspace <name>] [--session <name>] [--json]
        plurnk effort [level] --workspace <name> [--session <name>] [--json]
@@ -215,19 +221,26 @@ options:
                           PLURNK_CLIENT_THEME; auto follows the terminal ground.
       --max-commands <n>  ceiling on ops per emission for the workspace (min with the
                           daemon's PLURNK_SERVICE_MAX_COMMANDS — can only tighten). Create-time.
-      --share <folder>    when the prompt or session ends, write the workspace's share for
-                          a bug report into <folder>, unredacted. A leading ~/
-                          expands; a relative folder is this directory's. Overrides
-                          PLURNK_CLIENT_SHARE.
+      --share <dest>      when the prompt or session ends, write the workspace's share
+                          (or Harbor ATIF-v1.7 trajectory.json with --format atif or a
+                          .json path) into <dest>, unredacted. A leading ~/ expands; a
+                          relative path is this directory's. Overrides PLURNK_CLIENT_SHARE.
       --no-git            deny git membership + working-tree status for the workspace (never
                           re-enables past the operator lockout). Create-time.
       --loop <id>         (log read) filter to a single loop id
+      --loop-seq <n>      (log read) filter to 1..N human loop sequence number
+      --last-loops <n>    (log read) filter to the most recent <n> loops
       --turn <id>         (log read) filter to a single turn id
       --since <id>        (log read) return entries with id > <id>
-      --limit <n>         (models / log read) page limit (models default 10, log read default 100)
+      --limit <n>         (models / log read / find) page limit (models default 10, log read default 100)
       --provider <name>   (models) restrict the catalog to one provider
-      --all               (models) include unconfigured models with readiness causes
-      --offset <n>        (models) catalog page offset (default 0)
+      --sort <order>      (models) sort order: selector, cost-asc, cost-desc, or context-desc
+      --min-cost <usd>    (models) minimum input price in USD per 1M tokens
+      --max-cost <usd>    (models) maximum input price in USD per 1M tokens
+      --all               (models / config list) include unconfigured models or default-origin keys
+      --offset <n>        (models / read) catalog page or entry offset (default 0)
+      --archived          (session list / workspace list / workspace sessions) include archived items
+      --no-project-root   (workspace create) create a headless workspace without a host folder
       --width <n>         (render) output width in terminal columns (default: stdout
                           width when available, otherwise 80)
       --delete-files      (workspace delete) remove workspace project files on disk
@@ -236,7 +249,7 @@ options:
       --app-id <id>       (web) Linux Wayland/X11 window class for --app (default: plurnk;
                           overrides PLURNK_CLIENT_APP_ID)
       --print-url         (web) print the resolved web UI URL without opening a browser
-      --format <fmt>      (share) export format: sqlite (whole DB) or digest-tar (digest folder/.tar.gz)
+      --format <fmt>      (share) export format: sqlite (whole DB), digest-tar (digest folder/.tar.gz), or atif (Harbor ATIF-v1.7 trajectory.json)
       --days <n>          (usage) calendar window in days (1..366)
       --tz <iana>         (usage) IANA time zone or UTC for daily bucketing
       --scope <tier>      (config) select session, workspace, or service configuration tier
@@ -248,26 +261,24 @@ subcommands:
   daemon [subcommand...]  manage the installed plurnk-service daemon (start, stop, restart, reload, status, backup, config, ...)
   acp                     bridge stdio NDJSON ACPv2 traffic 1:1 to the daemon's /acp endpoint
   web [--app|--print-url] start/attach to the daemon and open the web interface (or print its URL)
-  share [<dest>]          download a consistent SQLite snapshot or unredacted digest over GET /share
+  share [<dest>]          download a consistent SQLite snapshot, unredacted digest, or Harbor ATIF-v1.7 trajectory over GET /share
   version                 show the client and connected daemon versions
   update                  update the model catalog and show how to update Plurnk packages
   storage [status|reclaim] inspect daemon/workspace storage usage or reclaim free space
   usage                   summarize daemon or workspace token usage and spend across days and models
   models [search...]      list the bounded daemon model catalog
-  workspace list            list workspaces on the daemon
-  workspace sessions <name> list sessions in the named workspace
-  workspace rename <a> <b>  rename workspace <a> to <b> (workspace names are mutable
-                          handles; sessions are immutable)
-  workspace delete <name>   permanently delete quiescent workspace <name> and reclaim space
-  session [subcommand]      list, create, resume, fork, or delete sessions in the workspace
+  workspace [subcommand]    list, create, inspect sessions, rename, archive, unarchive, or delete workspaces
+  session [subcommand]      list, create, resume, fork, title, rewind, archive, unarchive, or delete sessions
+  loops                     list 1..N loops and opening prompts in the bound session
+  loop [n]                  render loop <n> (or the current loop) in full
   config [<id>|list|set|..] inspect or set ACP session options or remote Stage-2 configuration
   log read --workspace ...  read log entries from the named workspace's session
   read <uri|path|L/T/S>     read a workspace URI, project file, or log row at zero tokens
   find <uri-glob|path>      search workspace URIs or project files at zero tokens
   effort [level]          inspect or set a session's effort
   persona [name|none]     inspect, select, or clear a session's persona role
-  render                  project Markdown stdin as width-bounded plain Unicode;
-                          local only: no daemon, config cascade, or startup output
+  render                  project Markdown stdin as width-bounded terminal output (plain when piped,
+                          ANSI-16 on TTY or --color=always); local only: no daemon or config cascade
   completion <shell>      print the packaged Bash, Zsh, or Fish completion script;
                           local only: writes stdout, never installs files
   login                   sign in to the daemon through the browser and keep the grant
@@ -573,9 +584,12 @@ export const assembleCliCommonOptions = (
         typeof parsedValues["output-schema"] === "string"
             ? parseOutputSchemaInput(parsedValues["output-schema"], cwd)
             : undefined;
-    const projectRoot = typeof parsedValues["project-root"] === "string"
-        ? parsedValues["project-root"]
-        : env.PLURNK_CLIENT_PROJECT_ROOT;
+    const projectRoot =
+        parsedValues["project-root"] === false || parsedValues["no-project-root"] === true
+            ? ""
+            : typeof parsedValues["project-root"] === "string"
+              ? parsedValues["project-root"]
+              : env.PLURNK_CLIENT_PROJECT_ROOT;
     const filesItemsRaw = typeof parsedValues["files-items"] === "string"
         ? parsedValues["files-items"]
         : env.PLURNK_CLIENT_FILES_ITEMS;
@@ -657,6 +671,18 @@ export const assembleCliCommonOptions = (
     const shareFolder = typeof parsedValues.share === "string"
         ? parsedValues.share
         : env.PLURNK_CLIENT_SHARE;
+    let shareFormat: "sqlite" | "digest-tar" | "atif" | undefined;
+    if (typeof parsedValues.format === "string") {
+        const trimmedFormat = parsedValues.format.trim();
+        if (trimmedFormat === "sqlite" || trimmedFormat === "digest-tar" || trimmedFormat === "atif") {
+            shareFormat = trimmedFormat;
+        } else {
+            throw usageError(
+                "Invalid --format value",
+                `--format must be "sqlite", "digest-tar", or "atif" (got ${JSON.stringify(parsedValues.format)}).`,
+            );
+        }
+    }
 
     const maxTurnsRaw = typeof parsedValues["max-turns"] === "string"
         ? parsedValues["max-turns"]
@@ -760,6 +786,7 @@ export const assembleCliCommonOptions = (
         notify,
         json,
         ...(shareFolder !== undefined && shareFolder.length > 0 ? { shareFolder } : {}),
+        ...(shareFormat !== undefined ? { shareFormat } : {}),
         previewLines,
         historyEntries,
         mermaidTimeoutMs,

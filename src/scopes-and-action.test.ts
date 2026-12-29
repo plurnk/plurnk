@@ -288,11 +288,15 @@ test("{§cli-invocation}: README positioning, devcontainer-feature.json, and act
 import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 let stdin = "";
-if (args[0] === "daemon" && args[1] === "config" && args[2] === "set") {
+if (args[0] === "config" && args.includes("set")) {
     stdin = readFileSync(0, "utf8");
 }
 appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ args, stdin }) + "\\n");
 if (args[0] === "share") {
+    if (process.env.STUB_SHARE_FAIL === "1") {
+        process.stderr.write("share failed: daemon offline\\n");
+        process.exit(1);
+    }
     process.stdout.write(args[1] + "\\n");
     process.exit(0);
 }
@@ -336,8 +340,8 @@ process.exit(0);
             .split("\n")
             .map((line) => JSON.parse(line) as { args: string[]; stdin: string });
         assert.deepEqual(calls, [
-            { args: ["daemon", "config", "set", "DEEPSEEK_API_KEY"], stdin: "sk-secret-value" },
-            { args: ["daemon", "config", "set", "PLURNK_MODEL"], stdin: "deepseek/deepseek-chat" },
+            { args: ["config", "--scope", "service", "set", "DEEPSEEK_API_KEY"], stdin: "sk-secret-value" },
+            { args: ["config", "--scope", "service", "set", "PLURNK_MODEL"], stdin: "deepseek/deepseek-chat" },
             { args: ["--auto", "--scopes", "", "FAIL_ME"], stdin: "" },
             { args: ["share", join(tmp, "share-artifact")], stdin: "" },
         ]);
@@ -346,6 +350,24 @@ process.exit(0);
         assert.match(outputText, /^exit-code=4$/mu);
         assert.match(outputText, new RegExp(`^share-path=${join(tmp, "share-artifact").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`, "mu"));
         assert.match(outputText, /check failed/u);
+
+        // Non-zero share-on-failure surfaces stderr and emits ::warning:: without masking prompt exit code
+        const warnFailRes = spawnSync("sh", ["-c", runBlocks[2]!], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                PLURNK_BIN_DIR: binDir,
+                GITHUB_OUTPUT: githubOutput,
+                PLURNK_ACTION_PROMPT: "FAIL_ME",
+                PLURNK_ACTION_SCOPES: "none",
+                PLURNK_ACTION_WORKDIR: tmp,
+                PLURNK_ACTION_SHARE_ON_FAILURE: join(tmp, "share-broken"),
+                STUB_SHARE_FAIL: "1",
+            },
+        });
+        assert.equal(warnFailRes.status, 4);
+        assert.match(warnFailRes.stderr, /share failed: daemon offline/u);
+        assert.match(warnFailRes.stdout, /::warning::plurnk share .* exited with status 1/u);
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

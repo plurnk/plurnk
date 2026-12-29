@@ -38,7 +38,6 @@ import { runCliPrompt } from "./cli-runner.ts";
 import {
     executeFamilyCommand,
     formatFamilyRows,
-    formatPersonasRows,
     resolvePersonasFamilyCommand,
 } from "./repl-commands.ts";
 import { completeInput } from "./term-completion.ts";
@@ -802,8 +801,14 @@ process.exit(0);\n`,
             runCliFamily("schedule", ["inspect", "missing"], { ...baseOpts, json: true }),
         );
         assert.equal(famErrJson.result, 1);
+        assert.equal(famErrJson.stderr, "");
+        const parsedFamErrJson = JSON.parse(famErrJson.stdout) as {
+            schemaVersion: number;
+            problem: { type: string };
+        };
+        assert.equal(parsedFamErrJson.schemaVersion, 6);
         assert.equal(
-            JSON.parse(famErrJson.stderr).type,
+            parsedFamErrJson.problem.type,
             "https://problems.plurnk.xyz/schedule/not-found",
         );
 
@@ -1133,6 +1138,25 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk share streams sqlite snapsh
                 res.end(payload);
                 return;
             }
+            if (fmt === "atif") {
+                const payload = Buffer.from(
+                    JSON.stringify({
+                        schema_version: "ATIF-v1.7",
+                        session_id: parsed.searchParams.get("session") ?? "s1",
+                        agent: { name: "plurnk", version: "14.9.0" },
+                        steps: [{ step_id: 1, source: "user", message: "solve" }],
+                        extra: { partial: false },
+                    }),
+                    "utf8",
+                );
+                res.writeHead(200, {
+                    "content-type": "application/json; charset=utf-8",
+                    "content-length": String(payload.byteLength),
+                    "content-disposition": 'attachment; filename="trajectory.json"',
+                });
+                res.end(payload);
+                return;
+            }
             res.writeHead(200, {
                 "content-type": "application/gzip",
                 "content-disposition": 'attachment; filename="plurnk-ws1-20261206T030000Z-digest.tar.gz"',
@@ -1257,7 +1281,41 @@ test("{§cli-subcommands} {§cli-invocation}: plurnk share streams sqlite snapsh
         assert.equal(existsSync(rawArchive), true);
         assert.equal(observedUrls.at(-1), "/share?format=digest-tar&workspace=ws1");
 
+        // 3b. Harbor ATIF-v1.7 trajectory download into non-empty benchmark logs directory + .json auto-inference
+        const harborLogsDir = join(tmpDir, "harbor-logs");
+        mkdirSync(harborLogsDir, { recursive: true });
+        writeFileSync(join(harborLogsDir, "stdout.txt"), "benchmark log\n", "utf8");
+        const atifDirOut = await captureOutput(() =>
+            runCliShare(
+                { dest: harborLogsDir, format: "atif", explicitWorkspace: "ws1", explicitSession: "solver" },
+                baseOpts,
+            ),
+        );
+        assert.equal(atifDirOut.result, 0);
+        const expectedAtifFile = join(harborLogsDir, "trajectory.json");
+        assert.equal(atifDirOut.stdout.trim(), expectedAtifFile);
+        assert.equal(observedUrls.at(-1), "/share?format=atif&workspace=ws1&session=solver");
+        assert.equal(
+            (JSON.parse(readFileSync(expectedAtifFile, "utf8")) as { schema_version: string }).schema_version,
+            "ATIF-v1.7",
+        );
+        await assert.rejects(
+            () => runCliShare({ dest: harborLogsDir, format: "atif", explicitWorkspace: "ws1" }, baseOpts),
+            (err: { problem?: { status?: number } }) => err.problem?.status === 409,
+        );
+        const inferredAtifPath = join(tmpDir, "custom-trace.json");
+        const atifFileOut = await captureOutput(() =>
+            runCliShare({ dest: inferredAtifPath, explicitWorkspace: "ws1" }, baseOpts),
+        );
+        assert.equal(atifFileOut.result, 0);
+        assert.equal(atifFileOut.stdout.trim(), inferredAtifPath);
+        assert.equal(observedUrls.at(-1), "/share?format=atif&workspace=ws1");
+
         // 4. Usage validation errors (64)
+        await assert.rejects(
+            () => runCliShare({ format: "digest-tar", explicitWorkspace: "ws1", explicitSession: "solver" }, baseOpts),
+            (err: { exitCode?: number }) => err.exitCode === 64,
+        );
         await assert.rejects(
             () => runCliShare({ format: "sqlite", explicitWorkspace: "ws1" }, baseOpts),
             (err: { exitCode?: number }) => err.exitCode === 64,
@@ -1993,7 +2051,7 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source} {�
                 "",
             ].join("\n"),
         );
-        assert.equal(formatPersonasRows({ definitions: [] }), "personas: none\n");
+        assert.equal(formatFamilyRows("personas", { definitions: [] }), "personas: none\n");
 
         // executeFamilyCommand dispatches personas add/replace/list and surfaces usage errors cleanly
         const actionCalls: Array<{ kind: string; params: Record<string, unknown> }> = [];

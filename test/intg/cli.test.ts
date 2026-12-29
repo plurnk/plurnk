@@ -1277,12 +1277,12 @@ test("{§cli-term-mode} {§cli-interactive-command-discovery} {§cli-sessions-to
         sessionIn.write("/review\n");
         await waitStdout((l) => l.includes(`@${gateId}`) && l.includes("permission"));
 
-        // Omitting @<id> on direct stream command is refused with 400
-        sessionIn.write("/approve allow_always\n");
-        const missingIdErr = await waitStderr(
-            (e) => e.type === "https://problems.plurnk.xyz/client/usage" && String(e.detail ?? "").includes("@<id>"),
+        // Unknown @<id> hash is refused with 404 gate-not-found while keeping the pending gate open
+        sessionIn.write("/approve @deadbeef allow_always\n");
+        const unknownIdErr = await waitStderr(
+            (e) => e.type === "https://problems.plurnk.xyz/client/gate-not-found" && String(e.detail ?? "").includes("deadbeef"),
         );
-        assert.equal(missingIdErr.status, 400);
+        assert.equal(unknownIdErr.status, 404);
 
         // /edit @<id> with bracketed-paste multiline body preserves embedded newlines
         sessionIn.write(`\x1b[200~/edit @${gateId} edited line 1\nedited line 2\x1b[201~\n`);

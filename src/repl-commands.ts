@@ -6,25 +6,14 @@ import { createHash } from "node:crypto";
 import { existsSync, fstatSync, readFileSync, statSync, writeSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { Writable } from "node:stream";
-import { parseEnv } from "node:util";
+import { parseEnv, stripVTControlCharacters } from "node:util";
 import { AvailableCommand, type ContentBlock } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import * as ClientKit from "@plurnk/plurnk-client-kit";
 import { isRecord } from "@plurnk/plurnk-contracts";
 import type { AcpClient } from "./acp-client.ts";
 import type { AcpSession, AcpTranscriptItem } from "./acp-session.ts";
 import { parseOutputSchemaInput, usageError } from "./cli-options.ts";
-import {
-    ACTORS_USAGE_TEXT,
-    formatActorsResultCompat,
-    formatEntryFindResultCompat,
-    formatEntryReadResultCompat,
-    formatStage2ConfigResultCompat,
-    parseActorsCommandCompat,
-    parseFamilyCommandCompat,
-    parseFindCommandCompat,
-    parseReadCommandCompat,
-    parseStage2ConfigCommandCompat,
-} from "./client-kit-bridge.ts";
+import { cellWidth, truncateToCells } from "./color.ts";
 import { createOAuthTimeoutSignal, receiveAuthorization } from "./oauth.ts";
 import {
     extractActionProblem,
@@ -100,6 +89,42 @@ export const mintGateHash = (sessionId: string, kind: string, seq: number): stri
         .digest("hex")
         .slice(0, 8);
 
+export interface StagedImageAttachment {
+    readonly id: number;
+    readonly data: string;
+    readonly mimeType: string;
+    readonly marker: string;
+}
+
+const MAX_STAGED_IMAGES = 64;
+let nextStagedImageId = 0;
+const stagedImages = new Map<number, StagedImageAttachment>();
+
+export const stageImageAttachment = (base64Data: string, mimeType: string): StagedImageAttachment => {
+    nextStagedImageId += 1;
+    const id = nextStagedImageId;
+    const cleanMime = mimeType.trim() || "image/png";
+    const marker = `[image #${String(id)} ${cleanMime}]`;
+    const entry: StagedImageAttachment = {
+        id,
+        data: base64Data,
+        mimeType: cleanMime,
+        marker,
+    };
+    if (stagedImages.size >= MAX_STAGED_IMAGES) {
+        const oldest = stagedImages.keys().next().value;
+        if (oldest !== undefined) stagedImages.delete(oldest);
+    }
+    stagedImages.set(id, entry);
+    return entry;
+};
+
+export const clearStagedImageAttachments = (): void => {
+    stagedImages.clear();
+};
+
+const STAGED_IMAGE_MARKER_RE = /\[image #(\d+) ([A-Za-z0-9.+/-]+)\]/gu;
+
 export const buildPromptBlocks = (
     promptText: string,
     availableCommands: readonly AvailableCommand[],
@@ -109,59 +134,61 @@ export const buildPromptBlocks = (
             .filter((cmd) => AvailableCommand.isSkill(cmd) && cmd.name.length > 0)
             .map((cmd) => cmd.name),
     );
-    if (skillNames.size === 0 || !promptText.includes("$")) {
-        return [{ type: "text", text: promptText }];
-    }
-    const blocks: ContentBlock[] = [];
-    let cursor = 0;
-    const tokenPattern = /(?<=^|[\s([{,])\$([^\s,;:!?)\]}]+)/gu;
-    for (const match of promptText.matchAll(tokenPattern)) {
-        const rawBody = match[1] ?? "";
-        const dollarIndex = match.index ?? 0;
-        let candidate = rawBody;
-        while (candidate.length > 0 && !skillNames.has(candidate) && candidate.endsWith(".")) {
-            candidate = candidate.slice(0, -1);
+    const appendTextOrSkillBlocks = (segment: string, out: ContentBlock[]): void => {
+        if (segment.length === 0) return;
+        for (const block of ClientKit.buildPromptBlocks(segment, skillNames)) {
+            out.push(block);
         }
-        if (!skillNames.has(candidate)) {
-            continue;
+    };
+
+    if (stagedImages.size > 0 && promptText.includes("[image #")) {
+        const blocks: ContentBlock[] = [];
+        let cursor = 0;
+        let matchedImage = false;
+        for (const match of promptText.matchAll(STAGED_IMAGE_MARKER_RE)) {
+            const id = Number.parseInt(match[1] ?? "", 10);
+            const staged = stagedImages.get(id);
+            if (staged === undefined || staged.mimeType !== match[2]) continue;
+            matchedImage = true;
+            const idx = match.index ?? 0;
+            if (idx > cursor) {
+                appendTextOrSkillBlocks(promptText.slice(cursor, idx), blocks);
+            }
+            blocks.push({
+                type: "image",
+                data: staged.data,
+                mimeType: staged.mimeType,
+            });
+            cursor = idx + match[0].length;
         }
-        if (dollarIndex > cursor) {
-            blocks.push({ type: "text", text: promptText.slice(cursor, dollarIndex) });
+        if (matchedImage) {
+            if (cursor < promptText.length) {
+                appendTextOrSkillBlocks(promptText.slice(cursor), blocks);
+            }
+            return blocks;
         }
-        blocks.push({ type: "skill", name: candidate });
-        cursor = dollarIndex + 1 + candidate.length;
     }
-    if (blocks.length === 0) {
-        return [{ type: "text", text: promptText }];
+
+    if (promptText.length === 0) {
+        return [{ type: "text", text: "" }];
     }
-    if (cursor < promptText.length) {
-        blocks.push({ type: "text", text: promptText.slice(cursor) });
-    }
-    return blocks;
+    return [...ClientKit.buildPromptBlocks(promptText, skillNames)];
 };
 
 export const extractOpenPaths = (promptText: string, projectRoot: string | undefined): string[] => {
     if (!projectRoot || projectRoot.length === 0) return [];
-    const seen = new Set<string>();
-    const result: string[] = [];
-    for (const match of promptText.matchAll(/(?:^|\s)@([^\s]+)/gu)) {
-        const rawToken = match[1]?.replace(/[.,;:!?)]+$/u, "") ?? "";
-        if (rawToken.length === 0) continue;
-        const candidate = resolve(projectRoot, rawToken);
-        const rel = relative(projectRoot, candidate);
-        if (rel.startsWith("..") || rel.length === 0) continue;
-        try {
-            if (existsSync(candidate) && statSync(candidate).isFile()) {
-                if (!seen.has(rel)) {
-                    seen.add(rel);
-                    result.push(rel);
-                }
+    return ClientKit.extractOpenPaths(promptText, projectRoot, {
+        fileExists: (relPath) => {
+            const candidate = resolve(projectRoot, relPath);
+            const rel = relative(projectRoot, candidate);
+            if (rel.startsWith("..") || rel.length === 0) return false;
+            try {
+                return existsSync(candidate) && statSync(candidate).isFile();
+            } catch {
+                return false;
             }
-        } catch {
-            // ignore inaccessible paths
-        }
-    }
-    return result;
+        },
+    });
 };
 
 export const extractChronologicalHistory = (targetSession: AcpSession): AcpTranscriptItem[] => {
@@ -284,7 +311,7 @@ export const resolvePersonasFamilyCommand = (
             forwardedArgs.push(tok);
         }
     }
-    const base = parseFamilyCommandCompat("personas", forwardedArgs);
+    const base = ClientKit.parseFamilyCommand("personas", forwardedArgs);
     if (rawOutputSchema === undefined) {
         return base;
     }
@@ -319,115 +346,8 @@ export const resolvePersonasFamilyCommand = (
     };
 };
 
-export const formatPersonasRows = (result: Record<string, unknown>): string => {
-    const definitions = Array.isArray(result.definitions) ? result.definitions : [];
-    const emptyWithFooter = ClientKit.formatFamilyRows("personas", {
-        ...result,
-        definitions: [],
-    });
-    if (definitions.length === 0) {
-        return emptyWithFooter;
-    }
-    const footerLines = emptyWithFooter
-        .trimEnd()
-        .split("\n")
-        .slice(1)
-        .filter((line) => line.length > 0);
-    const lines: string[] = [];
-    for (const item of definitions) {
-        if (!isRecord(item)) {
-            lines.push(String(item));
-            continue;
-        }
-        const alias = typeof item.alias === "string" ? item.alias : "";
-        const state = typeof item.state === "string" ? item.state : "active";
-        const def = isRecord(item.definition) ? item.definition : {};
-        const detail = isRecord(item.detail) ? item.detail : {};
-        const type = typeof def.type === "string" ? def.type : "";
-        const target =
-            typeof def.command === "string"
-                ? def.command
-                : typeof def.url === "string"
-                  ? def.url
-                  : typeof def.source === "string"
-                    ? def.source
-                    : typeof def.value === "string"
-                      ? def.value
-                      : typeof def.description === "string"
-                        ? def.description
-                        : typeof detail.description === "string"
-                          ? detail.description
-                          : "";
-        const modelVal =
-            typeof def.model === "string" && def.model.length > 0
-                ? def.model
-                : typeof detail.model === "string" && detail.model.length > 0
-                  ? detail.model
-                  : "";
-        const effortVal =
-            typeof def.effort === "string" && def.effort.length > 0
-                ? def.effort
-                : typeof detail.effort === "string" && detail.effort.length > 0
-                  ? detail.effort
-                  : "";
-        const visVal =
-            typeof def.visibility === "string" && def.visibility.length > 0
-                ? def.visibility
-                : typeof detail.visibility === "string" && detail.visibility.length > 0
-                  ? detail.visibility
-                  : "";
-        const scopesRaw = Array.isArray(def.scopes)
-            ? def.scopes
-            : Array.isArray(detail.scopes)
-              ? detail.scopes
-              : null;
-        const scopesVal =
-            scopesRaw !== null
-                ? scopesRaw.length === 0
-                    ? "scopes=[]"
-                    : `scopes=${scopesRaw.filter((s): s is string => typeof s === "string").join(",")}`
-                : "";
-        const hasOutputSchema =
-            isRecord(detail.outputSchema) || isRecord(def.outputSchema);
-        const extra = [
-            modelVal.length > 0 ? `model=${modelVal}` : "",
-            effortVal.length > 0 ? `effort=${effortVal}` : "",
-            visVal.length > 0 ? `visibility=${visVal}` : "",
-            scopesVal,
-            hasOutputSchema ? "outputSchema" : "",
-        ]
-            .filter((p) => p.length > 0)
-            .join("  ");
-        const rawProblem = state === "unavailable" && isRecord(item.problem) ? item.problem : null;
-        const probHead =
-            typeof rawProblem?.detail === "string" && rawProblem.detail.trim().length > 0
-                ? rawProblem.detail.trim()
-                : typeof rawProblem?.title === "string"
-                  ? rawProblem.title.trim()
-                  : "";
-        const probDiag =
-            typeof rawProblem?.diagnostic === "string"
-                ? rawProblem.diagnostic.replace(/\s+/gu, " ").trim()
-                : "";
-        const distinctDiag =
-            probDiag.length > 0 &&
-            probDiag.toLowerCase() !==
-                (typeof rawProblem?.title === "string" ? rawProblem.title.trim().toLowerCase() : "") &&
-            !probHead.toLowerCase().includes(probDiag.toLowerCase())
-                ? ` (${probDiag})`
-                : "";
-        const problemNote = probHead.length > 0 ? `— ${probHead}${distinctDiag}` : "";
-        const prov = isRecord(item.provenance) ? item.provenance : {};
-        const source = typeof prov.source === "string" && prov.source.length > 0 ? `source=${prov.source}` : "";
-        const rowParts = [alias, state, type, target, extra, problemNote, source].filter((p) => p.length > 0);
-        lines.push(rowParts.join("  "));
-    }
-    lines.push(...footerLines);
-    return `${lines.join("\n")}\n`;
-};
-
 export const formatFamilyRows = (family: string, result: Record<string, unknown>): string =>
-    family === "personas" ? formatPersonasRows(result) : ClientKit.formatFamilyRows(family, result);
+    ClientKit.formatFamilyRows(family, result);
 
 export const formatExecResultLine = (r: {
     readonly status?: number;
@@ -445,11 +365,70 @@ export const formatExecResultLine = (r: {
     return String(r.status ?? 200);
 };
 
-const renderTable = (headers: readonly string[], rows: readonly (readonly string[])[]): string => {
-    const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? "").length)));
+export interface RenderTableOptions {
+    readonly maxWidth?: number;
+    readonly flexColumns?: readonly number[];
+    readonly minFlexWidth?: number;
+}
+
+const cellDisplayWidth = (cell: string): number => cellWidth(stripVTControlCharacters(cell));
+
+const padCellToWidth = (cell: string, width: number): string => {
+    const visible = cellDisplayWidth(cell);
+    if (visible > width) {
+        const clipped = truncateToCells(cell, width, "…");
+        const clippedWidth = cellDisplayWidth(clipped);
+        return `${clipped}${" ".repeat(Math.max(0, width - clippedWidth))}`;
+    }
+    return `${cell}${" ".repeat(Math.max(0, width - visible))}`;
+};
+
+export const renderTable = (
+    headers: readonly string[],
+    rows: readonly (readonly string[])[],
+    options?: RenderTableOptions,
+): string => {
+    const widths = headers.map((h, i) =>
+        Math.max(cellDisplayWidth(h), ...rows.map((r) => cellDisplayWidth(r[i] ?? ""))),
+    );
+    const maxWidth = options?.maxWidth;
+    if (typeof maxWidth === "number" && Number.isFinite(maxWidth) && maxWidth >= 20 && widths.length > 0) {
+        const gapTotal = 2 * (widths.length - 1);
+        const minFlex = options?.minFlexWidth ?? 10;
+        const flexIndices =
+            options?.flexColumns && options.flexColumns.length > 0
+                ? [...options.flexColumns].filter((idx) => idx >= 0 && idx < widths.length)
+                : widths.map((_, idx) => idx);
+        let total = widths.reduce((sum, w) => sum + w, 0) + gapTotal;
+        while (total > maxWidth) {
+            let widestIdx = -1;
+            let widestVal = minFlex;
+            for (const idx of flexIndices) {
+                const w = widths[idx] ?? 0;
+                if (w > widestVal) {
+                    widestVal = w;
+                    widestIdx = idx;
+                }
+            }
+            if (widestIdx < 0) break;
+            widths[widestIdx] = (widths[widestIdx] ?? minFlex) - 1;
+            total -= 1;
+        }
+    }
     const fmt = (cells: readonly string[]) =>
-        cells.map((c, i) => c.padEnd(widths[i] ?? 0)).join("  ").trimEnd();
+        cells
+            .map((c, i) => padCellToWidth(c, widths[i] ?? 0))
+            .join("  ")
+            .replace(/[ ]+$/u, "");
     return [fmt(headers), ...rows.map(fmt)].join("\n");
+};
+
+const resolveDefaultTableMaxWidth = (maxWidth?: number): number | undefined => {
+    if (maxWidth !== undefined) return maxWidth;
+    if (process.stdout.isTTY === true && typeof process.stdout.columns === "number" && process.stdout.columns > 0) {
+        return process.stdout.columns;
+    }
+    return undefined;
 };
 
 const contextLabel = (tokens: number): string =>
@@ -472,7 +451,10 @@ const readinessLabel = (entry: Record<string, unknown>): string => {
         .join("; ");
 };
 
-export const formatModelsRows = (result: Record<string, unknown>): string => {
+export const formatModelsRows = (
+    result: Record<string, unknown>,
+    options?: { readonly maxWidth?: number },
+): string => {
     const items = Array.isArray(result.items) ? result.items : [];
     if (items.length === 0) {
         return "(no models match; use --all to include models missing local configuration)\n";
@@ -497,7 +479,11 @@ export const formatModelsRows = (result: Record<string, unknown>): string => {
             readinessLabel(r),
         ];
     });
-    let out = `${renderTable(["selector", "name", "context", "efforts", "readiness"], rows)}\n`;
+    const maxWidth = resolveDefaultTableMaxWidth(options?.maxWidth);
+    let out = `${renderTable(["selector", "name", "context", "efforts", "readiness"], rows, {
+        ...(maxWidth !== undefined ? { maxWidth } : {}),
+        flexColumns: [1, 4, 3],
+    })}\n`;
     const offset = typeof result.offset === "number" ? result.offset : 0;
     const total = typeof result.total === "number" ? result.total : items.length;
     if (typeof result.nextOffset === "number") {
@@ -508,20 +494,38 @@ export const formatModelsRows = (result: Record<string, unknown>): string => {
     return out;
 };
 
-export const formatWorkspacesRows = (result: Record<string, unknown>): string => {
+export const formatWorkspacesRows = (
+    result: Record<string, unknown>,
+    options?: { readonly maxWidth?: number },
+): string => {
     const workspaces = Array.isArray(result.workspaces) ? result.workspaces : [];
     if (workspaces.length === 0) {
         return "(no workspaces; run `plurnk` to create one)\n";
     }
+    const hasArchived = workspaces.some(
+        (item) =>
+            isRecord(item) && typeof item.archivedAt === "string" && item.archivedAt.length > 0,
+    );
     const rows = workspaces.map((item) => {
         const w = item as Record<string, unknown>;
-        return [
+        const base = [
             String(w.name ?? w.id ?? ""),
             typeof w.projectRoot === "string" && w.projectRoot.length > 0 ? w.projectRoot : "(headless)",
             typeof w.createdAt === "string" ? w.createdAt : "",
         ];
+        if (hasArchived) {
+            base.push(typeof w.archivedAt === "string" && w.archivedAt.length > 0 ? "archived" : "active");
+        }
+        return base;
     });
-    return `${renderTable(["name", "project_root", "created"], rows)}\n`;
+    const maxWidth = resolveDefaultTableMaxWidth(options?.maxWidth);
+    const headers = hasArchived
+        ? ["name", "project_root", "created", "state"]
+        : ["name", "project_root", "created"];
+    return `${renderTable(headers, rows, {
+        ...(maxWidth !== undefined ? { maxWidth } : {}),
+        flexColumns: [1],
+    })}\n`;
 };
 
 export const formatLogEntries = (entries: readonly unknown[]): string => {
@@ -582,7 +586,7 @@ export const executeFamilyCommand = async (
         parsed =
             family === "personas"
                 ? resolvePersonasFamilyCommand(args, cwd, cmdLead)
-                : parseFamilyCommandCompat(family, args);
+                : ClientKit.parseFamilyCommand(family, args);
     } catch (err) {
         const prob =
             isRecord(err) && isRecord(err.problem) ? err.problem : null;
@@ -885,16 +889,6 @@ export const executeFamilyCommand = async (
         actionName === "workspace.schedule.run" ||
         actionName === "workspace.schedule.status";
     if (hasStructuredFamilyPayload) {
-        if (family === "personas") {
-            if (isRecord(result.definition) && typeof result.definition.alias === "string") {
-                io.stdout.write(formatPersonasRows({ definitions: [result.definition] }));
-                return;
-            }
-            if (Array.isArray(result.definitions)) {
-                io.stdout.write(formatPersonasRows(result));
-                return;
-            }
-        }
         const formatted = ClientKit.formatFamilyResult(family, actionName, params, result).trimEnd();
         io.stdout.write(`${formatted}\n`);
         return;
@@ -962,14 +956,14 @@ export const executeActorsCommand = async (
     if (firstTok === "help" || firstTok === "--help" || firstTok === "-h") {
         const usage =
             io.surface === "cli"
-                ? ACTORS_USAGE_TEXT.replace(/^usage: \/?actors\b/u, "usage: plurnk actors")
-                : ACTORS_USAGE_TEXT;
+                ? ClientKit.ACTORS_USAGE.replace(/^usage: \/?actors\b/u, "usage: plurnk actors")
+                : ClientKit.ACTORS_USAGE;
         io.stdout.write(usage);
         return;
     }
-    let parsed: ReturnType<typeof parseActorsCommandCompat>;
+    let parsed: ReturnType<typeof ClientKit.parseActorsCommand>;
     try {
-        parsed = parseActorsCommandCompat(args);
+        parsed = ClientKit.parseActorsCommand(args);
     } catch (err) {
         reportUsageFailure(err, io.onError);
         return;
@@ -979,7 +973,7 @@ export const executeActorsCommand = async (
         io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return;
     }
-    const formatted = formatActorsResultCompat(parsed.sub, parsed.params, result);
+    const formatted = ClientKit.formatActorsResult(parsed.sub, parsed.params, result);
     io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
 };
 
@@ -998,23 +992,23 @@ export const executeStage2ConfigCommand = async (
         readonly onError: CommandErrorReporter;
     },
 ): Promise<void> => {
-    let parsed: ReturnType<typeof parseStage2ConfigCommandCompat>;
+    let parsed: ReturnType<typeof ClientKit.parseStage2ConfigCommand>;
     try {
-        parsed = parseStage2ConfigCommandCompat(args, { defaultScope: "workspace" });
+        parsed = ClientKit.parseStage2ConfigCommand(args, { defaultScope: "workspace" });
     } catch (err) {
         reportUsageFailure(err, io.onError);
         return;
     }
     const result = await client.action(
         parsed.actionName,
-        parsed.params,
+        parsed.params as never,
         parsed.scope === "service" ? undefined : binding,
     );
     if (io.json) {
         io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return;
     }
-    const formatted = formatStage2ConfigResultCompat(parsed, result);
+    const formatted = ClientKit.formatStage2ConfigResult(parsed, result);
     io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
 };
 
@@ -1033,9 +1027,9 @@ export const executeReadCommand = async (
         readonly onError: CommandErrorReporter;
     },
 ): Promise<void> => {
-    let parsed: ReturnType<typeof parseReadCommandCompat>;
+    let parsed: ReturnType<typeof ClientKit.parseReadCommand>;
     try {
-        parsed = parseReadCommandCompat(args);
+        parsed = ClientKit.parseReadCommand(args);
     } catch (err) {
         reportUsageFailure(err, io.onError);
         return;
@@ -1053,7 +1047,7 @@ export const executeReadCommand = async (
         io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return;
     }
-    const formatted = formatEntryReadResultCompat(result, parsed.channel);
+    const formatted = ClientKit.formatEntryReadResult(result, parsed.channel);
     io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
 };
 
@@ -1072,9 +1066,9 @@ export const executeFindCommand = async (
         readonly onError: CommandErrorReporter;
     },
 ): Promise<void> => {
-    let parsed: ReturnType<typeof parseFindCommandCompat>;
+    let parsed: ReturnType<typeof ClientKit.parseFindCommand>;
     try {
-        parsed = parseFindCommandCompat(args);
+        parsed = ClientKit.parseFindCommand(args);
     } catch (err) {
         reportUsageFailure(err, io.onError);
         return;
@@ -1095,6 +1089,6 @@ export const executeFindCommand = async (
         io.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         return;
     }
-    const formatted = formatEntryFindResultCompat(result);
+    const formatted = ClientKit.formatEntryFindResult(result);
     io.stdout.write(formatted.endsWith("\n") ? formatted : `${formatted}\n`);
 };

@@ -221,11 +221,81 @@ export const fetchWithCredentialRetry = async (
     return res;
 };
 
+export const MAX_INLINE_RESOURCE_BYTES = 256 * 1024;
+
+export const isTextualMimeType = (rawMime: string | null | undefined): boolean => {
+    if (typeof rawMime !== "string") return true;
+    const essence = (rawMime.split(";", 1)[0] ?? "").trim().toLowerCase();
+    if (essence.length === 0) return true;
+    if (essence.startsWith("text/")) return true;
+    if (essence.endsWith("+json") || essence.endsWith("+xml")) return true;
+    return (
+        essence === "application/json" ||
+        essence === "application/xml" ||
+        essence === "application/javascript" ||
+        essence === "application/ecmascript" ||
+        essence === "application/typescript" ||
+        essence === "application/x-typescript" ||
+        essence === "application/yaml" ||
+        essence === "application/x-yaml" ||
+        essence === "application/toml" ||
+        essence === "application/x-sh" ||
+        essence === "application/sql" ||
+        essence === "application/graphql" ||
+        essence === "application/jsonl" ||
+        essence === "application/x-ndjson"
+    );
+};
+
+const readBoundedTextResponse = async (res: Response, maxBytes: number): Promise<string | null> => {
+    const contentLengthHeader = res.headers.get("content-length");
+    if (contentLengthHeader !== null && /^\d+$/u.test(contentLengthHeader.trim())) {
+        const declared = Number.parseInt(contentLengthHeader.trim(), 10);
+        if (declared > maxBytes) {
+            await res.body?.cancel().catch(() => undefined);
+            return null;
+        }
+    }
+    if (res.body === null) {
+        return "";
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value !== undefined) {
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    await reader.cancel().catch(() => undefined);
+                    return null;
+                }
+                chunks.push(value);
+            }
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder("utf-8").decode(merged);
+};
+
 const fetchResourceLinkText = async (
     baseUrl: string,
     uri: string,
     fetchAuth: (input: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]) => Promise<Response>,
+    declaredMimeType?: string | null,
 ): Promise<string | null> => {
+    if (typeof declaredMimeType === "string" && declaredMimeType.trim().length > 0 && !isTextualMimeType(declaredMimeType)) {
+        return null;
+    }
     let targetUrl: string;
     try {
         targetUrl = new URL(uri, baseUrl).href;
@@ -241,7 +311,12 @@ const fetchResourceLinkText = async (
             void res.body?.cancel().catch(() => undefined);
             return null;
         }
-        return await res.text();
+        const responseMime = res.headers.get("content-type");
+        if (responseMime !== null && responseMime.trim().length > 0 && !isTextualMimeType(responseMime)) {
+            void res.body?.cancel().catch(() => undefined);
+            return null;
+        }
+        return await readBoundedTextResponse(res, MAX_INLINE_RESOURCE_BYTES);
     } catch {
         return null;
     }
@@ -259,7 +334,12 @@ export const hydrateSessionUpdate = async (
         SessionUpdate.isAgentThoughtChunk(update)
     ) {
         if (ContentBlock.isResourceLink(update.content)) {
-            const fetched = await fetchResourceLinkText(baseUrl, update.content.uri, fetchAuth);
+            const fetched = await fetchResourceLinkText(
+                baseUrl,
+                update.content.uri,
+                fetchAuth,
+                update.content.mimeType,
+            );
             if (fetched !== null) {
                 return {
                     ...params,
@@ -281,7 +361,7 @@ export const hydrateSessionUpdate = async (
             const hydratedBlocks: ContentBlock[] = [];
             for (const block of update.content) {
                 if (ContentBlock.isResourceLink(block)) {
-                    const fetched = await fetchResourceLinkText(baseUrl, block.uri, fetchAuth);
+                    const fetched = await fetchResourceLinkText(baseUrl, block.uri, fetchAuth, block.mimeType);
                     if (fetched !== null) {
                         hydratedBlocks.push({ type: "text", text: fetched });
                         continue;
@@ -330,7 +410,12 @@ export const hydrateSessionUpdate = async (
             const hydratedContent: ToolCallContent[] = [];
             for (const item of update.content) {
                 if (ToolCallContent.isContent(item) && ContentBlock.isResourceLink(item.content)) {
-                    const fetched = await fetchResourceLinkText(baseUrl, item.content.uri, fetchAuth);
+                    const fetched = await fetchResourceLinkText(
+                        baseUrl,
+                        item.content.uri,
+                        fetchAuth,
+                        item.content.mimeType,
+                    );
                     if (fetched !== null) {
                         hydratedContent.push({
                             ...item,
@@ -373,18 +458,31 @@ export const reconnectBoundSessions = async (
         const window = trackedSession?.window ?? entry.window ?? true;
         trackedSession?.beginReplay();
         try {
-            const resumed = await conn.agent.request(methods.agent.session.resume, {
-                sessionId,
-                cwd: entry.cwd,
-                replayFrom: { type: "start" },
-                _meta: {
-                    plurnk: {
-                        window,
-                        ...(window ? { bodies: "link" } : {}),
-                        ...(interactive !== undefined ? { interactive } : {}),
+            const latestCursorId =
+                trackedSession !== undefined ? [...trackedSession.cursors.keys()].at(-1) : undefined;
+            const requestResume = (
+                replayFrom:
+                    | { readonly type: "start" }
+                    | { readonly type: "_plurnk_cursor"; readonly cursorId: string },
+            ) =>
+                conn.agent.request(methods.agent.session.resume, {
+                    sessionId,
+                    cwd: entry.cwd,
+                    replayFrom: replayFrom as unknown as { readonly type: "start" },
+                    _meta: {
+                        plurnk: {
+                            window,
+                            ...(window ? { bodies: "link" } : {}),
+                            ...(interactive !== undefined ? { interactive } : {}),
+                        },
                     },
-                },
-            });
+                });
+            const resumed =
+                latestCursorId !== undefined && latestCursorId.length > 0
+                    ? await requestResume({ type: "_plurnk_cursor", cursorId: latestCursorId }).catch(() =>
+                          requestResume({ type: "start" }),
+                      )
+                    : await requestResume({ type: "start" });
             if (trackedSession !== undefined) {
                 if (resumed.configOptions && resumed.configOptions.length > 0) {
                     trackedSession.configOptions = [...resumed.configOptions];

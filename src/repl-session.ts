@@ -9,7 +9,7 @@ import {
     ensureDaemonConnected,
     type CliCommonOptions,
 } from "./cli-connection.ts";
-import { downloadShareToPath, resolveSessionShareScope } from "./cli-share.ts";
+import { downloadShareToPath, isAtifJsonDestination, resolveSessionShareScope } from "./cli-share.ts";
 import { getThemeOverride, isThemeMode, setThemeMode } from "./color.ts";
 import {
     executeFamilyCommand,
@@ -153,6 +153,7 @@ export const runReplSession = async (
             workspace: state.currentWorkspace,
             session: state.currentSessionName,
             cwd: state.currentProjectRoot,
+            daemonVersion: client.initializeResponse?.info?.version ?? null,
             configOptions: targetSession.configOptions,
             availableCommands: targetSession.availableCommands,
             promptSuggestions: targetSession.promptSuggestions,
@@ -351,7 +352,11 @@ export const runReplSession = async (
     try {
         await ensureDaemonConnected(client, options);
         assertSessionAuthority(client);
-        const catalog = createReplCatalogFetchers(client, customStreams);
+        const catalog = createReplCatalogFetchers(client, customStreams, () => ({
+            ...(state.activeSession !== null ? { sessionId: state.activeSession.sessionId } : {}),
+            workspace: state.currentWorkspace,
+            session: state.currentSessionName,
+        }));
         const bindSession = (
             workspaceName: string | undefined,
             sessionName: string,
@@ -397,11 +402,15 @@ export const runReplSession = async (
                 sessionId: session.sessionId,
                 sessionMeta: session.meta,
                 workspace: state.currentWorkspace,
+                session: state.currentSessionName,
             });
+            const postRunFormat =
+                options.shareFormat ??
+                (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
             await downloadShareToPath(client, options, {
                 dest: options.shareFolder,
-                format: "digest-tar",
-                forceMode: "directory",
+                format: postRunFormat,
+                ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
                 ...scope,
             });
         }

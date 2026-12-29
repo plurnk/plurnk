@@ -1971,9 +1971,10 @@ test("{§cli-rendering} {§cli-markdown-projection} {§cli-session-status} {§cl
     assert.equal(surface.chromeChildCount, 5, "TuiMainScreen holds exactly 5 top-level containers");
     assert.deepEqual(surface.renderLiveLines(80), [], "live reasoning region occupies 0 lines when idle");
 
-    // While a loop is active, #live reserves 3 reasoning lines + 1 activity line (4 lines total) to prevent jumping
+    // Two-stage #live reservation (#367): 1 activity line on loop start, expanding monotonically to 4 lines on first reasoning chunk
     surface.setLoopActive(true);
-    assert.deepEqual(surface.renderLiveLines(80), ["", "", "", ""]);
+    assert.deepEqual(surface.renderLiveLines(80), [""]);
+    surface.expandLiveForReasoning();
     surface.setLive("thought-line-1");
     assert.deepEqual(surface.renderLiveLines(80), ["thought-line-1", "", "", ""]);
 

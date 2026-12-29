@@ -35,6 +35,10 @@ plurnk # starts the background daemon on first launch
 ```sh
 curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | sh
 plurnk # starts the background daemon on first launch
+
+# Reproducible version + Node.js SHA-256 pinned install (glibc and Alpine/musl):
+curl -fsSL https://raw.githubusercontent.com/plurnk/plurnk/main/install.sh | \
+  PLURNK_NODE_SHA256=<64-hex-sha256> sh -s -- --version 14.5.0 --node-version 26.0.0
 ```
 
 ### Mac

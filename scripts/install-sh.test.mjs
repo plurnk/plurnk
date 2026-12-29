@@ -174,24 +174,30 @@ process.stdout.write(JSON.stringify({
     return join(pkgDir, tgzName);
 };
 
-const buildSyntheticNodeArchive = (workDir, os, arch) => {
-    const archiveStem = `node-v26.99.0-${os}-${arch}`;
-    const stageRoot = join(workDir, "node-dist-stage");
+const buildSyntheticNodeArchive = (
+    workDir,
+    os,
+    arch,
+    { version = "26.99.0", libcSuffix = "", npmStub = null } = {},
+) => {
+    const archiveStem = `node-v${version}-${os}-${arch}${libcSuffix}`;
+    const stageRoot = join(workDir, `node-dist-stage-${version}${libcSuffix}`);
     const binDir = join(stageRoot, archiveStem, "bin");
     mkdirSync(binDir, { recursive: true });
 
     const realNode = process.execPath;
     const realNpm = execFileSync("sh", ["-c", "command -v npm"], { encoding: "utf8" }).trim();
+    const major = version.split(".")[0];
 
-    // Isolated node wrapper delegates to real Node >= 26 while stamping PLURNK_SYNTHETIC_NODE26=1
+    // Isolated node wrapper delegates to real Node >= 26 while stamping PLURNK_ISOLATED_MARKER
     writeFileSync(
         join(binDir, "node"),
         `#!/bin/sh
 if [ "\${1:-}" = "-p" ]; then
-    printf '26\\n'
+    printf '%s\\n' '${major}'
     exit 0
 fi
-PLURNK_ISOLATED_MARKER=isolated-26 exec "${realNode}" "$@"
+PLURNK_ISOLATED_MARKER=isolated-${version}${libcSuffix} exec "${realNode}" "$@"
 `,
         "utf8",
     );
@@ -199,7 +205,9 @@ PLURNK_ISOLATED_MARKER=isolated-26 exec "${realNode}" "$@"
 
     writeFileSync(
         join(binDir, "npm"),
-        `#!/bin/sh
+        npmStub !== null
+            ? npmStub
+            : `#!/bin/sh
 exec "${realNode}" "${realNpm}" "$@"
 `,
         "utf8",
@@ -579,6 +587,289 @@ exec /usr/bin/uname "$@"
         assert.equal(existsSync(join(devcontainerStage, "usr", "local", "share", "applications")), false);
         assert.equal(existsSync(join(devcontainerStage, "usr", "local", "lib", "systemd")), false);
     } finally {
+        rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test("{§cli-invocation} {§cli-conformance}: install.sh enforces --version / PLURNK_VERSION, --node-version / PLURNK_NODE_SHA256 isolated verification, and Alpine/musl Linux archive selection (#376)", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "plurnk-install-pin-musl-"));
+    const { os, arch } = detectDistPlatform();
+    const tarball = buildSyntheticPackageTarball(tmp);
+    const realNode = process.execPath;
+    const realNpm = execFileSync("sh", ["-c", "command -v npm"], { encoding: "utf8" }).trim();
+    const npmArgsLog = join(tmp, "npm-install-args.log");
+
+    // Stub npm that records the requested package spec and installs the local synthetic tarball offline
+    const npmStubScript = `#!/bin/sh
+last=""
+for arg in "$@"; do
+    last="$arg"
+done
+printf '%s\\n' "$last" >> "${npmArgsLog}"
+prefix=""
+prev=""
+for arg in "$@"; do
+    if [ "$prev" = "--prefix" ]; then
+        prefix="$arg"
+    fi
+    prev="$arg"
+done
+exec "${realNode}" "${realNpm}" install --prefix "$prefix" --no-fund --no-audit --ignore-scripts "${tarball}"
+`;
+    const stubNpmDir = join(tmp, "stub-npm-bin");
+    mkdirSync(stubNpmDir, { recursive: true });
+    writeFileSync(join(stubNpmDir, "npm"), npmStubScript, "utf8");
+    chmodSync(join(stubNpmDir, "npm"), 0o755);
+
+    // 1. --help prints pinning options and environment variables
+    const helpRes = spawnSync("sh", [INSTALL_SH, "--help"], { encoding: "utf8" });
+    assert.equal(helpRes.status, 0);
+    assert.match(helpRes.stdout, /--version <X\.Y\.Z>/u);
+    assert.match(helpRes.stdout, /--node-version <26\.Y\.Z>/u);
+    assert.match(helpRes.stdout, /PLURNK_VERSION/u);
+    assert.match(helpRes.stdout, /PLURNK_NODE_VERSION/u);
+    assert.match(helpRes.stdout, /PLURNK_NODE_SHA256/u);
+
+    // 2. Malformed flags and env vars fail closed with exit 64 before creating directories
+    const badCases = [
+        { args: ["--version"], env: {}, label: "missing --version arg" },
+        { args: ["--version", ""], env: {}, label: "empty --version" },
+        { args: ["--version=latest"], env: {}, label: "dist-tag latest" },
+        { args: ["--version", "^14.5.0"], env: {}, label: "semver caret range" },
+        { args: ["--version", "14.5"], env: {}, label: "2-part version" },
+        { args: ["--version", "14.5.0;echo"], env: {}, label: "shell metacharacter" },
+        { args: [], env: { PLURNK_VERSION: ">=14.0.0" }, label: "PLURNK_VERSION range" },
+        { args: ["--node-version"], env: {}, label: "missing --node-version arg" },
+        { args: ["--node-version="], env: {}, label: "empty --node-version=" },
+        { args: ["--node-version", "25.9.9"], env: {}, label: "Node major < 26" },
+        { args: ["--node-version=v22.14.0"], env: {}, label: "Node v22 < 26" },
+        { args: [], env: { PLURNK_NODE_VERSION: "24.0.0" }, label: "PLURNK_NODE_VERSION < 26" },
+        { args: [], env: { PLURNK_NODE_VERSION: "26.1.0-rc.1" }, label: "prerelease node version" },
+        { args: [], env: { PLURNK_NODE_SHA256: "abc123" }, label: "short sha256" },
+        { args: [], env: { PLURNK_NODE_SHA256: `${"g".repeat(64)}` }, label: "non-hex sha256" },
+        { args: [], env: { PLURNK_INSTALL_LIBC: "uclibc" }, label: "invalid PLURNK_INSTALL_LIBC" },
+        { args: ["--bogus"], env: {}, label: "unknown CLI option" },
+    ];
+    for (const [idx, c] of badCases.entries()) {
+        const failHome = join(tmp, `fail-home-${String(idx)}`);
+        const failBin = join(tmp, `fail-bin-${String(idx)}`);
+        const res = spawnSync("sh", [INSTALL_SH, ...c.args], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                PLURNK_INSTALL_HOME: failHome,
+                PLURNK_BIN_DIR: failBin,
+                ...c.env,
+            },
+        });
+        assert.equal(res.status, 64, `${c.label}: expected exit 64, got ${String(res.status)} (${res.stderr})`);
+        assert.equal(existsSync(failHome), false, `${c.label}: must not create install home`);
+        assert.equal(existsSync(failBin), false, `${c.label}: must not create bin dir`);
+    }
+
+    // 3. Valid --version / PLURNK_VERSION pins @plurnk/plurnk@<version> (CLI flag overrides env, leading v stripped)
+    const pinVerRes1 = spawnSync("sh", [INSTALL_SH, "--version", "v14.5.0"], {
+        encoding: "utf8",
+        env: {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-pin1"),
+            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
+            PLURNK_VERSION: "14.1.0",
+            PLURNK_INSTALL_HOME: join(tmp, "home-pin1"),
+            PLURNK_BIN_DIR: join(tmp, "bin-pin1"),
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        },
+    });
+    assert.equal(pinVerRes1.status, 0, pinVerRes1.stderr);
+
+    const pinVerRes2 = spawnSync("sh", [INSTALL_SH], {
+        encoding: "utf8",
+        env: {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-pin2"),
+            PATH: `${stubNpmDir}:${process.env.PATH ?? ""}`,
+            PLURNK_VERSION: "v14.6.0-rc.2",
+            PLURNK_INSTALL_HOME: join(tmp, "home-pin2"),
+            PLURNK_BIN_DIR: join(tmp, "bin-pin2"),
+            PLURNK_INSTALL_DESKTOP: "0",
+            PLURNK_NODE_DIST_URL: "http://127.0.0.1:9/dist",
+        },
+    });
+    assert.equal(pinVerRes2.status, 0, pinVerRes2.stderr);
+    const loggedSpecs = readFileSync(npmArgsLog, "utf8").trim().split("\n");
+    assert.deepEqual(loggedSpecs, ["@plurnk/plurnk@14.5.0", "@plurnk/plurnk@14.6.0-rc.2"]);
+
+    // 4. --node-version / PLURNK_NODE_SHA256 forces isolated Node download even when ambient Node >= 26 is on PATH,
+    //    verifies digest match/mismatch, and selects musl Linux archives (-musl) on Alpine/musl hosts
+    const glibc26 = buildSyntheticNodeArchive(tmp, os, arch, { version: "26.4.2", npmStub: npmStubScript });
+    const glibcOther = buildSyntheticNodeArchive(tmp, os, arch, { version: "26.99.0", npmStub: npmStubScript });
+    const muslLinux = buildSyntheticNodeArchive(tmp, "linux", arch, {
+        version: "26.4.2",
+        libcSuffix: "-musl",
+        npmStub: npmStubScript,
+    });
+
+    const archivesByName = new Map([
+        [glibc26.archiveName, readFileSync(glibc26.archivePath)],
+        [glibcOther.archiveName, readFileSync(glibcOther.archivePath)],
+        [muslLinux.archiveName, readFileSync(muslLinux.archivePath)],
+    ]);
+    let tamperArchiveBytes = false;
+    const requestedPaths = [];
+    const server = http.createServer((req, res) => {
+        requestedPaths.push(req.url ?? "");
+        if (req.url === "/v26.4.2/SHASUMS256.txt" || req.url === "/SHASUMS256.txt") {
+            res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+            res.end(
+                [
+                    `${glibcOther.sha256}  ${glibcOther.archiveName}`,
+                    `${glibc26.sha256}  ${glibc26.archiveName}`,
+                    `${muslLinux.sha256}  ${muslLinux.archiveName}`,
+                ].join("\n") + "\n",
+            );
+            return;
+        }
+        const baseName = (req.url ?? "").split("/").pop() ?? "";
+        const bytes = archivesByName.get(baseName);
+        if (bytes !== undefined) {
+            res.writeHead(200, { "content-type": "application/gzip" });
+            res.end(tamperArchiveBytes ? Buffer.from("corrupted-bytes") : bytes);
+            return;
+        }
+        res.writeHead(404).end();
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const runInstallAsync = (args, env) =>
+        new Promise((resolveRun, rejectRun) => {
+            const child = spawn("sh", [INSTALL_SH, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+            let stdout = "";
+            let stderr = "";
+            child.stdout.setEncoding("utf8");
+            child.stderr.setEncoding("utf8");
+            child.stdout.on("data", (chunk) => {
+                stdout += chunk;
+            });
+            child.stderr.on("data", (chunk) => {
+                stderr += chunk;
+            });
+            child.on("error", rejectRun);
+            child.on("close", (status) => resolveRun({ status, stdout, stderr }));
+        });
+
+    try {
+        const distBase = `http://127.0.0.1:${String(addr.port)}/v26.4.2`;
+
+        // 4a. Pinned PLURNK_NODE_SHA256 mismatching SHASUMS256.txt aborts with exit 1 BEFORE downloading tarball!
+        requestedPaths.length = 0;
+        const mismatchShaHome = join(tmp, "sha-mismatch-home");
+        const mismatchRes = await runInstallAsync(["--node-version=v26.4.2"], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-mismatch"),
+            PLURNK_INSTALL_HOME: mismatchShaHome,
+            PLURNK_BIN_DIR: join(tmp, "bin-mismatch"),
+            PLURNK_NODE_DIST_URL: distBase,
+            PLURNK_NODE_SHA256: "f".repeat(64),
+            PLURNK_INSTALL_LIBC: "glibc",
+            PLURNK_INSTALL_DESKTOP: "0",
+        });
+        assert.equal(mismatchRes.status, 1);
+        assert.match(mismatchRes.stderr, /SHA-256 verification failed/u);
+        assert.deepEqual(requestedPaths, ["/v26.4.2/SHASUMS256.txt"], "must abort before fetching tarball when SHASUMS256.txt disagrees with PLURNK_NODE_SHA256");
+        assert.equal(existsSync(join(mismatchShaHome, "node")), false);
+
+        // 4b. Matching uppercase PLURNK_NODE_SHA256 + --node-version=26.4.2 forces isolated install even with Node >= 26 on PATH
+        //     and aborts if downloaded tarball bytes are corrupted
+        tamperArchiveBytes = true;
+        const tamperedBytesHome = join(tmp, "sha-tampered-bytes");
+        const tamperedRes = await runInstallAsync(["--node-version=26.4.2"], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-tampered"),
+            PLURNK_INSTALL_HOME: tamperedBytesHome,
+            PLURNK_BIN_DIR: join(tmp, "bin-tampered"),
+            PLURNK_NODE_DIST_URL: distBase,
+            PLURNK_NODE_SHA256: glibc26.sha256.toUpperCase(),
+            PLURNK_INSTALL_LIBC: "glibc",
+            PLURNK_INSTALL_DESKTOP: "0",
+        });
+        assert.equal(tamperedRes.status, 1);
+        assert.match(tamperedRes.stderr, /SHA-256 verification failed/u);
+        assert.equal(existsSync(join(tamperedBytesHome, "node")), false);
+
+        tamperArchiveBytes = false;
+        const pinnedNodeHome = join(tmp, "pinned-node-home");
+        const pinnedNodeBin = join(tmp, "pinned-node-bin");
+        const pinnedOkRes = await runInstallAsync(["--version=14.5.0", "--node-version", "v26.4.2"], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-pinned-ok"),
+            PLURNK_INSTALL_HOME: pinnedNodeHome,
+            PLURNK_BIN_DIR: pinnedNodeBin,
+            PLURNK_NODE_DIST_URL: distBase,
+            PLURNK_NODE_SHA256: glibc26.sha256.toUpperCase(),
+            PLURNK_INSTALL_LIBC: "glibc",
+            PLURNK_INSTALL_DESKTOP: "0",
+        });
+        assert.equal(pinnedOkRes.status, 0, `stdout: ${pinnedOkRes.stdout}\nstderr: ${pinnedOkRes.stderr}`);
+        assert.equal(existsSync(join(pinnedNodeHome, "node", "bin", "node")), true, "must install isolated node even when host node >= 26");
+        const pinnedWrapperText = readFileSync(join(pinnedNodeBin, "plurnk"), "utf8");
+        assert.match(pinnedWrapperText, /node\/bin\/node/u);
+
+        // 4c. Linux musl detection: both PLURNK_INSTALL_LIBC=musl and ldd --version reporting musl select -musl.tar.gz!
+        const muslStubDir = join(tmp, "musl-stubs");
+        mkdirSync(muslStubDir, { recursive: true });
+        writeFileSync(
+            join(muslStubDir, "uname"),
+            `#!/bin/sh
+if [ "\${1:-}" = "-s" ]; then
+    printf 'Linux\\n'
+    exit 0
+fi
+exec /usr/bin/uname "$@"
+`,
+            "utf8",
+        );
+        chmodSync(join(muslStubDir, "uname"), 0o755);
+        writeFileSync(
+            join(muslStubDir, "ldd"),
+            `#!/bin/sh
+printf 'musl libc (x86_64)\\nVersion 1.2.5\\n' >&2
+exit 1
+`,
+            "utf8",
+        );
+        chmodSync(join(muslStubDir, "ldd"), 0o755);
+
+        requestedPaths.length = 0;
+        const muslAutoHome = join(tmp, "musl-auto-home");
+        const muslAutoRes = await runInstallAsync(["--node-version", "26.4.2"], {
+            ...process.env,
+            HOME: tmp,
+            XDG_DATA_HOME: join(tmp, "xdg-musl-auto"),
+            PATH: `${muslStubDir}:${process.env.PATH ?? ""}`,
+            PLURNK_INSTALL_HOME: muslAutoHome,
+            PLURNK_BIN_DIR: join(tmp, "bin-musl-auto"),
+            PLURNK_NODE_DIST_URL: distBase,
+            PLURNK_NODE_SHA256: muslLinux.sha256,
+            PLURNK_INSTALL_DESKTOP: "0",
+        });
+        assert.equal(muslAutoRes.status, 0, `stdout: ${muslAutoRes.stdout}\nstderr: ${muslAutoRes.stderr}`);
+        assert.ok(
+            requestedPaths.includes(`/v26.4.2/${muslLinux.archiveName}`),
+            `expected musl archive request in ${JSON.stringify(requestedPaths)}`,
+        );
+        const muslNodeScript = readFileSync(join(muslAutoHome, "node", "bin", "node"), "utf8");
+        assert.match(muslNodeScript, /isolated-26\.4\.2-musl/u);
+    } finally {
+        server.closeAllConnections();
+        await new Promise((r) => server.close(() => r()));
         rmSync(tmp, { recursive: true, force: true });
     }
 });

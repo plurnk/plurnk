@@ -432,69 +432,109 @@ export const runCliPrompt = async (
         };
         const onSigInt = () => onSignal(130);
         const onSigTerm = () => onSignal(143);
+        let shareAttempted = false;
+        const exportPostRunShare = async (bestEffort: boolean): Promise<void> => {
+            if (shareAttempted || options.shareFolder === undefined || options.shareFolder.length === 0) {
+                return;
+            }
+            shareAttempted = true;
+            const scope = resolveSessionShareScope({
+                sessionId: session.sessionId,
+                sessionMeta: session.meta,
+                workspace: options.workspace,
+            });
+            const postRunFormat =
+                options.shareFormat ??
+                (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
+            try {
+                await downloadShareToPath(client, options, {
+                    dest: options.shareFolder,
+                    format: postRunFormat,
+                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
+                    ...scope,
+                });
+            } catch (shareErr) {
+                if (!bestEffort) {
+                    throw shareErr;
+                }
+                if (!options.json) {
+                    const shareProblem =
+                        shareErr instanceof ClientCliError
+                            ? shareErr.problem
+                            : {
+                                  type: "https://problems.plurnk.xyz/client/share-failed",
+                                  title: "Share export failed",
+                                  status: 500,
+                                  detail: shareErr instanceof Error ? shareErr.message : String(shareErr),
+                              };
+                    writeErrorJsonl(streams.stderr, shareProblem);
+                }
+            }
+        };
+
         process.on("SIGINT", onSigInt);
         process.on("SIGTERM", onSigTerm);
 
-        let effectivePromptText = promptText;
-        if (shellTurnCmd !== null) {
-            const stmt = `plurnk.sh(${JSON.stringify({ command: shellTurnCmd })})`;
-            const execRes = await client.action(
-                "op.exec",
-                { text: stmt },
-                {
-                    sessionId: session.sessionId,
-                    workspace: typeof wsInit?.name === "string" ? wsInit.name : options.workspace,
-                    session:
-                        typeof plurnkInitMeta?.sessionName === "string"
-                            ? plurnkInitMeta.sessionName
-                            : (options.sessionId ?? "session1"),
-                    cwd: options.cwd,
-                },
-            );
-            const firstExec = (execRes.results ?? [])[0] as
-                | {
-                      readonly status?: number;
-                      readonly exitCode?: number;
-                      readonly stdout?: string;
-                      readonly stderr?: string;
-                      readonly content?: string;
-                      readonly problem?: Record<string, unknown>;
-                  }
-                | undefined;
-            if (
-                typeof firstExec?.status === "number" &&
-                firstExec.status >= 400 &&
-                typeof firstExec.exitCode !== "number"
-            ) {
-                const execProblem = firstExec.problem ?? {
-                    type: "https://problems.plurnk.xyz/client/exec-failed",
-                    title: "Execution failed",
-                    status: firstExec.status,
-                    detail: `Shell execution failed with status ${String(firstExec.status)}.`,
-                };
-                if (options.json) {
-                    streams.stdout.write(`${JSON.stringify({ schemaVersion: 6, problem: execProblem })}\n`);
-                } else {
-                    writeErrorJsonl(streams.stderr, execProblem);
-                }
-                return firstExec.status === 499 ? 3 : 4;
-            }
-            effectivePromptText = formatShellTurnPrompt(shellTurnCmd, firstExec);
-        }
-
-        const startedAt = Date.now();
-        promptDispatched = true;
-        session.state = "running";
-
-        if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
-            timeoutHandle = setTimeout(() => {
-                timedOut = true;
-                void client.cancel(session.sessionId).catch(() => {});
-                armCancelGrace();
-            }, options.timeoutMs);
-        }
-
         try {
+            let effectivePromptText = promptText;
+            if (shellTurnCmd !== null) {
+                const stmt = `plurnk.sh(${JSON.stringify({ command: shellTurnCmd })})`;
+                const execRes = await client.action(
+                    "op.exec",
+                    { text: stmt },
+                    {
+                        sessionId: session.sessionId,
+                        workspace: typeof wsInit?.name === "string" ? wsInit.name : options.workspace,
+                        session:
+                            typeof plurnkInitMeta?.sessionName === "string"
+                                ? plurnkInitMeta.sessionName
+                                : (options.sessionId ?? "session1"),
+                        cwd: options.cwd,
+                    },
+                );
+                const firstExec = (execRes.results ?? [])[0] as
+                    | {
+                          readonly status?: number;
+                          readonly exitCode?: number;
+                          readonly stdout?: string;
+                          readonly stderr?: string;
+                          readonly content?: string;
+                          readonly problem?: Record<string, unknown>;
+                      }
+                    | undefined;
+                if (
+                    typeof firstExec?.status === "number" &&
+                    firstExec.status >= 400 &&
+                    typeof firstExec.exitCode !== "number"
+                ) {
+                    const execProblem = firstExec.problem ?? {
+                        type: "https://problems.plurnk.xyz/client/exec-failed",
+                        title: "Execution failed",
+                        status: firstExec.status,
+                        detail: `Shell execution failed with status ${String(firstExec.status)}.`,
+                    };
+                    if (options.json) {
+                        streams.stdout.write(`${JSON.stringify({ schemaVersion: 6, problem: execProblem })}\n`);
+                    } else {
+                        writeErrorJsonl(streams.stderr, execProblem);
+                    }
+                    return firstExec.status === 499 ? 3 : 4;
+                }
+                effectivePromptText = formatShellTurnPrompt(shellTurnCmd, firstExec);
+            }
+
+            const startedAt = Date.now();
+            promptDispatched = true;
+            session.state = "running";
+
+            if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
+                timeoutHandle = setTimeout(() => {
+                    timedOut = true;
+                    void client.cancel(session.sessionId).catch(() => {});
+                    armCancelGrace();
+                }, options.timeoutMs);
+            }
+
             const promptMeta: Record<string, unknown> = {
                 plurnk: {
                     interactive: false,
@@ -522,23 +562,6 @@ export const runCliPrompt = async (
                 cancelGracePromise,
             ]);
             flushReasoningNewline();
-
-            if (options.shareFolder !== undefined && options.shareFolder.length > 0) {
-                const scope = resolveSessionShareScope({
-                    sessionId: session.sessionId,
-                    sessionMeta: session.meta,
-                    workspace: options.workspace,
-                });
-                const postRunFormat =
-                    options.shareFormat ??
-                    (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
-                await downloadShareToPath(client, options, {
-                    dest: options.shareFolder,
-                    format: postRunFormat,
-                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
-                    ...scope,
-                });
-            }
 
             const disconnectProblem: Record<string, unknown> | undefined = !turnSettled
                 ? (reportedProblem ?? {
@@ -658,6 +681,10 @@ export const runCliPrompt = async (
                       : stopReason === "refusal" || stopReason === "error"
                         ? 500
                         : 200;
+
+            const primaryRunClean =
+                interruptedExitCode === null && !timedOut && turnSettled && finalStatus < 400;
+            await exportPostRunShare(!primaryRunClean);
 
             const turnCount = !turnSettled
                 ? null
@@ -792,6 +819,7 @@ export const runCliPrompt = async (
             if (cancelGraceTimer !== undefined) clearTimeout(cancelGraceTimer);
             process.removeListener("SIGINT", onSigInt);
             process.removeListener("SIGTERM", onSigTerm);
+            await exportPostRunShare(true);
         }
     } finally {
         if (streams.stdin === process.stdin) {

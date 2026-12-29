@@ -1,6 +1,9 @@
 #!/bin/sh
-# POSIX installer for @plurnk/plurnk with isolated SHA-256-verified Node.js 26 fallback.
+# POSIX installer for @plurnk/plurnk with SHA-256-verified release archive and Node.js 26 fallback.
 set -eu
+
+DEFAULT_PLURNK_VERSION="14.5.0"
+DEFAULT_PLURNK_SHA256=""
 
 DESTDIR_ROOT="${DESTDIR:-}"
 case "$DESTDIR_ROOT" in
@@ -23,26 +26,35 @@ else
     RUNTIME_BIN_DIR="${BIN_DIR#"$DESTDIR_ROOT"}"
 fi
 NODE_DIST_URL_OVERRIDE="${PLURNK_NODE_DIST_URL:-}"
-NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-@plurnk/plurnk}"
+RELEASE_BASE_URL="${PLURNK_RELEASE_BASE_URL:-https://github.com/plurnk/plurnk/releases/download}"
+REGISTRY_URL="${PLURNK_REGISTRY_URL:-https://registry.npmjs.org}"
+TARBALL_URL_OVERRIDE="${PLURNK_TARBALL_URL:-}"
+EXPLICIT_NPM_PACKAGE="${PLURNK_NPM_PACKAGE:-}"
+NPM_PACKAGE="${EXPLICIT_NPM_PACKAGE:-@plurnk/plurnk}"
 FORCE_ISOLATED="${PLURNK_ISOLATED_NODE:-0}"
 INSTALL_DESKTOP="${PLURNK_INSTALL_DESKTOP:-1}"
 INSTALL_SYSTEMD="${PLURNK_INSTALL_SYSTEMD:-1}"
 
 print_usage() {
-    cat <<'EOF'
-usage: install.sh [--version <X.Y.Z>] [--node-version <26.Y.Z>] [--uninstall]
+    cat <<EOF
+usage: install.sh [--version <X.Y.Z>] [--sha256 <64-hex>] [--node-version <26.Y.Z>] [--uninstall]
 
 options:
-  --version <X.Y.Z>       Install exact @plurnk/plurnk SemVer release (env: PLURNK_VERSION)
+  --version <X.Y.Z>       Install exact @plurnk/plurnk SemVer release (default: ${DEFAULT_PLURNK_VERSION}; env: PLURNK_VERSION)
+  --sha256 <64-hex>       Expected 64-hex SHA-256 digest of @plurnk/plurnk tarball (env: PLURNK_SHA256)
   --node-version <26.Y.Z> Download exact isolated Node.js >= 26 release (env: PLURNK_NODE_VERSION)
   --uninstall             Remove installed binaries, runtime, manpages, completions, and desktop files
   -h, --help              Print this help message and exit
 
 environment:
-  PLURNK_VERSION          Exact @plurnk/plurnk SemVer version to install
+  PLURNK_VERSION          Exact @plurnk/plurnk SemVer version to install (default: ${DEFAULT_PLURNK_VERSION})
+  PLURNK_SHA256           Expected 64-hex SHA-256 digest of the @plurnk/plurnk tarball
   PLURNK_NODE_VERSION     Exact isolated Node.js SemVer version (>= 26.0.0)
   PLURNK_NODE_SHA256      Expected 64-hex SHA-256 digest of the Node.js archive
   PLURNK_INSTALL_LIBC     Override Linux libc detection (musl or glibc)
+  PLURNK_RELEASE_BASE_URL Release checksum base URL (default: GitHub Releases)
+  PLURNK_REGISTRY_URL     npm registry tarball base URL (default: https://registry.npmjs.org)
+  PLURNK_TARBALL_URL      Override exact @plurnk/plurnk tarball download URL
   PLURNK_NODE_DIST_URL    Node.js distribution base URL
   PLURNK_INSTALL_HOME     Installation root directory
   PLURNK_BIN_DIR          Executable wrapper directory
@@ -52,6 +64,8 @@ EOF
 UNINSTALL_MODE=0
 HAS_VERSION_PIN=0
 RAW_VERSION=""
+HAS_SHA256_PIN=0
+RAW_SHA256=""
 HAS_NODE_VERSION_PIN=0
 RAW_NODE_VERSION=""
 
@@ -75,6 +89,20 @@ while [ "$#" -gt 0 ]; do
             RAW_VERSION="${1#--version=}"
             shift
             ;;
+        --sha256)
+            if [ "$#" -lt 2 ]; then
+                printf 'plurnk install: --sha256 requires a 64-character hex SHA-256 digest\n' >&2
+                exit 64
+            fi
+            HAS_SHA256_PIN=1
+            RAW_SHA256="$2"
+            shift 2
+            ;;
+        --sha256=*)
+            HAS_SHA256_PIN=1
+            RAW_SHA256="${1#--sha256=}"
+            shift
+            ;;
         --node-version)
             if [ "$#" -lt 2 ]; then
                 printf 'plurnk install: --node-version requires a SemVer value (26.Y.Z)\n' >&2
@@ -94,7 +122,7 @@ while [ "$#" -gt 0 ]; do
             exit 0
             ;;
         *)
-            printf 'plurnk install: unknown option: %s (usage: install.sh [--version <X.Y.Z>] [--node-version <26.Y.Z>] [--uninstall])\n' "$1" >&2
+            printf 'plurnk install: unknown option: %s (usage: install.sh [--version <X.Y.Z>] [--sha256 <64-hex>] [--node-version <26.Y.Z>] [--uninstall])\n' "$1" >&2
             exit 64
             ;;
     esac
@@ -104,17 +132,46 @@ if [ "$HAS_VERSION_PIN" -eq 0 ] && [ -n "${PLURNK_VERSION:-}" ]; then
     HAS_VERSION_PIN=1
     RAW_VERSION="$PLURNK_VERSION"
 fi
+if [ "$HAS_SHA256_PIN" -eq 0 ] && [ -n "${PLURNK_SHA256:-}" ]; then
+    HAS_SHA256_PIN=1
+    RAW_SHA256="$PLURNK_SHA256"
+fi
 if [ "$HAS_NODE_VERSION_PIN" -eq 0 ] && [ -n "${PLURNK_NODE_VERSION:-}" ]; then
     HAS_NODE_VERSION_PIN=1
     RAW_NODE_VERSION="$PLURNK_NODE_VERSION"
 fi
 
 PINNED_VERSION=""
+PINNED_SHA256=""
+STAMPED_SHA256=""
+USE_VERIFIED_TARBALL=0
 PINNED_NODE_VERSION=""
 PINNED_NODE_SHA256=""
 LIBC_OVERRIDE="${PLURNK_INSTALL_LIBC:-}"
 
 if [ "$UNINSTALL_MODE" -eq 0 ]; then
+    if [ "$HAS_SHA256_PIN" -eq 1 ]; then
+        if ! PINNED_SHA256="$(printf '%s\n' "$RAW_SHA256" | awk '
+            NR == 1 && $0 ~ /^[0-9A-Fa-f]{64}$/ { ok = 1; out = tolower($0) }
+            NR > 1 { ok = 0 }
+            END { if (ok) print out; else exit 1 }
+        ')"; then
+            printf 'plurnk install: invalid --sha256 / PLURNK_SHA256 (expected 64-character hex SHA-256 digest)\n' >&2
+            exit 64
+        fi
+    fi
+
+    if [ -n "$DEFAULT_PLURNK_SHA256" ]; then
+        if ! STAMPED_SHA256="$(printf '%s\n' "$DEFAULT_PLURNK_SHA256" | awk '
+            NR == 1 && $0 ~ /^[0-9A-Fa-f]{64}$/ { ok = 1; out = tolower($0) }
+            NR > 1 { ok = 0 }
+            END { if (ok) print out; else exit 1 }
+        ')"; then
+            printf 'plurnk install: invalid DEFAULT_PLURNK_SHA256 stamp in installer\n' >&2
+            exit 64
+        fi
+    fi
+
     if [ "$HAS_VERSION_PIN" -eq 1 ]; then
         case "$RAW_VERSION" in
             v*) PINNED_VERSION="${RAW_VERSION#v}" ;;
@@ -128,7 +185,28 @@ if [ "$UNINSTALL_MODE" -eq 0 ]; then
             printf 'plurnk install: invalid --version / PLURNK_VERSION %s (expected clean SemVer X.Y.Z)\n' "$RAW_VERSION" >&2
             exit 64
         fi
-        NPM_PACKAGE="@plurnk/plurnk@${PINNED_VERSION}"
+        USE_VERIFIED_TARBALL=1
+    elif [ -n "$EXPLICIT_NPM_PACKAGE" ]; then
+        NPM_PACKAGE="$EXPLICIT_NPM_PACKAGE"
+        USE_VERIFIED_TARBALL=0
+        if [ "$HAS_SHA256_PIN" -eq 1 ] && [ ! -f "$NPM_PACKAGE" ]; then
+            printf 'plurnk install: --sha256 / PLURNK_SHA256 requires a SemVer --version or an existing local archive in PLURNK_NPM_PACKAGE\n' >&2
+            exit 64
+        fi
+    else
+        case "$DEFAULT_PLURNK_VERSION" in
+            v*) PINNED_VERSION="${DEFAULT_PLURNK_VERSION#v}" ;;
+            *)  PINNED_VERSION="$DEFAULT_PLURNK_VERSION" ;;
+        esac
+        if ! printf '%s\n' "$PINNED_VERSION" | awk '
+            NR == 1 && $0 ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/ { ok = 1 }
+            NR > 1 { ok = 0 }
+            END { exit(ok ? 0 : 1) }
+        '; then
+            printf 'plurnk install: invalid DEFAULT_PLURNK_VERSION %s (expected clean SemVer X.Y.Z)\n' "$DEFAULT_PLURNK_VERSION" >&2
+            exit 64
+        fi
+        USE_VERIFIED_TARBALL=1
     fi
 
     if [ "$HAS_NODE_VERSION_PIN" -eq 1 ]; then
@@ -180,6 +258,11 @@ else
 fi
 
 STAGE_DIR=""
+ensure_stage_dir() {
+    if [ -z "$STAGE_DIR" ]; then
+        STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plurnk-install.XXXXXX")"
+    fi
+}
 cleanup() {
     if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
         rm -rf "$STAGE_DIR"
@@ -193,7 +276,7 @@ fetch_url() {
     elif command -v wget >/dev/null 2>&1; then
         wget -qO "$2" "$1"
     else
-        printf 'plurnk install: curl or wget is required to download Node.js 26.\n' >&2
+        printf 'plurnk install: curl or wget is required to download release archives.\n' >&2
         exit 1
     fi
 }
@@ -206,7 +289,7 @@ sha256_file() {
     elif command -v openssl >/dev/null 2>&1; then
         openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
     else
-        printf 'plurnk install: sha256sum, shasum, or openssl is required to verify Node.js.\n' >&2
+        printf 'plurnk install: sha256sum, shasum, or openssl is required to verify release archives.\n' >&2
         exit 1
     fi
 }
@@ -335,8 +418,7 @@ if [ "$OS" = "linux" ]; then
     fi
 fi
 
-mkdir -p "$INSTALL_HOME/app" "$BIN_DIR"
-
+EXTRACTED_DIR=""
 if [ "$ISOLATED" -eq 1 ]; then
     UNAME_M="$(uname -m)"
     case "$UNAME_M" in
@@ -348,7 +430,7 @@ if [ "$ISOLATED" -eq 1 ]; then
             ;;
     esac
 
-    STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plurnk-install.XXXXXX")"
+    ensure_stage_dir
     DIST_BASE="${NODE_DIST_URL%/}"
     fetch_url "$DIST_BASE/SHASUMS256.txt" "$STAGE_DIR/SHASUMS256.txt"
 
@@ -403,6 +485,64 @@ if [ "$ISOLATED" -eq 1 ]; then
         printf 'plurnk install: extracted Node.js archive did not contain bin/node\n' >&2
         exit 1
     fi
+fi
+
+NPM_INSTALL_TARGET=""
+if [ "$USE_VERIFIED_TARBALL" -eq 1 ]; then
+    ensure_stage_dir
+    PKG_ARCHIVE="plurnk-plurnk-${PINNED_VERSION}.tgz"
+    EXPECTED_PKG_SHA=""
+    if [ -n "$PINNED_SHA256" ]; then
+        EXPECTED_PKG_SHA="$PINNED_SHA256"
+    elif [ -n "$STAMPED_SHA256" ] && [ "$PINNED_VERSION" = "${DEFAULT_PLURNK_VERSION#v}" ]; then
+        EXPECTED_PKG_SHA="$STAMPED_SHA256"
+    else
+        RELEASE_BASE="${RELEASE_BASE_URL%/}"
+        SUMS_URL="${RELEASE_BASE}/v${PINNED_VERSION}/SHA256SUMS"
+        fetch_url "$SUMS_URL" "$STAGE_DIR/PLURNK_SHA256SUMS"
+        EXPECTED_PKG_SHA="$(awk -v pkg="$PKG_ARCHIVE" -v alt="plurnk-${PINNED_VERSION}.tgz" '
+            NF >= 2 && $1 ~ /^[0-9A-Fa-f]{64}$/ {
+                file = $2
+                sub(/^\*/, "", file)
+                if (file == pkg || file == alt) {
+                    print tolower($1)
+                    exit
+                }
+            }
+        ' "$STAGE_DIR/PLURNK_SHA256SUMS")"
+        if [ -z "$EXPECTED_PKG_SHA" ]; then
+            printf 'plurnk install: could not find %s in %s\n' "$PKG_ARCHIVE" "$SUMS_URL" >&2
+            exit 1
+        fi
+    fi
+
+    if [ -n "$TARBALL_URL_OVERRIDE" ]; then
+        PKG_TARBALL_URL="$TARBALL_URL_OVERRIDE"
+    else
+        REGISTRY_BASE="${REGISTRY_URL%/}"
+        PKG_TARBALL_URL="${REGISTRY_BASE}/@plurnk/plurnk/-/plurnk-${PINNED_VERSION}.tgz"
+    fi
+    fetch_url "$PKG_TARBALL_URL" "$STAGE_DIR/$PKG_ARCHIVE"
+
+    ACTUAL_PKG_SHA="$(sha256_file "$STAGE_DIR/$PKG_ARCHIVE")"
+    if [ "$ACTUAL_PKG_SHA" != "$EXPECTED_PKG_SHA" ]; then
+        printf 'plurnk install: SHA-256 verification failed for %s (expected %s, got %s)\n' "$PKG_ARCHIVE" "$EXPECTED_PKG_SHA" "$ACTUAL_PKG_SHA" >&2
+        exit 1
+    fi
+    NPM_INSTALL_TARGET="$STAGE_DIR/$PKG_ARCHIVE"
+else
+    if [ -n "$PINNED_SHA256" ]; then
+        ACTUAL_PKG_SHA="$(sha256_file "$NPM_PACKAGE")"
+        if [ "$ACTUAL_PKG_SHA" != "$PINNED_SHA256" ]; then
+            printf 'plurnk install: SHA-256 verification failed for %s (expected %s, got %s)\n' "$NPM_PACKAGE" "$PINNED_SHA256" "$ACTUAL_PKG_SHA" >&2
+            exit 1
+        fi
+    fi
+    NPM_INSTALL_TARGET="$NPM_PACKAGE"
+fi
+
+mkdir -p "$INSTALL_HOME/app" "$BIN_DIR"
+if [ "$ISOLATED" -eq 1 ]; then
     rm -rf "$INSTALL_HOME/node"
     mv "$EXTRACTED_DIR" "$INSTALL_HOME/node"
     PATH="$INSTALL_HOME/node/bin:$PATH"
@@ -412,7 +552,7 @@ else
     NPM_BIN="npm"
 fi
 
-"$NPM_BIN" install --prefix "$INSTALL_HOME/app" --no-fund --no-audit --ignore-scripts "$NPM_PACKAGE" >/dev/null
+"$NPM_BIN" install --prefix "$INSTALL_HOME/app" --no-fund --no-audit --ignore-scripts "$NPM_INSTALL_TARGET" >/dev/null
 
 ENTRY_JS="$INSTALL_HOME/app/node_modules/@plurnk/plurnk/bin/plurnk.js"
 if [ ! -f "$ENTRY_JS" ]; then

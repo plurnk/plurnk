@@ -126,7 +126,15 @@ type ForwardCompatibleActionNames =
     | "entry.delete"
     | "workspace.mcp.declaredSkills"
     | "workspace.mcp.events.watch"
-    | "workspace.personas.profiles";
+    | "workspace.personas.profiles"
+    | "session.mcp.list"
+    | "session.mcp.enable"
+    | "session.mcp.disable"
+    | "session.mcp.remove"
+    | "session.skills.list"
+    | "session.skills.enable"
+    | "session.skills.disable"
+    | "session.skills.remove";
 
 export type ClientPlurnkActionMap = Omit<PlurnkActionMap, ForwardCompatibleActionNames> & {
     readonly "service.usage.status": {
@@ -200,6 +208,38 @@ export type ClientPlurnkActionMap = Omit<PlurnkActionMap, ForwardCompatibleActio
         readonly result: {
             readonly personas: readonly PersonaProfileWire[];
         };
+    };
+    readonly "session.mcp.list": {
+        readonly params: AcpActionTargetParams & FunctionalityListQuery;
+        readonly result: FunctionalityListResult;
+    };
+    readonly "session.mcp.enable": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
+    };
+    readonly "session.mcp.disable": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
+    };
+    readonly "session.mcp.remove": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
+    };
+    readonly "session.skills.list": {
+        readonly params: AcpActionTargetParams & FunctionalityListQuery;
+        readonly result: FunctionalityListResult;
+    };
+    readonly "session.skills.enable": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
+    };
+    readonly "session.skills.disable": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
+    };
+    readonly "session.skills.remove": {
+        readonly params: AcpActionTargetParams & { readonly alias: string };
+        readonly result: Readonly<Record<string, unknown>>;
     };
 };
 
@@ -417,6 +457,14 @@ export const ACP_ACTION_KINDS = [
     "service.mcp.secrets.list",
     "service.mcp.secrets.set",
     "service.mcp.secrets.unset",
+    "session.mcp.list",
+    "session.mcp.enable",
+    "session.mcp.disable",
+    "session.mcp.remove",
+    "session.skills.list",
+    "session.skills.enable",
+    "session.skills.disable",
+    "session.skills.remove",
 ] as const satisfies readonly PlurnkActionKind[];
 
 type _AssertExhaustivePlurnkActionKinds = Exclude<

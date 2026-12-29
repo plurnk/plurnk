@@ -57,7 +57,7 @@ plurnk acp [options]                         # ACPv2 stdio NDJSON passthrough
 | `--color <when>` | string | `always`, `auto`, or `never` (`PLURNK_CLIENT_COLOR`). |
 | `--theme <mode>` | string | `auto`, `dark`, or `light` (`PLURNK_CLIENT_THEME`, shipped `auto`; {§cli-color-policy}). |
 | `--timeout-ms <ms>` | string | Cancel prompt loop via `session/cancel` after `<ms>` milliseconds; CLI exits `3` with `"timedOut": true` (`PLURNK_CLIENT_TIMEOUT_MS`). |
-| `--share <folder>` | string | Download unredacted workspace digest over `GET /share` (`?format=digest-tar`) into `<folder>` (`~/` expanded, refuses overwrite) when prompt/session ends; `/share [<dest>]` mid-session (`PLURNK_CLIENT_SHARE`). |
+| `--share <dest>` | string | Download unredacted workspace digest (`?format=digest-tar`) or Harbor `ATIF-v1.7` trajectory (`?format=atif` or `.json` `<dest>`) over `GET /share` into `<dest>` (`~/` expanded, refuses overwrite) when prompt/session ends — surfacing share errors on clean completion and attempting best-effort export in `finally` without masking the primary error or non-zero exit status when a one-shot prompt throws, times out, disconnects, or cancels; `/share [<dest>]` mid-session (`PLURNK_CLIENT_SHARE`). |
 | `--format <fmt>` | string | Export format for `plurnk share` / `/share`: `sqlite` (whole-database snapshot) or `digest-tar` (digest directory or `.tar.gz` archive). |
 | `--archived [mode]` | flag/string | Filter workspace or session listings (`exclude`, `include`, or `only`; bare `--archived` means `include`). |
 | `--sort <field>` | string | Sort `models` catalog output (`cost-asc`, `cost-desc`, `context-desc`, or `selector`). |

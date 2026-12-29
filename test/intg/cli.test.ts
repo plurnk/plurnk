@@ -1593,3 +1593,298 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-configuration-source}: o
         await server.close();
     }
 });
+
+test("{§cli-invocation} {§cli-output-channels}: one-shot --json --share exports ATIF-v1.7 trajectory.json (extra.partial === true) in finally across prompt error, --timeout-ms, and SIGINT cancellation without masking non-zero exit status (#377)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-intg-share-finally-"));
+    const shareRequests: string[] = [];
+    let failShareEndpoint = false;
+    let hangCancelForever = false;
+
+    const agentApp = createAcpAgent({ name: "share-finally-agent" })
+        .onRequest(methods.agent.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            info: { name: "@plurnk/plurnk-service", version: "14.9.1" },
+            capabilities: { session: { prompt: {}, resume: {} } },
+        }))
+        .onRequest(methods.agent.session.new, async ({ params }) => {
+            const plurnk = ((params._meta as { plurnk?: { session?: string; workspace?: string } } | undefined)?.plurnk ?? {});
+            const wsName = plurnk.workspace ?? "bench-ws";
+            const sessName = plurnk.session ?? "solver";
+            return {
+                sessionId: `7#${sessName}`,
+                configOptions: [],
+                _meta: {
+                    plurnk: {
+                        workspace: { id: 7, name: wsName, projectRoot: params.cwd },
+                        session: { name: sessName },
+                        sessionName: sessName,
+                    },
+                },
+            };
+        })
+        .onNotification(methods.agent.session.cancel, async () => {
+            // Leave turn unsettled when hangCancelForever is true so cancelGraceMs resolves partial run
+        })
+        .onRequest(
+            "_plurnk/action",
+            (raw) => raw as { kind: string },
+            async () => ({ sessions: [] }),
+        )
+        .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+            const text = params.prompt
+                .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+                .map((b) => b.text)
+                .join("\n");
+            if (text.includes("THROW_RPC")) {
+                throw new RequestError(-32000, "Model provider rejected request", {
+                    type: "https://problems.plurnk.xyz/provider/request-failed",
+                    title: "Provider request failed",
+                    status: 502,
+                    detail: "Model provider rejected request.",
+                });
+            }
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "state_update",
+                    state: "running",
+                    _meta: { plurnk: { loopSeq: 1 } },
+                },
+            });
+            await client.notify(methods.client.session.update, {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    messageId: "m-partial",
+                    content: { type: "text", text: "Partial work before interruption" },
+                },
+            });
+            if (text.includes("SETTLE_ERROR_500")) {
+                await client.notify(methods.client.session.update, {
+                    sessionId: params.sessionId,
+                    update: {
+                        sessionUpdate: "state_update",
+                        state: "idle",
+                        stopReason: "error",
+                        _meta: {
+                            plurnk: {
+                                terminal: {
+                                    loopId: 1,
+                                    status: 500,
+                                    turnCount: 1,
+                                },
+                            },
+                        },
+                    },
+                });
+                return { messageId: "m-err" };
+            }
+            if (hangCancelForever) {
+                return { messageId: "m-hang" };
+            }
+            return { messageId: "m-ok" };
+        });
+
+    const acpServer = new AcpServer({ agent: agentApp });
+    const acpHandler = createNodeHttpHandler(acpServer);
+    const httpServer = http.createServer((req, res) => {
+        if (req.url?.startsWith("/share")) {
+            shareRequests.push(req.url);
+            if (failShareEndpoint) {
+                res.writeHead(503, { "content-type": "application/problem+json" });
+                res.end(
+                    JSON.stringify({
+                        type: "https://problems.plurnk.xyz/service/unavailable",
+                        title: "Share unavailable",
+                        status: 503,
+                        detail: "Share endpoint unavailable during teardown.",
+                    }),
+                );
+                return;
+            }
+            const parsedUrl = new URL(req.url, "http://127.0.0.1");
+            const atifDoc = {
+                schema_version: "ATIF-v1.7",
+                session_id: `7#${parsedUrl.searchParams.get("session") ?? "solver"}`,
+                agent: { name: "@plurnk/plurnk-service", version: "14.9.1" },
+                steps: [
+                    { step_id: 1, source: "user", message: "solve benchmark" },
+                    { step_id: 2, source: "agent", message: "Partial work before interruption" },
+                ],
+                extra: {
+                    partial: true,
+                    workspaceId: Number(parsedUrl.searchParams.get("workspaceId") ?? "7"),
+                },
+            };
+            const body = Buffer.from(JSON.stringify(atifDoc), "utf8");
+            res.writeHead(200, {
+                "content-type": "application/json; charset=utf-8",
+                "content-length": String(body.byteLength),
+                "content-disposition": 'attachment; filename="trajectory.json"',
+            });
+            res.end(body);
+            return;
+        }
+        acpHandler(req, res);
+    });
+    await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", () => r()));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    const baseEnv = {
+        ...process.env,
+        HOME: tmpDir,
+        XDG_CONFIG_HOME: path.join(tmpDir, "config"),
+        XDG_STATE_HOME: path.join(tmpDir, "state"),
+        PLURNK_ACP_URL: `http://127.0.0.1:${String(addr.port)}/acp`,
+        PLURNK_CLIENT_AUTOSTART: "0",
+    };
+
+    try {
+        // 1. Thrown JSON-RPC error during session/prompt -> exits 1, stdout has single valid Problem JSON, trajectory.json written!
+        const rpcTraj = path.join(tmpDir, "rpc-error", "trajectory.json");
+        const rpcRes = await runCli(
+            ["--json", "--workspace", "bench-ws", "--session", "solver", "--share", rpcTraj, "THROW_RPC"],
+            baseEnv,
+        );
+        assert.equal(rpcRes.status, 1);
+        assert.equal(rpcRes.stderr, "", "--json stderr must remain silent");
+        const rpcDoc = JSON.parse(rpcRes.stdout) as { schemaVersion: number; problem?: { status?: number } };
+        assert.equal(rpcDoc.schemaVersion, 6);
+        assert.equal(rpcDoc.problem?.status, 502);
+        assert.equal(fs.existsSync(rpcTraj), true, "trajectory.json must be exported when session/prompt throws");
+        const rpcAtif = JSON.parse(fs.readFileSync(rpcTraj, "utf8")) as {
+            schema_version: string;
+            extra?: { partial?: boolean; workspaceId?: number };
+        };
+        assert.equal(rpcAtif.schema_version, "ATIF-v1.7");
+        assert.equal(rpcAtif.extra?.partial, true);
+        assert.equal(rpcAtif.extra?.workspaceId, 7);
+
+        // 2. Settled 500 terminal loop failure -> exits 4, trajectory.json written into directory with --format atif
+        const errLogsDir = path.join(tmpDir, "harbor-logs");
+        fs.mkdirSync(errLogsDir, { recursive: true });
+        fs.writeFileSync(path.join(errLogsDir, "agent.log"), "existing log\n", "utf8");
+        const errRes = await runCli(
+            [
+                "--json",
+                "--workspace",
+                "bench-ws",
+                "--session",
+                "solver",
+                "--share",
+                errLogsDir,
+                "--format",
+                "atif",
+                "SETTLE_ERROR_500",
+            ],
+            baseEnv,
+        );
+        assert.equal(errRes.status, 4);
+        assert.equal(errRes.stderr, "");
+        assert.equal(JSON.parse(errRes.stdout).finalStatus, 500);
+        const dirTrajPath = path.join(errLogsDir, "trajectory.json");
+        assert.equal(fs.existsSync(dirTrajPath), true);
+        assert.equal(JSON.parse(fs.readFileSync(dirTrajPath, "utf8")).extra?.partial, true);
+
+        // 3. --timeout-ms cancellation (with cancel-grace-ms expiry) -> exits 4 (unsettled stream after grace) or 3, trajectory.json written!
+        hangCancelForever = true;
+        const timeoutTraj = path.join(tmpDir, "timeout-trajectory.json");
+        const timeoutRes = await runCli(
+            [
+                "--json",
+                "--workspace",
+                "bench-ws",
+                "--session",
+                "solver",
+                "--timeout-ms",
+                "80",
+                "--cancel-grace-ms",
+                "80",
+                "--share",
+                timeoutTraj,
+                "HANG_ME",
+            ],
+            baseEnv,
+        );
+        assert.notEqual(timeoutRes.status, 0);
+        assert.equal(timeoutRes.stderr, "");
+        assert.equal(JSON.parse(timeoutRes.stdout).timedOut, true);
+        assert.equal(fs.existsSync(timeoutTraj), true, "timed-out prompt must still export trajectory.json");
+        assert.equal(JSON.parse(fs.readFileSync(timeoutTraj, "utf8")).extra?.partial, true);
+
+        // 4. SIGINT interruption -> exits 130, trajectory.json written, stdout single JSON record, stderr silent
+        const sigintTraj = path.join(tmpDir, "sigint-trajectory.json");
+        const sigintRes = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolveRun, rejectRun) => {
+            const child = spawn(
+                process.execPath,
+                [
+                    binPath,
+                    "--json",
+                    "--workspace",
+                    "bench-ws",
+                    "--session",
+                    "solver",
+                    "--cancel-grace-ms",
+                    "80",
+                    "--share",
+                    sigintTraj,
+                    "HANG_SIGINT",
+                ],
+                { cwd: repoRoot, env: baseEnv, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] },
+            );
+            child.stdin!.end();
+            let stdout = "";
+            let stderr = "";
+            let sentSigint = false;
+            const fd3 = child.stdio[3] as Readable;
+            child.stdout!.setEncoding("utf8");
+            child.stderr!.setEncoding("utf8");
+            fd3.setEncoding("utf8");
+            child.stdout!.on("data", (c: string) => {
+                stdout += c;
+            });
+            child.stderr!.on("data", (c: string) => {
+                stderr += c;
+            });
+            fd3.on("data", (c: string) => {
+                if (!sentSigint && c.includes('"state":"running"')) {
+                    sentSigint = true;
+                    child.kill("SIGINT");
+                }
+            });
+            child.on("error", rejectRun);
+            child.on("close", (status) => resolveRun({ status, stdout, stderr }));
+        });
+        assert.equal(sigintRes.status, 130);
+        assert.equal(sigintRes.stderr, "");
+        assert.equal(JSON.parse(sigintRes.stdout).finalStatus, 502);
+        assert.equal(fs.existsSync(sigintTraj), true, "SIGINT-interrupted prompt must still export trajectory.json");
+
+        // 5. Best-effort --share failure on an already-failed prompt never masks primary exit code or pollutes --json streams
+        hangCancelForever = false;
+        failShareEndpoint = true;
+        const brokenShareRes = await runCli(
+            [
+                "--json",
+                "--workspace",
+                "bench-ws",
+                "--session",
+                "solver",
+                "--share",
+                path.join(tmpDir, "unwritten.json"),
+                "SETTLE_ERROR_500",
+            ],
+            baseEnv,
+        );
+        assert.equal(brokenShareRes.status, 4, "failed best-effort --share must not mask primary exit status 4");
+        assert.equal(brokenShareRes.stderr, "", "--json stderr must remain silent when best-effort --share fails");
+        assert.equal(JSON.parse(brokenShareRes.stdout).finalStatus, 500);
+        assert.ok(shareRequests.length >= 5);
+    } finally {
+        await acpServer.close();
+        httpServer.closeAllConnections();
+        await new Promise<void>((r) => httpServer.close(() => r()));
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});

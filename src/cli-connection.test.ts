@@ -3,7 +3,7 @@
 // {§cli-inline-review}, {§cli-output-channels}, {§cli-rendering}, {§cli-problems-and-notices}).
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -545,7 +545,8 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
     // Credential logout with revocation endpoint + runCliPrompt max_turn_requests (exit 2) & share failure
     const tmpDir = mkdtempSync(join(tmpdir(), "plurnk-runner-test-"));
     let revokedPosted = false;
-    let mode: "max_turns" | "share_fail" = "max_turns";
+    let mode: "max_turns" | "share_fail" | "prompt_throw_share_ok" | "prompt_throw_share_fail" = "max_turns";
+    const observedShareRequests: string[] = [];
 
     const agentApp = createAcpAgent({ name: "mock-runner" })
         .onRequest(methods.agent.initialize, async () => ({
@@ -567,6 +568,14 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
         .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
             if (params.prompt[0] && "text" in params.prompt[0] && params.prompt[0].text === "quit-repl") {
                 return { messageId: "m0" };
+            }
+            if ((mode as string) === "prompt_throw_share_ok" || (mode as string) === "prompt_throw_share_fail") {
+                throw new RequestError(-32000, "Provider crashed mid-turn", {
+                    type: "https://problems.plurnk.xyz/provider/upstream-error",
+                    title: "Upstream provider error",
+                    status: 502,
+                    detail: "Provider crashed mid-turn.",
+                });
             }
             await client.notify(methods.client.session.update, {
                 sessionId: params.sessionId,
@@ -643,14 +652,27 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
             res.end();
             return;
         }
-        if (req.url?.startsWith("/share") && (mode as string) === "share_fail") {
-            res.writeHead(409, { "content-type": "application/problem+json" });
+        if (req.url?.startsWith("/share")) {
+            observedShareRequests.push(req.url);
+            if ((mode as string) === "share_fail" || (mode as string) === "prompt_throw_share_fail") {
+                res.writeHead(409, { "content-type": "application/problem+json" });
+                res.end(
+                    JSON.stringify({
+                        type: "https://problems.plurnk.xyz/workspace/share-exists",
+                        title: "Share exists",
+                        status: 409,
+                        detail: "Target folder already exists.",
+                    }),
+                );
+                return;
+            }
+            res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
             res.end(
                 JSON.stringify({
-                    type: "https://problems.plurnk.xyz/workspace/share-exists",
-                    title: "Share exists",
-                    status: 409,
-                    detail: "Target folder already exists.",
+                    schema_version: "ATIF-v1.7",
+                    session_id: "1#session1",
+                    steps: [],
+                    extra: { partial: true },
                 }),
             );
             return;
@@ -760,6 +782,59 @@ test("{§cli-output-channels} {§cli-rendering} {§cli-problems-and-notices}: tr
                 ),
             (err: unknown) => err instanceof ClientCliError && err.problem.status === 409,
         );
+
+        // When session/prompt throws, finally exports --share best-effort without masking the prompt error (#377)
+        mode = "prompt_throw_share_ok";
+        const thrownTrajPath = join(tmpDir, "thrown-trajectory.json");
+        await assert.rejects(
+            () =>
+                runCliPrompt(
+                    "go",
+                    { ...opts, shareFolder: thrownTrajPath },
+                    {
+                        stdin: new PassThrough(),
+                        stdout: new PassThrough(),
+                        stderr: new PassThrough(),
+                        events: new PassThrough(),
+                        reasoning: new PassThrough(),
+                    },
+                ),
+            (err: unknown) => err instanceof Error && /Provider crashed mid-turn/u.test(err.message),
+        );
+        assert.equal(existsSync(thrownTrajPath), true, "--share must still export in finally when prompt throws");
+        const thrownAtif = JSON.parse(readFileSync(thrownTrajPath, "utf8")) as {
+            schema_version: string;
+            extra?: { partial?: boolean };
+        };
+        assert.equal(thrownAtif.schema_version, "ATIF-v1.7");
+        assert.equal(thrownAtif.extra?.partial, true);
+        assert.ok(observedShareRequests.includes("/share?format=atif&workspaceId=1&session=session1"));
+
+        // Even if best-effort --share ALSO fails on a thrown prompt, the original prompt error is preserved and --json streams stay clean
+        mode = "prompt_throw_share_fail";
+        const failOut = new PassThrough();
+        const failErr = new PassThrough();
+        let failOutText = "";
+        let failErrText = "";
+        failOut.on("data", (c) => (failOutText += String(c)));
+        failErr.on("data", (c) => (failErrText += String(c)));
+        await assert.rejects(
+            () =>
+                runCliPrompt(
+                    "go",
+                    { ...opts, shareFolder: join(tmpDir, "failed-share.json") },
+                    {
+                        stdin: new PassThrough(),
+                        stdout: failOut,
+                        stderr: failErr,
+                        events: new PassThrough(),
+                        reasoning: new PassThrough(),
+                    },
+                ),
+            (err: unknown) => err instanceof Error && /Provider crashed mid-turn/u.test(err.message),
+        );
+        assert.equal(failOutText, "");
+        assert.equal(failErrText, "");
 
         // runInteractiveSession delegates to Term viewport over custom streams
         const interactiveIn = new PassThrough();

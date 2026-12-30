@@ -185,7 +185,6 @@ export const dispatchReplSubmission = async (
                     descendants: true,
                     control: true,
                     ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
-                    ...(options.auto ? { envelope: { auto: true } } : {}),
                     ...(isQuestionPrompt ? { proposalPolicy: "review" } : {}),
                     ...(openPaths.length > 0 ? { openPaths } : {}),
                 },

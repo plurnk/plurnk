@@ -1020,6 +1020,7 @@ export const dispatchSlashCommand = async (
             }
             let dest: string | undefined;
             let rawFormat: string | undefined;
+            let explicitSession: string | undefined;
             for (let i = 0; i < shareTokens.length; i += 1) {
                 const tok = shareTokens[i] ?? "";
                 if (tok === "--format") {
@@ -1029,19 +1030,43 @@ export const dispatchSlashCommand = async (
                             type: "https://problems.plurnk.xyz/client/usage",
                             title: "Missing --format value",
                             status: 400,
-                            detail: "usage: /share [<dest>] [--format sqlite|digest-tar|atif]",
+                            detail: "usage: /share [<dest>] [--format sqlite|digest-tar|digest|atif] [--session <name>]",
                         });
                         return "continue";
                     }
                     rawFormat = next;
                 } else if (tok.startsWith("--format=")) {
                     rawFormat = tok.slice("--format=".length);
+                } else if (tok === "--session") {
+                    const next = shareTokens[++i];
+                    if (next === undefined || next.trim().length === 0) {
+                        writeErrorJsonl(streams.stderr, {
+                            type: "https://problems.plurnk.xyz/client/usage",
+                            title: "Missing --session value",
+                            status: 400,
+                            detail: "usage: /share [<dest>] [--format sqlite|digest-tar|digest|atif] [--session <name>]",
+                        });
+                        return "continue";
+                    }
+                    explicitSession = next.trim();
+                } else if (tok.startsWith("--session=")) {
+                    const val = tok.slice("--session=".length).trim();
+                    if (val.length === 0) {
+                        writeErrorJsonl(streams.stderr, {
+                            type: "https://problems.plurnk.xyz/client/usage",
+                            title: "Missing --session value",
+                            status: 400,
+                            detail: "usage: /share [<dest>] [--format sqlite|digest-tar|digest|atif] [--session <name>]",
+                        });
+                        return "continue";
+                    }
+                    explicitSession = val;
                 } else if (tok.startsWith("--") || dest !== undefined) {
                     writeErrorJsonl(streams.stderr, {
                         type: "https://problems.plurnk.xyz/client/usage",
                         title: "Invalid /share arguments",
                         status: 400,
-                        detail: "usage: /share [<dest>] [--format sqlite|digest-tar|atif]",
+                        detail: "usage: /share [<dest>] [--format sqlite|digest-tar|digest|atif] [--session <name>]",
                     });
                     return "continue";
                 } else {
@@ -1058,8 +1083,11 @@ export const dispatchSlashCommand = async (
                 }
                 throw err;
             }
+            if (explicitSession !== undefined && format === undefined && dest === undefined) {
+                format = "atif";
+            }
             const active = ctx.getSession();
-            const scope =
+            const baseScope =
                 format === "sqlite"
                     ? {}
                     : resolveSessionShareScope({
@@ -1068,6 +1096,12 @@ export const dispatchSlashCommand = async (
                           workspace: ctx.getWorkspace(),
                           session: ctx.getSessionName(),
                       });
+            const scope =
+                format === "sqlite"
+                    ? {}
+                    : explicitSession !== undefined
+                      ? { ...baseScope, session: explicitSession }
+                      : baseScope;
             const saved = await downloadShareToPath(client, options, {
                 ...(dest !== undefined ? { dest } : {}),
                 ...(format !== undefined ? { format } : {}),

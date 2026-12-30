@@ -49,6 +49,7 @@ export interface CliCommonOptions {
     readonly bell: boolean;
     readonly notify?: boolean;
     readonly json: boolean;
+    readonly outputFormat?: "text" | "json" | "stream-json";
     readonly interactive?: boolean;
     readonly shareFolder?: string;
     readonly shareFormat?: "sqlite" | "digest-tar" | "atif";
@@ -334,6 +335,7 @@ export const ensureDaemonConnected = async (
     const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         ...options.env,
+        ...(options.yolo ? { PLURNK_SERVICE_PROPOSALS: "accept" } : {}),
         PLURNK_HOST: "127.0.0.1",
         PLURNK_PORT: "0",
         PLURNK_SOCKET: sockPath,
@@ -687,7 +689,7 @@ const applyInitialConfig = async (
             session.meta = mergeSessionMeta(session.meta, res._meta as Record<string, unknown>);
         }
     }
-    if (options.interactive === true && options.yolo) {
+    if (options.yolo) {
         const modeOpt = session.configOptions.find((o) => o.configId === "mode");
         if (modeOpt !== undefined && (!("currentValue" in modeOpt) || modeOpt.currentValue !== "accept")) {
             const res = await client.setConfigOption(session.sessionId, "mode", "accept");

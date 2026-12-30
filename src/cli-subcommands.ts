@@ -664,6 +664,7 @@ export const runCliConfig = async (
         const session = await openCliSession(client, {
             ...options,
             sessionId: options.sessionId ?? options.termSession ?? "session1",
+            ...(configId === "mode" ? { yolo: false } : {}),
             ...(configId === "persona" ? { persona: undefined } : {}),
             ...(configId === "thought_level" ? { effort: undefined } : {}),
             ...(configId === "model" ? { model: undefined } : {}),

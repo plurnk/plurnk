@@ -17,12 +17,17 @@ test("[{§cli-interactive-command-discovery}] the shipped manual has a dated sec
     assert.match(manual, /^\.TH PLURNK 1 "\d{4}-\d{2}-\d{2}" "plurnk [^"]+" "User Commands"\n/u);
     assert.doesNotMatch(manual, /\x1b/u, "roff manual must never contain ANSI escape sequences");
     assert.match(manual, /--output-schema <json\|@file>/u);
+    assert.match(manual, /-p, --prompt <text>/u);
+    assert.match(manual, /--output-format <fmt>/u);
     assert.match(manual, /Inspect:/u);
     assert.match(manual, /Shortcuts:/u);
     const zshComp = await readFile(resolve(root, "dist/posix/completions/_plurnk"), "utf8");
     assert.match(zshComp, /--output-schema/u);
+    assert.match(zshComp, /--output-format/u);
     const fishComp = await readFile(resolve(root, "dist/posix/completions/plurnk.fish"), "utf8");
     assert.match(fishComp, /complete -c plurnk -l output-schema/u);
+    assert.match(fishComp, /complete -c plurnk -s p -l prompt -r/u);
+    assert.match(fishComp, /complete -c plurnk -l output-format -r -f -a "text json stream-json"/u);
 });
 
 test("[{§cli-interactive-command-discovery}] generated desktop entry and hicolor icons are packaged cleanly", async () => {
@@ -99,8 +104,11 @@ test("[{§cli-interactive-command-discovery}] bash completion preserves spaces a
     assert.deepEqual(complete(["plurnk", "mod"]), ["models"]);
     // 2nd-level subcommands and enum flags (#373)
     const daemonSubs = complete(["plurnk", "daemon", ""]);
-    for (const expected of ["start", "stop", "restart", "status", "config", "usage"]) {
+    for (const expected of ["start", "stop", "restart", "reload", "status", "backup", "config", "host-cache", "usage", "share", "requiem", "migrate", "update"]) {
         assert.ok(daemonSubs.includes(expected), `expected daemon completion ${expected} in ${daemonSubs.join(",")}`);
+    }
+    for (const phantom of ["logs", "enable", "disable"]) {
+        assert.ok(!daemonSubs.includes(phantom), `unexpected phantom daemon completion ${phantom} in ${daemonSubs.join(",")}`);
     }
     const sessionSubs = complete(["plurnk", "session", ""]);
     for (const expected of ["list", "new", "resume", "fork", "archive", "unarchive", "title", "rewind", "loops", "loop", "delete"]) {
@@ -117,7 +125,9 @@ test("[{§cli-interactive-command-discovery}] bash completion preserves spaces a
     assert.deepEqual(complete(["plurnk", "models", "--sort", ""]), ["context-desc", "cost-asc", "cost-desc", "selector"]);
     assert.deepEqual(complete(["plurnk", "--color", ""]), ["always", "auto", "never"]);
     assert.deepEqual(complete(["plurnk", "--theme", ""]), ["auto", "dark", "light"]);
-    assert.deepEqual(complete(["plurnk", "share", "--format", ""]), ["atif", "digest-tar", "sqlite"]);
+    assert.deepEqual(complete(["plurnk", "--output-format", ""]), ["json", "stream-json", "text"]);
+    assert.deepEqual(complete(["plurnk", "share", "--format", ""]), ["atif", "digest", "digest-tar", "sqlite"]);
+    assert.deepEqual(complete(["plurnk", "-p", "daemon", "--output-f"]), ["--output-format"]);
 });
 
 test("[{§cli-interactive-command-discovery}] SOURCE_DATE_EPOCH and gitless source archives produce deterministic build metadata (#320)", async (t) => {

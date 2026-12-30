@@ -11,11 +11,14 @@ import { isRecord } from "@plurnk/plurnk-contracts";
 import { extractTarGzStream, type ShareExportFormat } from "@plurnk/plurnk-contracts/port";
 import { AcpClient } from "./acp-client.ts";
 import { ClientCliError, closeClient, ensureDaemonConnected, type CliCommonOptions } from "./cli-connection.ts";
+import { parseShareFormatOption } from "./cli-options.ts";
+
+export { parseShareFormatOption };
 
 export const SHARE_UNREDACTED_NOTICE =
     "share: this holds what the models saw and wrote, unredacted; review it before sending.";
 
-export type ClientShareFormat = ShareExportFormat | "atif";
+export type ClientShareFormat = ShareExportFormat;
 
 const isSqliteDestination = (rawPath: string): boolean => /\.(?:db|sqlite|sqlite3)$/iu.test(rawPath);
 
@@ -36,6 +39,28 @@ export const expandSharePath = (rawPath: string, options: Pick<CliCommonOptions,
     return resolve(options.cwd, rawPath);
 };
 
+const splitQualifiedSessionSelector = (
+    raw: string | undefined,
+): { readonly workspaceId?: number; readonly workspace?: string; readonly session?: string } => {
+    if (typeof raw !== "string") return {};
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return {};
+    const hashIdx = trimmed.indexOf("#");
+    if (hashIdx < 0) {
+        return { session: trimmed };
+    }
+    const prefix = trimmed.slice(0, hashIdx).trim();
+    const suffix = trimmed.slice(hashIdx + 1).trim();
+    const sessionField = suffix.length > 0 ? { session: suffix } : {};
+    if (/^[1-9]\d*$/u.test(prefix)) {
+        return { workspaceId: Number.parseInt(prefix, 10), ...sessionField };
+    }
+    if (prefix.length > 0) {
+        return { workspace: prefix, ...sessionField };
+    }
+    return sessionField;
+};
+
 export const resolveSessionShareScope = (args: {
     readonly sessionId?: string;
     readonly sessionMeta?: Readonly<Record<string, unknown>>;
@@ -45,32 +70,39 @@ export const resolveSessionShareScope = (args: {
     const plurnkMeta = isRecord(args.sessionMeta?.plurnk) ? args.sessionMeta.plurnk : undefined;
     const wsMeta = isRecord(plurnkMeta?.workspace) ? plurnkMeta.workspace : undefined;
     const sessMeta = isRecord(plurnkMeta?.session) ? plurnkMeta.session : undefined;
+    const fromSessionArg = splitQualifiedSessionSelector(args.session);
+    const fromSessionId = splitQualifiedSessionSelector(args.sessionId);
     let resolvedSession: string | undefined;
     if (typeof sessMeta?.name === "string" && sessMeta.name.length > 0) {
         resolvedSession = sessMeta.name;
-    } else if (typeof args.session === "string" && args.session.length > 0) {
-        resolvedSession = args.session;
-    } else if (typeof args.sessionId === "string") {
-        const hashIdx = args.sessionId.indexOf("#");
-        if (hashIdx >= 0 && hashIdx + 1 < args.sessionId.length) {
-            resolvedSession = args.sessionId.slice(hashIdx + 1);
-        }
+    } else if (typeof plurnkMeta?.sessionName === "string" && plurnkMeta.sessionName.length > 0) {
+        resolvedSession = plurnkMeta.sessionName;
+    } else if (fromSessionArg.session !== undefined) {
+        resolvedSession = fromSessionArg.session;
+    } else if (fromSessionId.session !== undefined) {
+        resolvedSession = fromSessionId.session;
     }
     const sessionField = resolvedSession !== undefined ? { session: resolvedSession } : {};
     if (typeof wsMeta?.id === "number" && Number.isSafeInteger(wsMeta.id) && wsMeta.id > 0) {
         return { workspaceId: wsMeta.id, ...sessionField };
     }
-    if (typeof args.sessionId === "string") {
-        const match = /^([1-9]\d*)#/u.exec(args.sessionId);
-        if (match !== null) {
-            return { workspaceId: Number.parseInt(match[1]!, 10), ...sessionField };
-        }
+    if (fromSessionId.workspaceId !== undefined) {
+        return { workspaceId: fromSessionId.workspaceId, ...sessionField };
+    }
+    if (fromSessionArg.workspaceId !== undefined) {
+        return { workspaceId: fromSessionArg.workspaceId, ...sessionField };
     }
     if (typeof wsMeta?.name === "string" && wsMeta.name.length > 0) {
         return { workspace: wsMeta.name, ...sessionField };
     }
     if (typeof args.workspace === "string" && args.workspace.length > 0) {
         return { workspace: args.workspace, ...sessionField };
+    }
+    if (fromSessionId.workspace !== undefined) {
+        return { workspace: fromSessionId.workspace, ...sessionField };
+    }
+    if (fromSessionArg.workspace !== undefined) {
+        return { workspace: fromSessionArg.workspace, ...sessionField };
     }
     return sessionField;
 };
@@ -296,23 +328,6 @@ export const downloadShareToPath = async (
     };
 };
 
-export const parseShareFormatOption = (rawFormat: string | undefined): ClientShareFormat | undefined => {
-    if (rawFormat === undefined) return undefined;
-    const trimmed = rawFormat.trim();
-    if (trimmed === "sqlite" || trimmed === "digest-tar" || trimmed === "atif") {
-        return trimmed;
-    }
-    throw new ClientCliError(
-        {
-            type: "https://problems.plurnk.xyz/client/usage",
-            title: "Invalid --format value",
-            status: 400,
-            detail: `--format must be "sqlite", "digest-tar", or "atif" (got ${JSON.stringify(rawFormat)}).`,
-        },
-        64,
-    );
-};
-
 export const runCliShare = async (
     shareOptions: {
         readonly dest?: string;
@@ -326,12 +341,17 @@ export const runCliShare = async (
     const explicitWorkspace = shareOptions.explicitWorkspace?.trim();
     const explicitSession = shareOptions.explicitSession?.trim();
     const trimmedDest = shareOptions.dest?.trim();
+    const isExplicitTarDest = trimmedDest !== undefined && isTarArchiveDestination(trimmedDest);
     const inferredSqlite =
         format === "sqlite" ||
         (format === undefined && trimmedDest !== undefined && isSqliteDestination(trimmedDest));
     const inferredAtif =
         format === "atif" ||
-        (format === undefined && trimmedDest !== undefined && isAtifJsonDestination(trimmedDest));
+        (format === undefined &&
+            !inferredSqlite &&
+            !isExplicitTarDest &&
+            ((trimmedDest !== undefined && isAtifJsonDestination(trimmedDest)) ||
+                (explicitSession !== undefined && explicitSession.length > 0)));
 
     if (inferredSqlite && explicitWorkspace !== undefined && explicitWorkspace.length > 0) {
         throw new ClientCliError(
@@ -358,12 +378,21 @@ export const runCliShare = async (
         );
     }
 
-    const effectiveWorkspace = inferredSqlite
-        ? undefined
-        : (explicitWorkspace !== undefined && explicitWorkspace.length > 0 ? explicitWorkspace : options.workspace);
-    const effectiveSession = inferredAtif
+    const rawSessionCandidate = inferredAtif
         ? (explicitSession !== undefined && explicitSession.length > 0 ? explicitSession : options.sessionId)
         : undefined;
+    const splitSession = splitQualifiedSessionSelector(rawSessionCandidate);
+    const effectiveSession = splitSession.session;
+    const effectiveWorkspace = inferredSqlite
+        ? undefined
+        : explicitWorkspace !== undefined && explicitWorkspace.length > 0
+          ? explicitWorkspace
+          : options.workspace !== undefined && options.workspace.length > 0
+            ? options.workspace
+            : splitSession.workspace;
+    const effectiveWorkspaceId =
+        inferredSqlite || effectiveWorkspace !== undefined ? undefined : splitSession.workspaceId;
+    const effectiveFormat = format ?? (inferredAtif ? "atif" : undefined);
 
     const client = new AcpClient({
         url: options.url,
@@ -374,7 +403,8 @@ export const runCliShare = async (
         await ensureDaemonConnected(client, options);
         const saved = await downloadShareToPath(client, options, {
             ...(shareOptions.dest !== undefined ? { dest: shareOptions.dest } : {}),
-            ...(format !== undefined ? { format } : {}),
+            ...(effectiveFormat !== undefined ? { format: effectiveFormat } : {}),
+            ...(effectiveWorkspaceId !== undefined ? { workspaceId: effectiveWorkspaceId } : {}),
             ...(effectiveWorkspace !== undefined ? { workspace: effectiveWorkspace } : {}),
             ...(effectiveSession !== undefined ? { session: effectiveSession } : {}),
         });

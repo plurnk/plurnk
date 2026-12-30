@@ -237,11 +237,16 @@ test("{§cli-invocation}: README positioning, devcontainer-feature.json, and act
     assert.match(readme, /ghcr\.io\/plurnk\/devcontainer-features\/plurnk:14/u);
     assert.match(readme, /uses:\s*plurnk\/plurnk@v14/u);
 
+    const pkgJson = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { version: string };
     const featureJson = JSON.parse(
         readFileSync(join(repoRoot, "devcontainer", "plurnk", "devcontainer-feature.json"), "utf8"),
     ) as Record<string, unknown>;
     assert.equal(featureJson.id, "plurnk");
-    assert.equal(typeof featureJson.version, "string");
+    assert.equal(
+        featureJson.version,
+        pkgJson.version,
+        "devcontainer-feature.json version must match package.json version",
+    );
 
     const actionYml = readFileSync(join(repoRoot, "action.yml"), "utf8");
     assert.match(actionYml, /using:\s*"composite"/u);
@@ -343,7 +348,35 @@ process.exit(0);
             { args: ["config", "--scope", "service", "set", "DEEPSEEK_API_KEY"], stdin: "sk-secret-value" },
             { args: ["config", "--scope", "service", "set", "PLURNK_MODEL"], stdin: "deepseek/deepseek-chat" },
             { args: ["--auto", "--scopes", "", "FAIL_ME"], stdin: "" },
-            { args: ["share", join(tmp, "share-artifact")], stdin: "" },
+            { args: ["share", join(tmp, "share-artifact"), "--format", "digest-tar"], stdin: "" },
+        ]);
+
+        // Explicit workspace input forwards --workspace to both prompt and share-on-failure (#384)
+        writeFileSync(logFile, "", "utf8");
+        const wsFailRes = spawnSync("sh", ["-c", runBlocks[2]!], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                PLURNK_BIN_DIR: binDir,
+                GITHUB_OUTPUT: githubOutput,
+                PLURNK_ACTION_PROMPT: "FAIL_ME",
+                PLURNK_ACTION_WORKSPACE: "ci-ws",
+                PLURNK_ACTION_SCOPES: "files:read",
+                PLURNK_ACTION_WORKDIR: tmp,
+                PLURNK_ACTION_SHARE_ON_FAILURE: join(tmp, "ws-share-artifact"),
+            },
+        });
+        assert.equal(wsFailRes.status, 4);
+        const wsCalls = readFileSync(logFile, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line) as { args: string[]; stdin: string });
+        assert.deepEqual(wsCalls, [
+            { args: ["--auto", "--workspace", "ci-ws", "--scopes", "files:read", "FAIL_ME"], stdin: "" },
+            {
+                args: ["share", join(tmp, "ws-share-artifact"), "--format", "digest-tar", "--workspace", "ci-ws"],
+                stdin: "",
+            },
         ]);
 
         const outputText = readFileSync(githubOutput, "utf8");

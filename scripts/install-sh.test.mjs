@@ -232,9 +232,21 @@ test("{§cli-invocation} {§cli-conformance}: install.sh and devcontainer featur
         }
     }
 
+    const pkgJson = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
     const featureMeta = JSON.parse(readFileSync(DEVCONTAINER_FEATURE_JSON, "utf8"));
     assert.equal(featureMeta.id, "plurnk");
+    assert.equal(
+        featureMeta.version,
+        pkgJson.version,
+        "devcontainer/plurnk/devcontainer-feature.json version must stay in lockstep with package.json",
+    );
     assert.equal(featureMeta.options.version.default, "latest");
+    const devcontainerInstallSource = readFileSync(DEVCONTAINER_INSTALL_SH, "utf8");
+    assert.doesNotMatch(
+        devcontainerInstallSource,
+        /\/main\/install\.sh/u,
+        "devcontainer fallback installer URL must pin an immutable release tag rather than mutable main",
+    );
 });
 
 test("{§cli-invocation} {§cli-conformance}: install.sh reuses system Node >= 26 without downloading an isolated runtime and registers Freedesktop launcher unless PLURNK_INSTALL_DESKTOP=0 (#255, #298)", () => {
@@ -586,6 +598,56 @@ exec /usr/bin/uname "$@"
         assert.equal(existsSync(join(devcontainerStage, "usr", "local", "bin", "plurnk-service")), true);
         assert.equal(existsSync(join(devcontainerStage, "usr", "local", "share", "applications")), false);
         assert.equal(existsSync(join(devcontainerStage, "usr", "local", "lib", "systemd")), false);
+
+        // Standalone unpacked OCI devcontainer feature (without ../../install.sh) resolves immutable release-tag URL (#384)
+        const standaloneFeatureDir = join(tmp, "standalone-feature", "nested", "dir");
+        mkdirSync(standaloneFeatureDir, { recursive: true });
+        writeFileSync(join(standaloneFeatureDir, "devcontainer-feature.json"), readFileSync(DEVCONTAINER_FEATURE_JSON, "utf8"), "utf8");
+        writeFileSync(join(standaloneFeatureDir, "install.sh"), readFileSync(DEVCONTAINER_INSTALL_SH, "utf8"), { encoding: "utf8", mode: 0o755 });
+        const curlLog = join(tmp, "devcontainer-curl.log");
+        const stubCurlDir = join(tmp, "stub-curl");
+        mkdirSync(stubCurlDir, { recursive: true });
+        writeFileSync(
+            join(stubCurlDir, "curl"),
+            `#!/bin/sh
+url=""
+out=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+printf '%s\\n' "$url" >> "${curlLog}"
+cat >"$out" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+`,
+            { encoding: "utf8", mode: 0o755 },
+        );
+        const pkgVersion = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")).version;
+        for (const [verEnv, expectedTag] of [
+            ["latest", `v${pkgVersion}`],
+            ["14.5.0", "v14.5.0"],
+            ["v14.5.0", "v14.5.0"],
+        ]) {
+            const fbRes = spawnSync("sh", [join(standaloneFeatureDir, "install.sh")], {
+                encoding: "utf8",
+                env: {
+                    ...process.env,
+                    VERSION: verEnv,
+                    PATH: `${stubCurlDir}:${stubBin}:${process.env.PATH ?? ""}`,
+                },
+            });
+            assert.equal(fbRes.status, 0, `VERSION=${verEnv}: ${fbRes.stderr}`);
+            const fetchedUrl = readFileSync(curlLog, "utf8").trim().split("\n").at(-1);
+            assert.equal(
+                fetchedUrl,
+                `https://raw.githubusercontent.com/plurnk/plurnk/${expectedTag}/install.sh`,
+            );
+        }
     } finally {
         rmSync(tmp, { recursive: true, force: true });
     }

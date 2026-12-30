@@ -18,6 +18,10 @@ inputs:
     description: "Optional one-shot prompt to execute after installing and configuring Plurnk."
     required: false
     default: ""
+  workspace:
+    description: "Optional workspace name (--workspace)."
+    required: false
+    default: ""
   scopes:
     description: "Capability scope ceiling for the prompt session (comma-separated tokens such as 'files:read', or 'none' / '' for a zero-I/O pure-reasoning ceiling; default 'inherit' leaves the session unattenuated)."
     required: false
@@ -130,6 +134,7 @@ runs:
       shell: sh
       env:
         PLURNK_ACTION_PROMPT: ${{ inputs.prompt }}
+        PLURNK_ACTION_WORKSPACE: ${{ inputs.workspace }}
         PLURNK_ACTION_SCOPES: ${{ inputs.scopes }}
         PLURNK_ACTION_MODEL: ${{ inputs.model }}
         PLURNK_ACTION_EFFORT: ${{ inputs.effort }}
@@ -150,6 +155,9 @@ runs:
         fi
         cd "${PLURNK_ACTION_WORKDIR:-.}"
         set -- --auto
+        if [ -n "${PLURNK_ACTION_WORKSPACE:-}" ]; then
+            set -- "$@" --workspace "$PLURNK_ACTION_WORKSPACE"
+        fi
         case "${PLURNK_ACTION_SCOPES:-inherit}" in
             inherit) ;;
             none|"") set -- "$@" --scopes "" ;;
@@ -195,7 +203,11 @@ runs:
         } >> "$GITHUB_OUTPUT"
         if [ "$rc" -ne 0 ] && [ -n "${PLURNK_ACTION_SHARE_ON_FAILURE:-}" ]; then
             share_err_file="$(mktemp "${TMPDIR:-/tmp}/plurnk-action-share-err.XXXXXX")"
-            if share_out="$(plurnk share "$PLURNK_ACTION_SHARE_ON_FAILURE" 2>"$share_err_file")"; then
+            set -- share "$PLURNK_ACTION_SHARE_ON_FAILURE" --format digest-tar
+            if [ -n "${PLURNK_ACTION_WORKSPACE:-}" ]; then
+                set -- "$@" --workspace "$PLURNK_ACTION_WORKSPACE"
+            fi
+            if share_out="$(plurnk "$@" 2>"$share_err_file")"; then
                 if [ -n "$share_out" ]; then
                     printf 'share-path=%s\n' "$share_out" >> "$GITHUB_OUTPUT"
                 fi

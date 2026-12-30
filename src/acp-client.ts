@@ -310,7 +310,7 @@ export class AcpClient {
     }
 
     shareUrl(query?: {
-        readonly format?: ShareExportFormat | "atif";
+        readonly format?: ShareExportFormat;
         readonly workspaceId?: number;
         readonly workspace?: string;
         readonly session?: string;

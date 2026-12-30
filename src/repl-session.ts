@@ -11,7 +11,7 @@ import {
     ensureDaemonConnected,
     type CliCommonOptions,
 } from "./cli-connection.ts";
-import { downloadShareToPath, isAtifJsonDestination, resolveSessionShareScope } from "./cli-share.ts";
+import { downloadShareToPath, resolveSessionShareScope } from "./cli-share.ts";
 import { getThemeOverride, isThemeMode, setThemeMode } from "./color.ts";
 import {
     executeFamilyCommand,
@@ -390,14 +390,10 @@ export const runReplSession = async (
                 workspace: state.currentWorkspace,
                 session: state.currentSessionName,
             });
-            const postRunFormat =
-                options.shareFormat ??
-                (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
             try {
                 await downloadShareToPath(client, options, {
                     dest: options.shareFolder,
-                    format: postRunFormat,
-                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
+                    ...(options.shareFormat !== undefined ? { format: options.shareFormat } : {}),
                     ...scope,
                 });
             } catch (shareErr) {

@@ -11,10 +11,14 @@ import { isThemeMode } from "./color.ts";
 import Credential from "./credential.ts";
 import { assembleClientEnv, type CascadeFileSpec } from "./envdefaults.ts";
 
+export type ClientOutputFormat = "text" | "json" | "stream-json";
+
 export const CLIENT_OPTIONS = {
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
+    prompt: { type: "string", short: "p" },
     json: { type: "boolean" },
+    "output-format": { type: "string" },
     workspace: { type: "string" },
     session: { type: "string" },
     "term-session": { type: "string" },
@@ -79,12 +83,12 @@ export const CLIENT_OPTIONS = {
     "last-loops": { type: "string" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
-export const USAGE = `usage: plurnk [--json] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
+export const USAGE = `usage: plurnk [-p <text>] [--json|--output-format <text|json|stream-json>] [--workspace <name>] [--session <name>] [--model <selector>] [--effort <level>] [prompt...]
        <piped stdin> | plurnk [options] [prompt...]
        plurnk daemon [start|stop|restart|reload|status|backup|config|...]
        plurnk acp [options]
        plurnk web [--app] [--print-url] [--workspace <name>] [--session <name>] [--json]
-       plurnk share [<dest>] [--format sqlite|digest-tar|atif] [--workspace <name>] [--session <name>] [--json]
+       plurnk share [<dest>] [--format sqlite|digest-tar|digest|atif] [--workspace <name>] [--session <name>] [--json]
        plurnk version [--json]
        plurnk update [--json]
        plurnk storage [status|reclaim] [--workspace <name>] [--json]
@@ -137,7 +141,13 @@ env (cascade, low → high: packaged .env.defaults < $XDG_CONFIG_HOME/plurnk/.en
 options:
   -h, --help              print this message and exit
   -v, --version           print executable provenance and exit
-      --json              emit one structured JSON result document on stdout (CLI only)
+  -p, --prompt <text>     run <text> as an explicit one-shot prompt (avoids subcommand
+                          name collisions; piped stdin is appended after a blank line)
+      --json              emit one structured JSON result document on stdout (shorthand
+                          for --output-format json; CLI only)
+      --output-format <fmt>
+                          one-shot CLI stdout format: text, json, or stream-json (live
+                          SessionUpdate NDJSON lines + concluding schemaVersion 6 frame)
       --workspace <name>    resume the named workspace, or create it under that name
                           if none exists (attach-or-create). Defaults to the launch
                           directory, home-shortened with ~.
@@ -251,7 +261,7 @@ options:
       --app-id <id>       (web) Linux Wayland/X11 window class for --app (default: plurnk;
                           overrides PLURNK_CLIENT_APP_ID)
       --print-url         (web) print the resolved web UI URL without opening a browser
-      --format <fmt>      (share) export format: sqlite (whole DB), digest-tar (digest folder/.tar.gz), or atif (Harbor ATIF-v1.7 trajectory.json)
+      --format <fmt>      (share) export format: sqlite (whole DB), digest-tar / digest (digest folder/.tar.gz), or atif (Harbor ATIF-v1.7 trajectory.json)
       --days <n>          (usage) calendar window in days (1..366)
       --tz <iana>         (usage) IANA time zone or UTC for daily bucketing
       --scope <tier>      (config) select session, workspace, or service configuration tier
@@ -304,7 +314,11 @@ export const FAMILY_COMMANDS = new Set(["mcp", "skills", "members", "env", "sche
 export const STRING_LONG_FLAGS = new Set(
     Object.entries(CLIENT_OPTIONS)
         .filter(([, spec]) => spec.type === "string")
-        .map(([name]) => `--${name}`),
+        .flatMap(([name, spec]) =>
+            "short" in spec && typeof spec.short === "string"
+                ? [`--${name}`, `-${spec.short}`]
+                : [`--${name}`],
+        ),
 );
 
 export const usageError = (title: string, detail: string): ClientCliError =>
@@ -401,14 +415,54 @@ export const parseSwitchValue = (name: string, raw: string | undefined, defaultV
     );
 };
 
+export const parseOutputFormatOption = (rawFormat: string): ClientOutputFormat => {
+    const trimmed = rawFormat.trim();
+    if (trimmed === "text" || trimmed === "json" || trimmed === "stream-json") {
+        return trimmed;
+    }
+    throw usageError(
+        "Invalid --output-format value",
+        `--output-format must be "text", "json", or "stream-json" (got ${JSON.stringify(rawFormat)}).`,
+    );
+};
+
+export const parseShareFormatOption = (
+    rawFormat: string | undefined,
+): "sqlite" | "digest-tar" | "atif" | undefined => {
+    if (rawFormat === undefined) return undefined;
+    const trimmed = rawFormat.trim();
+    if (trimmed === "digest") {
+        return "digest-tar";
+    }
+    if (trimmed === "sqlite" || trimmed === "digest-tar" || trimmed === "atif") {
+        return trimmed;
+    }
+    throw usageError(
+        "Invalid --format value",
+        `--format must be "sqlite", "digest-tar" ("digest"), or "atif" (got ${JSON.stringify(rawFormat)}).`,
+    );
+};
+
 export const detectInitialJsonMode = (rawArgs: readonly string[], rawEnvJson: string | undefined): boolean => {
     let flagValue: boolean | undefined;
-    for (const token of rawArgs) {
+    for (let i = 0; i < rawArgs.length; i += 1) {
+        const token = rawArgs[i]!;
         if (token === "--") break;
         if (token === "--json") {
             flagValue = true;
         } else if (token === "--no-json") {
             flagValue = false;
+        } else if (token === "--output-format") {
+            const val = rawArgs[i + 1]?.trim();
+            if (val !== undefined) {
+                i += 1;
+                if (val === "json" || val === "stream-json") flagValue = true;
+                else if (val === "text") flagValue = false;
+            }
+        } else if (token.startsWith("--output-format=")) {
+            const val = token.slice("--output-format=".length).trim();
+            if (val === "json" || val === "stream-json") flagValue = true;
+            else if (val === "text") flagValue = false;
         }
     }
     if (flagValue !== undefined) {
@@ -527,10 +581,32 @@ export const assembleCliCommonOptions = (
         throw usageError("Invalid environment file", detail);
     }
 
-    const json =
-        typeof parsedValues.json === "boolean"
-            ? parsedValues.json
-            : parseSwitchValue("PLURNK_CLIENT_JSON", env.PLURNK_CLIENT_JSON);
+    const explicitOutputFormat =
+        typeof parsedValues["output-format"] === "string"
+            ? parseOutputFormatOption(parsedValues["output-format"])
+            : undefined;
+    if (typeof parsedValues.json === "boolean" && explicitOutputFormat !== undefined) {
+        if (parsedValues.json && explicitOutputFormat !== "json") {
+            throw usageError(
+                "Conflicting flags",
+                `--json cannot be combined with --output-format ${explicitOutputFormat}.`,
+            );
+        }
+        if (!parsedValues.json && explicitOutputFormat !== "text") {
+            throw usageError(
+                "Conflicting flags",
+                `--no-json cannot be combined with --output-format ${explicitOutputFormat}.`,
+            );
+        }
+    }
+    const envJson = parseSwitchValue("PLURNK_CLIENT_JSON", env.PLURNK_CLIENT_JSON);
+    const outputFormat: ClientOutputFormat =
+        explicitOutputFormat !== undefined
+            ? explicitOutputFormat
+            : typeof parsedValues.json === "boolean"
+              ? (parsedValues.json ? "json" : "text")
+              : (envJson ? "json" : "text");
+    const json = outputFormat === "json";
 
     const host = env.PLURNK_HOST;
     const port = Number.parseInt(env.PLURNK_PORT, 10);
@@ -673,18 +749,10 @@ export const assembleCliCommonOptions = (
     const shareFolder = typeof parsedValues.share === "string"
         ? parsedValues.share
         : env.PLURNK_CLIENT_SHARE;
-    let shareFormat: "sqlite" | "digest-tar" | "atif" | undefined;
-    if (typeof parsedValues.format === "string") {
-        const trimmedFormat = parsedValues.format.trim();
-        if (trimmedFormat === "sqlite" || trimmedFormat === "digest-tar" || trimmedFormat === "atif") {
-            shareFormat = trimmedFormat;
-        } else {
-            throw usageError(
-                "Invalid --format value",
-                `--format must be "sqlite", "digest-tar", or "atif" (got ${JSON.stringify(parsedValues.format)}).`,
-            );
-        }
-    }
+    const shareFormat =
+        typeof parsedValues.format === "string"
+            ? parseShareFormatOption(parsedValues.format)
+            : undefined;
 
     const maxTurnsRaw = typeof parsedValues["max-turns"] === "string"
         ? parsedValues["max-turns"]
@@ -787,6 +855,7 @@ export const assembleCliCommonOptions = (
         bell,
         notify,
         json,
+        outputFormat,
         ...(shareFolder !== undefined && shareFolder.length > 0 ? { shareFolder } : {}),
         ...(shareFormat !== undefined ? { shareFormat } : {}),
         previewLines,

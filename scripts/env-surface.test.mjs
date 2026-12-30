@@ -21,6 +21,7 @@ const FOREIGN = new Map([
     ["PLURNK_SERVICE_FILES_ITEMS", "@plurnk/plurnk-service — workspace config key sent by --files-items"],
     ["PLURNK_SERVICE_GIT_ALLOWED", "@plurnk/plurnk-service — workspace config key sent by --no-git"],
     ["PLURNK_SERVICE_MAX_COMMANDS", "@plurnk/plurnk-service — workspace config key sent by --max-commands and named in usage"],
+    ["PLURNK_SERVICE_PROPOSALS", "@plurnk/plurnk-service — proposal policy passed to ephemeral daemon under --yolo (#384)"],
     ["PLURNK_SERVICE_STATE_ROOT", "@plurnk/plurnk-service — daemon state root resolving local workload-signing-key.json (#156)"],
     ["PLURNK_PERSONA", "ambient persona selector shorthand alongside PLURNK_CLIENT_PERSONA (#228)"],
 ]);
@@ -35,6 +36,8 @@ const NOT_A_KNOB = new Map([
 const ARGUMENTS = new Map([
     ["help", "prints usage"],
     ["version", "prints provenance"],
+    ["prompt", "an invocation-scoped one-shot prompt text (#384)"],
+    ["output-format", "an invocation-scoped one-shot CLI output format selector (#384)"],
     ["env-file", "chooses the environment itself, so it cannot be a knob of it"],
     ["env-file-if-exists", "chooses the environment itself, so it cannot be a knob of it"],
     ["system-prompt", "an invocation-scoped role instruction or @file path (#228)"],

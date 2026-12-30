@@ -132,7 +132,7 @@ const familyWords = (family) =>
         .filter((v) => !v.startsWith("--"));
 
 const subcommandVerbs = {
-    daemon: ["start", "stop", "restart", "reload", "status", "logs", "enable", "disable", "backup", "config", "host-cache", "usage"],
+    daemon: ["start", "stop", "restart", "reload", "status", "backup", "config", "host-cache", "usage", "share", "requiem", "migrate", "update"],
     session: ["list", "new", "resume", "fork", "title", "rewind", "archive", "unarchive", "delete", "loops", "loop"],
     workspace: ["list", "create", "sessions", "rename", "archive", "unarchive", "delete"],
     storage: ["status", "reclaim"],
@@ -153,7 +153,8 @@ const subcommandVerbs = {
 
 const flagEnums = {
     "--scope": [...CONFIG_SCOPES],
-    "--format": [...new Set([...SHARE_FORMAT_VALUES, "atif"])],
+    "--format": [...new Set([...SHARE_FORMAT_VALUES, "digest", "atif"])],
+    "--output-format": ["text", "json", "stream-json"],
     "--theme": ["auto", "dark", "light"],
     "--color": ["always", "auto", "never"],
     "--sort": [...MODELS_SORT_VALUES],
@@ -180,7 +181,7 @@ _plurnk() {
     local cmd="" cmd_idx=0 i word candidate
     for (( i = 1; i < COMP_CWORD; i++ )); do
         word=\${COMP_WORDS[i]}
-        if [[ $word == --scope || $word == --workspace || $word == --session || $word == --term-session || $word == --model || $word == --effort || $word == --persona || $word == --scopes || $word == --system-prompt || $word == --output-schema || $word == --env || $word == --env-inherit || $word == --env-exclude || $word == --autostart || $word == --daemon-timeout-ms || $word == --oauth-timeout-ms || $word == --cancel-grace-ms || $word == --service-bin || $word == --project-root || $word == --env-file || $word == --env-file-if-exists || $word == --max-turns || $word == --timeout-ms || $word == --files-items || $word == --preview-lines || $word == --history-entries || $word == --mermaid-timeout-ms || $word == --color || $word == --theme || $word == --max-commands || $word == --share || $word == --loop || $word == --loop-seq || $word == --last-loops || $word == --turn || $word == --since || $word == --limit || $word == --provider || $word == --sort || $word == --min-cost || $word == --max-cost || $word == --offset || $word == --width || $word == --app-id || $word == --format || $word == --days || $word == --tz || $word == --channel || $word == --pattern ]]; then
+        if [[ $word == -p || $word == --prompt || $word == --output-format || $word == --scope || $word == --workspace || $word == --session || $word == --term-session || $word == --model || $word == --effort || $word == --persona || $word == --scopes || $word == --system-prompt || $word == --output-schema || $word == --env || $word == --env-inherit || $word == --env-exclude || $word == --autostart || $word == --daemon-timeout-ms || $word == --oauth-timeout-ms || $word == --cancel-grace-ms || $word == --service-bin || $word == --project-root || $word == --env-file || $word == --env-file-if-exists || $word == --max-turns || $word == --timeout-ms || $word == --files-items || $word == --preview-lines || $word == --history-entries || $word == --mermaid-timeout-ms || $word == --color || $word == --theme || $word == --max-commands || $word == --share || $word == --loop || $word == --loop-seq || $word == --last-loops || $word == --turn || $word == --since || $word == --limit || $word == --provider || $word == --sort || $word == --min-cost || $word == --max-cost || $word == --offset || $word == --width || $word == --app-id || $word == --format || $word == --days || $word == --tz || $word == --channel || $word == --pattern ]]; then
             (( i++ ))
             continue
         fi
@@ -262,6 +263,9 @@ const fishSubLines = Object.entries(subcommandVerbs)
 const fishFlagLines = flags
     .map((flag) => {
         const enumVals = flagEnums[flag];
+        if (flag === "--prompt") {
+            return "complete -c plurnk -s p -l prompt -r";
+        }
         return enumVals
             ? `complete -c plurnk -l ${flag.slice(2)} -r -f -a "${enumVals.join(" ")}"`
             : `complete -c plurnk -l ${flag.slice(2)}`;

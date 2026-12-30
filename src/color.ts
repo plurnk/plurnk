@@ -52,7 +52,9 @@ export const getLinkContext = (): LinkContext => linkContext.getStore() ?? defau
 export const withLinkContext = <T>(ctx: LinkContext, render: () => T): T =>
     linkContext.run(ctx, render);
 
-export const isColorMode = (value: string): value is "always" | "auto" | "never" =>
+export type ColorMode = "always" | "auto" | "never";
+
+export const isColorMode = (value: string): value is ColorMode =>
     value === "always" || value === "auto" || value === "never";
 
 export type ThemeMode = "auto" | "dark" | "light";
@@ -60,18 +62,38 @@ export type ThemeMode = "auto" | "dark" | "light";
 export const isThemeMode = (value: string): value is ThemeMode =>
     value === "auto" || value === "dark" || value === "light";
 
+let colorOverride: ColorMode | undefined;
+
+export const setColorMode = (mode: ColorMode | undefined): void => {
+    colorOverride = mode;
+};
+
+export const getColorOverride = (): ColorMode | undefined => colorOverride;
+
+const parseForceColorEnv = (raw: string | undefined): boolean | undefined => {
+    const trimmed = raw?.trim().toLowerCase();
+    if (!trimmed) return undefined;
+    if (trimmed === "0" || trimmed === "false") return false;
+    return true;
+};
+
 // {§cli-color-policy} — read at rendering time, against the actual destination.
 export const colorEnabled = (
     output: ColorOutput = outputContext.getStore() ?? process.stdout,
     env: NodeJS.ProcessEnv = process.env,
 ): boolean => {
-    const rawMode = env.PLURNK_CLIENT_COLOR?.trim();
-    const mode = rawMode && rawMode.length > 0 ? rawMode : undefined;
+    const rawEnvMode = env.PLURNK_CLIENT_COLOR?.trim();
+    const envMode = rawEnvMode && rawEnvMode.length > 0 ? rawEnvMode : undefined;
+    const mode =
+        env === process.env && colorOverride !== undefined
+            ? colorOverride
+            : (envMode ?? colorOverride);
     if (mode === "always") return true;
     if (mode === "never") return false;
     if (mode !== undefined && !isColorMode(mode)) return false;
     if (env.NO_COLOR) return false;
-    if (env.FORCE_COLOR || env.CLICOLOR_FORCE) return true;
+    const forced = parseForceColorEnv(env.FORCE_COLOR) ?? parseForceColorEnv(env.CLICOLOR_FORCE);
+    if (forced !== undefined) return forced;
     return env.CLICOLOR !== "0" && env.TERM !== "dumb" && output.isTTY === true;
 };
 
@@ -273,7 +295,7 @@ export const hyperlinksEnabled = (
     if (!colorEnabled(output, env)) return false;
     if (env.PI_HYPERLINKS === "0") return false;
     if (env.PI_HYPERLINKS === "1") return true;
-    if (env.PLURNK_CLIENT_COLOR === "always") return true;
+    if ((env === process.env && colorOverride === "always") || env.PLURNK_CLIENT_COLOR === "always") return true;
     const term = env.TERM?.toLowerCase() ?? "";
     if (term === "dumb" || env.TERMINAL_EMULATOR?.toLowerCase() === "jetbrains-jediterm") {
         return false;

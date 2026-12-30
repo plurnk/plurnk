@@ -27,7 +27,6 @@ import {
     matchesRuntimeAcceptance,
     type CliPermissionHandlerOptions,
 } from "./cli-permission.ts";
-import { isAtifJsonDestination } from "./cli-share.ts";
 import {
     downloadShareToPath,
     formatConfigOption,
@@ -123,6 +122,8 @@ export const runCliPrompt = async (
     options: CliCommonOptions,
     customStreams?: Partial<ClientStreams>,
 ): Promise<number> => {
+    const isStreamJson = options.outputFormat === "stream-json";
+    const isJsonLike = options.json || isStreamJson;
     const leadingPrompt = promptText.trimStart();
     const isDoubleBang = leadingPrompt.startsWith("!!");
     const isSingleBang = !isDoubleBang && leadingPrompt.startsWith("!");
@@ -166,7 +167,7 @@ export const runCliPrompt = async (
                       readonly problem?: Record<string, unknown>;
                   }
                 | undefined;
-            if (options.json) {
+            if (isJsonLike) {
                 streams.stdout.write(`${JSON.stringify(res)}\n`);
             } else {
                 const hasChannels = typeof first?.stdout === "string" || typeof first?.stderr === "string";
@@ -196,12 +197,19 @@ export const runCliPrompt = async (
         throw usageError("Empty shell command", "usage: !! <command>");
     }
     const streams = openProcessStreams(customStreams);
+    const emitLiveEvent = (payload: unknown): void => {
+        writeEventJsonl(streams.events, payload);
+        if (isStreamJson) {
+            writeEventJsonl(streams.stdout, payload);
+        }
+    };
     const isQuestionPrompt = promptText.trimStart().startsWith("?");
     const effectiveYolo = isQuestionPrompt ? false : options.yolo;
+    const effectiveOptions = isQuestionPrompt ? { ...options, yolo: false } : options;
     let gateSeq = 0;
     let activeSessionId = options.sessionId ?? "session1";
     const stdinIsTTY = Boolean((streams.stdin as { isTTY?: boolean }).isTTY);
-    const canElicit = !options.auto && !options.json && stdinIsTTY;
+    const canElicit = !options.auto && !isJsonLike && stdinIsTTY;
     const basePermHandler = createCliPermissionHandler(effectiveYolo, {
         env: options.env,
         forceReview: isQuestionPrompt,
@@ -225,14 +233,14 @@ export const runCliPrompt = async (
         onPermissionRequest: async (request, signal) => {
             gateSeq += 1;
             const id = mintGateHash(activeSessionId, "permission", gateSeq);
-            writeEventJsonl(streams.events, {
+            emitLiveEvent({
                 ...request,
                 sessionUpdate: "permission_request",
                 id,
                 sessionId: activeSessionId,
             });
             const res = await basePermHandler(request, signal);
-            writeEventJsonl(streams.events, {
+            emitLiveEvent({
                 sessionUpdate: "gate_resolved",
                 id,
                 outcome: res.outcome,
@@ -244,7 +252,7 @@ export const runCliPrompt = async (
                   onElicitationRequest: async (request, signal) => {
                       gateSeq += 1;
                       const id = mintGateHash(activeSessionId, "elicitation", gateSeq);
-                      writeEventJsonl(streams.events, {
+                      emitLiveEvent({
                           sessionUpdate: "elicitation_request",
                           id,
                           sessionId: activeSessionId,
@@ -255,7 +263,7 @@ export const runCliPrompt = async (
                           ...(request._meta !== undefined ? { _meta: request._meta } : {}),
                       });
                       const res = await baseElicitHandler(request, signal);
-                      writeEventJsonl(streams.events, {
+                      emitLiveEvent({
                           sessionUpdate: "gate_resolved",
                           id,
                           outcome: res,
@@ -267,7 +275,7 @@ export const runCliPrompt = async (
     });
 
     try {
-        await ensureDaemonConnected(client, options);
+        await ensureDaemonConnected(client, effectiveOptions);
         assertSessionAuthority(client);
         let promptDispatched = false;
         let reasoningOpenOnLine = false;
@@ -285,7 +293,7 @@ export const runCliPrompt = async (
             }
         };
 
-        const session = await openCliSession(client, options, (update) => {
+        const session = await openCliSession(client, effectiveOptions, (update) => {
             if (!promptDispatched) return;
 
             if (SessionUpdate.isAgentThoughtChunk(update)) {
@@ -294,17 +302,21 @@ export const runCliPrompt = async (
                     streams.reasoning.write(delta);
                     reasoningOpenOnLine = !delta.endsWith("\n");
                 }
+                if (isStreamJson) {
+                    writeEventJsonl(streams.stdout, update);
+                }
                 return;
             }
 
             if (SessionUpdate.isAgentMessageChunk(update)) {
                 flushReasoningNewline();
+                emitLiveEvent(update);
                 return;
             }
 
             if (SessionUpdate.isToolCallUpdate(update)) {
                 flushReasoningNewline();
-                writeEventJsonl(streams.events, update);
+                emitLiveEvent(update);
                 return;
             }
 
@@ -328,11 +340,11 @@ export const runCliPrompt = async (
                                 ? { detail: update.description }
                                 : {}),
                         };
-                    if (!options.json) {
+                    if (!isJsonLike) {
                         writeErrorJsonl(streams.stderr, update);
                     }
                 }
-                writeEventJsonl(streams.events, update);
+                emitLiveEvent(update);
                 return;
             }
 
@@ -353,25 +365,25 @@ export const runCliPrompt = async (
                     )?.plurnk?.terminal?.problem;
                     if (termProblem !== undefined) {
                         reportedProblem = termProblem;
-                        if (!options.json) {
+                        if (!isJsonLike) {
                             writeErrorJsonl(streams.stderr, termProblem);
                         }
                     }
-                    writeEventJsonl(streams.events, update);
+                    emitLiveEvent(update);
                     turnIdleResolve?.();
                     return;
                 }
-                writeEventJsonl(streams.events, update);
+                emitLiveEvent(update);
                 return;
             }
 
-            writeEventJsonl(streams.events, update);
+            emitLiveEvent(update);
         });
 
         activeSessionId = session.sessionId;
         const plurnkInitMeta = (session.meta?.plurnk ?? undefined) as Record<string, unknown> | undefined;
         const wsInit = (plurnkInitMeta?.workspace ?? undefined) as Record<string, unknown> | undefined;
-        writeEventJsonl(streams.events, {
+        emitLiveEvent({
             sessionUpdate: "session_bound",
             sessionId: session.sessionId,
             workspace: typeof wsInit?.name === "string" ? wsInit.name : (options.workspace ?? "default"),
@@ -397,10 +409,10 @@ export const runCliPrompt = async (
                     ...(item.description !== undefined ? { description: item.description } : {}),
                     ...(item.meta !== undefined ? { _meta: item.meta } : {}),
                 };
-                if (item.severity === "error" && !options.json) {
+                if (item.severity === "error" && !isJsonLike) {
                     writeErrorJsonl(streams.stderr, noticeUpdate);
                 }
-                writeEventJsonl(streams.events, noticeUpdate);
+                emitLiveEvent(noticeUpdate);
             }
         }
 
@@ -443,22 +455,19 @@ export const runCliPrompt = async (
                 sessionId: session.sessionId,
                 sessionMeta: session.meta,
                 workspace: options.workspace,
+                session: options.sessionId,
             });
-            const postRunFormat =
-                options.shareFormat ??
-                (isAtifJsonDestination(options.shareFolder.trim()) ? "atif" : "digest-tar");
             try {
                 await downloadShareToPath(client, options, {
                     dest: options.shareFolder,
-                    format: postRunFormat,
-                    ...(postRunFormat === "digest-tar" ? { forceMode: "directory" } : {}),
+                    ...(options.shareFormat !== undefined ? { format: options.shareFormat } : {}),
                     ...scope,
                 });
             } catch (shareErr) {
                 if (!bestEffort) {
                     throw shareErr;
                 }
-                if (!options.json) {
+                if (!isJsonLike) {
                     const shareProblem =
                         shareErr instanceof ClientCliError
                             ? shareErr.problem
@@ -514,7 +523,7 @@ export const runCliPrompt = async (
                         status: firstExec.status,
                         detail: `Shell execution failed with status ${String(firstExec.status)}.`,
                     };
-                    if (options.json) {
+                    if (isJsonLike) {
                         streams.stdout.write(`${JSON.stringify({ schemaVersion: 6, problem: execProblem })}\n`);
                     } else {
                         writeErrorJsonl(streams.stderr, execProblem);
@@ -543,7 +552,6 @@ export const runCliPrompt = async (
                     descendants: true,
                     control: true,
                     ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
-                    ...(options.auto ? { envelope: { auto: true } } : {}),
                     ...(options.outputSchema !== undefined ? { outputSchema: options.outputSchema } : {}),
                     ...(isQuestionPrompt
                         ? { proposalPolicy: "review" }
@@ -572,7 +580,7 @@ export const runCliPrompt = async (
                       detail: "The ACP stream closed before the turn reached an idle state.",
                   })
                 : undefined;
-            if (!turnSettled && !options.json && reportedProblem === undefined && disconnectProblem !== undefined) {
+            if (!turnSettled && !isJsonLike && reportedProblem === undefined && disconnectProblem !== undefined) {
                 writeErrorJsonl(streams.stderr, disconnectProblem);
             }
 
@@ -734,7 +742,7 @@ export const runCliPrompt = async (
                                 : `The turn ended with stop reason '${stopReason}' (status ${finalStatus}).`,
                         }));
 
-            if (options.json) {
+            if (isJsonLike) {
                 let hasStructuredOutput = false;
                 let structuredOutput: unknown;
                 for (let idx = agentMessageItems.length - 1; idx >= 0; idx -= 1) {

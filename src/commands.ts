@@ -17,7 +17,7 @@ export const INTERACTIVE_COMMANDS: readonly (InteractiveCommandSpec & {
     c.name === "share"
         ? {
               ...c,
-              usage: "/share [<dest>] [--format sqlite|digest-tar|atif]",
+              usage: "/share [<dest>] [--format sqlite|digest-tar|digest|atif] [--session <name>]",
               summary: "Export WAL-safe SQLite snapshot, forensic digest, or Harbor ATIF trajectory",
           }
         : c,

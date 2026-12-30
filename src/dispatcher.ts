@@ -9,16 +9,27 @@ import {
     collectSessionEnv,
     detectInitialJsonMode,
     FAMILY_COMMANDS,
+    parseOutputFormatOption,
     parseOutputSchemaInput,
     parseScopesInput,
+    parseShareFormatOption,
     parseSwitchValue,
     readVersion,
     runCliCompletion,
     STRING_LONG_FLAGS,
     USAGE,
     usageError,
+    type ClientOutputFormat,
 } from "./cli-options.ts";
-import { getThemeOverride, isColorMode, isThemeMode, setThemeMode } from "./color.ts";
+import {
+    getColorOverride,
+    getThemeOverride,
+    isColorMode,
+    isThemeMode,
+    setColorMode,
+    setThemeMode,
+    type ColorMode,
+} from "./color.ts";
 
 const takeEnvResumeToken = (env: Record<string, string | undefined>): string | undefined => {
     const token = env.OSC7577_TOKEN;
@@ -43,10 +54,13 @@ export {
     CLIENT_OPTIONS,
     collectSessionEnv,
     detectInitialJsonMode,
+    parseOutputFormatOption,
     parseOutputSchemaInput,
     parseScopesInput,
+    parseShareFormatOption,
     parseSwitchValue,
     USAGE,
+    type ClientOutputFormat,
 };
 
 const readStdinAll = async (): Promise<string> => {
@@ -64,6 +78,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
     }
     const rawArgs = argv.slice(2);
     let jsonOutput = detectInitialJsonMode(rawArgs, process.env.PLURNK_CLIENT_JSON);
+    const prevColorOverride = getColorOverride();
     const prevThemeOverride = getThemeOverride();
 
     try {
@@ -180,6 +195,18 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
 
         // Local-only subcommands require no daemon or env cascade ({§cli-markdown-projection})
         if (first === "render") {
+            if (parsed.values.prompt !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "-p / --prompt cannot be used with `plurnk render`.",
+                );
+            }
+            if (parsed.values["output-format"] !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "--output-format cannot be used with `plurnk render`.",
+                );
+            }
             if (parsed.values["output-schema"] !== undefined) {
                 throw usageError(
                     "Incompatible flags",
@@ -222,6 +249,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
                     : undefined;
             const prevColorEnv = process.env.PLURNK_CLIENT_COLOR;
             if (typeof rawColor === "string") {
+                setColorMode(rawColor);
                 process.env.PLURNK_CLIENT_COLOR = rawColor;
             }
             try {
@@ -240,6 +268,18 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
 
         if (first === "completion") {
+            if (parsed.values.prompt !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "-p / --prompt cannot be used with `plurnk completion`.",
+                );
+            }
+            if (parsed.values["output-format"] !== undefined) {
+                throw usageError(
+                    "Incompatible flags",
+                    "--output-format cannot be used with `plurnk completion`.",
+                );
+            }
             if (parsed.values["output-schema"] !== undefined) {
                 throw usageError(
                     "Incompatible flags",
@@ -251,7 +291,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
 
         const common = assembleCliCommonOptions(parsed.values as Record<string, unknown>);
-        jsonOutput = first === "acp" ? false : common.json;
+        jsonOutput = first === "acp" ? false : (common.json || common.outputFormat === "stream-json");
         if (common.scopes !== undefined && common.scopes.length > 0) {
             const { assertValidClientScopes } = await import("./cli-connection.ts");
             assertValidClientScopes(common.scopes);
@@ -281,6 +321,22 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             first === "login" ||
             first === "logout" ||
             first === "script";
+        if (parsed.values.prompt !== undefined && isSubcommandInvocation) {
+            const subName = first === "log" ? "log read" : String(first);
+            throw usageError(
+                "Incompatible flags",
+                `-p / --prompt is only supported for one-shot prompts (cannot be used with \`plurnk ${subName}\`).`,
+            );
+        }
+        if (common.outputFormat === "stream-json" && isSubcommandInvocation) {
+            const subName = first === "log" ? "log read" : String(first);
+            throw usageError(
+                "Incompatible flags",
+                first === "acp"
+                    ? "--output-format cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames."
+                    : `--output-format stream-json is only supported for one-shot prompts (cannot be used with \`plurnk ${subName}\`).`,
+            );
+        }
         if (common.outputSchema !== undefined && isSubcommandInvocation) {
             const subName = first === "log" ? "log read" : String(first);
             throw usageError(
@@ -291,6 +347,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             );
         }
 
+        setColorMode(common.color as ColorMode);
         setThemeMode(common.theme);
         let exitCode = 0;
 
@@ -301,10 +358,12 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             const { runCliFamily } = await import("./cli-subcommands.ts");
             exitCode = await runCliFamily(familyName, familyArgs, common);
         } else if (first === "acp") {
-            if (parsed.values.json === true) {
+            if (parsed.values.json === true || parsed.values["output-format"] !== undefined) {
                 throw usageError(
                     "Incompatible flags",
-                    "--json cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames.",
+                    parsed.values["output-format"] !== undefined
+                        ? "--output-format cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames."
+                        : "--json cannot be used with `plurnk acp`; stdout carries ACP JSON-RPC 2.0 frames.",
                 );
             }
             if (positionals.length > 1) {
@@ -688,32 +747,50 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
             const { runCliScript } = await import("./cli-subcommands.ts");
             exitCode = await runCliScript(positionals[1], common);
         } else {
-            const positionalText = positionals.join(" ");
+            const explicitPrompt = parsed.values.prompt;
+            if (typeof explicitPrompt === "string") {
+                if (positionals.length > 0) {
+                    throw usageError(
+                        "Conflicting prompt arguments",
+                        "-p / --prompt cannot be combined with positional prompt arguments.",
+                    );
+                }
+                if (explicitPrompt.trim().length === 0) {
+                    throw usageError(
+                        "Missing prompt",
+                        "-p / --prompt requires a non-empty prompt.",
+                    );
+                }
+            }
+            const argText = typeof explicitPrompt === "string" ? explicitPrompt : positionals.join(" ");
             const stdinText = !process.stdin.isTTY ? (await readStdinAll()).trim() : "";
-            const promptText = positionalText.length > 0 && stdinText.length > 0
-                ? `${positionalText}\n\n${stdinText}`
-                : positionalText.length > 0
-                    ? positionalText
+            const promptText = argText.length > 0 && stdinText.length > 0
+                ? `${argText}\n\n${stdinText}`
+                : argText.length > 0
+                    ? argText
                     : stdinText;
 
+            const isStructuredOutput = common.json || common.outputFormat === "stream-json";
             if (promptText.length === 0) {
                 if (common.outputSchema !== undefined) {
                     throw usageError(
-                        process.stdin.isTTY && !common.json ? "Incompatible flags" : "Missing prompt",
-                        process.stdin.isTTY && !common.json
+                        process.stdin.isTTY && !isStructuredOutput ? "Incompatible flags" : "Missing prompt",
+                        process.stdin.isTTY && !isStructuredOutput
                             ? "--output-schema is only supported for one-shot prompts and cannot be used in Term mode."
                             : "--output-schema requires a non-empty one-shot prompt.",
                     );
                 }
-                if (process.stdin.isTTY && !common.json) {
+                if (process.stdin.isTTY && !isStructuredOutput) {
                     const { runTermViewport } = await import("./term-viewport.ts");
                     exitCode = await runTermViewport(common);
                 } else {
                     throw usageError(
                         "Missing prompt",
-                        common.json
-                            ? "--json requires a non-empty prompt or subcommand."
-                            : "No prompt provided on arguments or standard input. Run `plurnk --help` for usage.",
+                        common.outputFormat === "stream-json"
+                            ? "--output-format stream-json requires a non-empty one-shot prompt."
+                            : common.json
+                              ? "--json requires a non-empty prompt or subcommand."
+                              : "No prompt provided on arguments or standard input. Run `plurnk --help` for usage.",
                     );
                 }
             } else {
@@ -756,6 +833,7 @@ export const main = async (argv: readonly string[] = process.argv): Promise<void
         }
         process.exitCode = typeof cliErr?.exitCode === "number" ? cliErr.exitCode : 1;
     } finally {
+        setColorMode(prevColorOverride);
         setThemeMode(prevThemeOverride);
     }
 };

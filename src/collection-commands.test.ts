@@ -209,7 +209,7 @@ test("{§cli-interactive-command-discovery} completeInput suggests list, discove
     const listFlags = await completeInput("/mcp list --", ctx);
     assert.deepEqual(
         listFlags.suggestions.map((s) => s.value),
-        ["--query", "--state", "--origin", "--offset", "--limit"],
+        ["--query", "--state", "--posture", "--origin", "--offset", "--limit"],
     );
     const stateVals = await completeInput("/mcp list --state d", ctx);
     assert.deepEqual(stateVals.suggestions.map((s) => s.value), ["disabled", "dormant"]);

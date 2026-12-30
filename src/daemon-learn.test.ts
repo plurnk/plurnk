@@ -122,7 +122,7 @@ test("{§cli-interactive-command-discovery} {§cli-model-selection} {§cli-subco
     const completedMcpScope = await completeInput("/mcp --scope ", baseCtx);
     assert.deepEqual(
         completedMcpScope.suggestions.map((s) => s.value),
-        ["workspace", "service"],
+        ["session", "workspace", "service"],
     );
 
     const completedMcpSecretsSub = await completeInput("/mcp secrets ", baseCtx);

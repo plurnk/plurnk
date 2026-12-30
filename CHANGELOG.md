@@ -1,5 +1,12 @@
 # @plurnk/plurnk
 
+## 14.6.0
+
+### Minor Changes
+
+- **Ephemeral `AF_UNIX` Autostart & Guaranteed `--share` Export on Failure:** Replace detached background TCP daemon autostart with an ephemeral `AF_UNIX` daemon bound strictly to the CLI invocation lifetime when no standing daemon is reachable (`#378`), and export `--share` snapshots, digests, and `ATIF-v1.7` trajectories from a `finally` block even when a one-shot prompt fails, times out, or is refused (`#377`).
+- **Release-Pinned Self-Verifying `install.sh` & Alpine/`musl` Support:** Pin default release SemVer and tarball SHA-256 verification in `install.sh` (`PLURNK_VERSION` / `PLURNK_SHA256` overrides) with automatic Alpine/`musl` Node 26 tarball detection (`#376`, `#380`), and advance `@plurnk/*` floors through `^14.9.1` (`#375`, `#379`).
+
 ## 14.5.0
 
 ### Minor Changes

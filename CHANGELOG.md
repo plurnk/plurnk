@@ -1,5 +1,11 @@
 # @plurnk/plurnk
 
+## 14.7.0
+
+### Minor Changes
+
+- **Standards-Aligned Headless CLI (`-p`, `--output-format stream-json`, `--yolo`, `FORCE_COLOR=0`):** Add `-p`/`--prompt` explicit prompt execution and `--output-format text|json|stream-json` NDJSON event streaming, honor `FORCE_COLOR=0` across `NO_COLOR`/`TERM=dumb` guards, advertise `request_approval` client tools across interactive TTY and `--yolo` (`PLURNK_CLIENT_ACCEPT_*=1`) runs, align `--format=atif|digest-tar` and `--opt-in` posture flag help, forward `--workspace` and `--format digest-tar` on composite `action.yml` `share-on-failure` exports, pin `devcontainer-feature.json` version in lockstep with `package.json` (`#383`, `#384`), and advance `@plurnk/*` floors through `^14.10.0` (`#382`).
+
 ## 14.6.0
 
 ### Minor Changes

@@ -579,7 +579,9 @@ export const runCliPrompt = async (
             ]);
             flushReasoningNewline();
 
-            const disconnectProblem: Record<string, unknown> | undefined = !turnSettled
+            const settled = turnSettled;
+            const settledState = session.state;
+            const disconnectProblem: Record<string, unknown> | undefined = !settled
                 ? (reportedProblem ?? {
                       type: "https://problems.plurnk.xyz/client/transport/terminal-missing",
                       title: "Incomplete stream",
@@ -587,11 +589,11 @@ export const runCliPrompt = async (
                       detail: "The ACP stream closed before the turn reached an idle state.",
                   })
                 : undefined;
-            if (!turnSettled && !isJsonLike && reportedProblem === undefined && disconnectProblem !== undefined) {
+            if (!settled && !isJsonLike && reportedProblem === undefined && disconnectProblem !== undefined) {
                 writeErrorJsonl(streams.stderr, disconnectProblem);
             }
 
-            const stopReason = turnSettled ? (session.stopReason ?? "end_turn") : "error";
+            const stopReason = settled ? (session.stopReason ?? "end_turn") : "error";
             const turnItems = session.items.slice(replayCount);
             const agentMessageItems = turnItems.filter(
                 (item): item is AcpMessageItem => item.kind === "agent_message",
@@ -684,7 +686,7 @@ export const runCliPrompt = async (
                 }
             }
 
-            const finalStatus = !turnSettled
+            const finalStatus = !settled
                 ? typeof disconnectProblem?.status === "number"
                     ? disconnectProblem.status
                     : 502
@@ -698,11 +700,7 @@ export const runCliPrompt = async (
                         ? 500
                         : 200;
 
-            const primaryRunClean =
-                interruptedExitCode === null && !timedOut && turnSettled && finalStatus < 400;
-            await exportPostRunShare(!primaryRunClean);
-
-            const turnCount = !turnSettled
+            const turnCount = !settled
                 ? null
                 : typeof terminalMeta.turnCount === "number"
                   ? terminalMeta.turnCount
@@ -710,7 +708,7 @@ export const runCliPrompt = async (
                     ? turns.length + 1
                     : 1;
 
-            const mergedUsage = !turnSettled
+            const mergedUsage = !settled
                 ? null
                 : terminalMeta.usage !== undefined && typeof terminalMeta.usage === "object" && terminalMeta.usage !== null
                   ? { ...(session.usage ?? {}), ...(terminalMeta.usage as Record<string, unknown>) }
@@ -749,6 +747,10 @@ export const runCliPrompt = async (
                                 : `The turn ended with stop reason '${stopReason}' (status ${finalStatus}).`,
                         }));
 
+            const primaryRunClean =
+                interruptedExitCode === null && !timedOut && settled && finalStatus < 400;
+            await exportPostRunShare(!primaryRunClean);
+
             if (isJsonLike) {
                 let hasStructuredOutput = false;
                 let structuredOutput: unknown;
@@ -784,7 +786,7 @@ export const runCliPrompt = async (
                 if (
                     !hasStructuredOutput &&
                     options.outputSchema !== undefined &&
-                    turnSettled &&
+                    settled &&
                     finalStatus === 200
                 ) {
                     const trimmedAnswer = finalAnswer.trim();
@@ -804,7 +806,7 @@ export const runCliPrompt = async (
                     loopId,
                     messageId: promptRes.messageId,
                     stopReason,
-                    state: session.state,
+                    state: settledState,
                     finalStatus,
                     timedOut,
                     turnCount,
@@ -825,7 +827,7 @@ export const runCliPrompt = async (
             }
 
             if (interruptedExitCode !== null) return interruptedExitCode;
-            if (!turnSettled) return 4;
+            if (!settled) return 4;
             if (timedOut || stopReason === "cancelled" || finalStatus === 499) return 3;
             if (stopReason === "max_turn_requests" || finalStatus === 429) return 2;
             if (stopReason === "error" || stopReason === "refusal" || finalStatus >= 400) return 4;

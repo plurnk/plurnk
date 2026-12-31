@@ -2,7 +2,7 @@
 # POSIX installer for @plurnk/plurnk with SHA-256-verified release archive and Node.js 26 fallback.
 set -eu
 
-DEFAULT_PLURNK_VERSION="14.7.0"
+DEFAULT_PLURNK_VERSION="14.7.1"
 DEFAULT_PLURNK_SHA256=""
 
 DESTDIR_ROOT="${DESTDIR:-}"

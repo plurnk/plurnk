@@ -1,5 +1,11 @@
 # @plurnk/plurnk
 
+## 14.7.1
+
+### Patch Changes
+
+- **Post-Run `--share` Settlement Across Stream Cutoff:** Preserve loop settlement snapshots across post-run `--share` export when the SSE/WebSocket stream cuts off at completion (`#387`), and advance `@plurnk/*` floors through `^14.11.0` (`#386`).
+
 ## 14.7.0
 
 ### Minor Changes

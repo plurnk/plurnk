@@ -24,6 +24,7 @@ import {
     createCliElicitationHandler,
     createCliPermissionHandler,
     formatProposalDiffPreview,
+    hasRuntimeAcceptanceConfigured,
     matchesRuntimeAcceptance,
     type CliPermissionHandlerOptions,
 } from "./cli-permission.ts";
@@ -210,6 +211,12 @@ export const runCliPrompt = async (
     let activeSessionId = options.sessionId ?? "session1";
     const stdinIsTTY = Boolean((streams.stdin as { isTTY?: boolean }).isTTY);
     const canElicit = !options.auto && !isJsonLike && stdinIsTTY;
+    const canReviewProposals =
+        hasRuntimeAcceptanceConfigured(options.env) || (!options.auto && stdinIsTTY);
+    const clientTools = [
+        ...(canReviewProposals ? ["request_approval"] : []),
+        ...(canElicit ? ["question", "mcp_input_required"] : []),
+    ];
     const basePermHandler = createCliPermissionHandler(effectiveYolo, {
         env: options.env,
         forceReview: isQuestionPrompt,
@@ -548,7 +555,7 @@ export const runCliPrompt = async (
             const promptMeta: Record<string, unknown> = {
                 plurnk: {
                     interactive: false,
-                    tools: [],
+                    tools: clientTools,
                     descendants: true,
                     control: true,
                     ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),

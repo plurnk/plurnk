@@ -381,6 +381,122 @@ test(
 );
 
 test(
+    "{§cli-output-channels}: idle state_update arriving during post-run --share after timeout cancel-grace expiry never leaks partial usage (#387)",
+    async () => {
+        const fs = await import("node:fs");
+        const os = await import("node:os");
+        const path = await import("node:path");
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "plurnk-cutoff-share-"));
+        const shareDest = path.join(tmpDir, "trajectory.json");
+        let notifyLateIdle: (() => Promise<void>) | null = null;
+        let boundSessionId = "ws#session1";
+
+        const agentApp = createAcpAgent({ name: "cutoff-share-race-agent" })
+            .onRequest(methods.agent.initialize, async () => ({
+                protocolVersion: PROTOCOL_VERSION,
+                info: { name: "@plurnk/plurnk-service", version: "1.0.0" },
+                capabilities: { session: {} },
+            }))
+            .onRequest(methods.agent.session.new, async () => ({
+                sessionId: boundSessionId,
+                configOptions: [],
+                _meta: {
+                    plurnk: {
+                        workspace: { id: 1, name: "ws", projectRoot: "/tmp" },
+                        sessionName: "session1",
+                    },
+                },
+            }))
+            .onNotification(methods.agent.session.cancel, async () => {})
+            .onRequest(methods.agent.session.prompt, async ({ client, params }) => {
+                boundSessionId = params.sessionId;
+                notifyLateIdle = () =>
+                    client.notify(methods.client.session.update, {
+                        sessionId: boundSessionId,
+                        update: {
+                            sessionUpdate: "state_update",
+                            state: "idle",
+                            stopReason: "cancelled",
+                        },
+                    });
+                await client.notify(methods.client.session.update, {
+                    sessionId: params.sessionId,
+                    update: {
+                        sessionUpdate: "state_update",
+                        state: "running",
+                        _meta: { plurnk: { loopSeq: 1 } },
+                    },
+                });
+                await client.notify(methods.client.session.update, {
+                    sessionId: params.sessionId,
+                    update: {
+                        sessionUpdate: "usage_update",
+                        used: 4100,
+                        size: 100000,
+                    },
+                });
+                return { stopReason: "end_turn", messageId: "msg-race" };
+            });
+
+        const acpServer = new AcpServer({ agent: agentApp });
+        const handler = createNodeHttpHandler(acpServer);
+        const httpServer = http.createServer(async (req, res) => {
+            if (req.url?.startsWith("/share")) {
+                if (notifyLateIdle !== null) {
+                    await notifyLateIdle();
+                }
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(JSON.stringify({ schema_version: "ATIF-v1.7", steps: [] }));
+                return;
+            }
+            if (req.url === "/acp") {
+                handler(req, res);
+                return;
+            }
+            res.writeHead(404).end();
+        });
+        await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+        const addr = httpServer.address() as { port: number };
+        const url = `http://127.0.0.1:${addr.port}/acp`;
+
+        const stdout = new PassThrough();
+        const stderr = new PassThrough();
+        const events = new PassThrough();
+        const reasoning = new PassThrough();
+        const getStdout = collectStream(stdout);
+
+        try {
+            const code = await runCliPrompt(
+                "do work",
+                makeOptions(url, {
+                    timeoutMs: 40,
+                    cancelGraceMs: 40,
+                    shareFolder: shareDest,
+                    shareFormat: "atif",
+                }),
+                { stdout, stderr, events, reasoning },
+            );
+            assert.equal(code, 4);
+            assert.equal(fs.existsSync(shareDest), true, "best-effort --share exported trajectory.json");
+            const record = JSON.parse(getStdout()) as Record<string, unknown>;
+            assert.equal(record.finalStatus, 502);
+            assert.equal(record.state, "running");
+            assert.equal(record.turnCount, null);
+            assert.equal(record.usage, null, "late idle state_update during /share never promotes intermediate usage_update");
+            assert.equal(
+                (record.problem as { type?: string } | null)?.type,
+                "https://problems.plurnk.xyz/client/transport/terminal-missing",
+            );
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+            await acpServer.close().catch(() => {});
+            httpServer.closeAllConnections();
+            await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+        }
+    },
+);
+
+test(
     "{§cli-session-status} {§cli-rendering}: Term viewport surfaces ⚡ on disconnect, diagnoses a stopping daemon once, and preserves a completed loop summary without duplication",
     async () => {
         for (const phase of ["active", "idle"] as const) {

@@ -323,6 +323,7 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-subcommands}: -p/--promp
     const digestTarBytes = readFileSync(digestTarPath);
 
     const observedPrompts: string[] = [];
+    const observedPromptTools: Array<readonly string[]> = [];
     const observedShares: string[] = [];
 
     const agentApp = createAcpAgent({ name: "stream-share-384-mock" })
@@ -344,6 +345,9 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-subcommands}: -p/--promp
                 .map((b) => ("text" in b && typeof b.text === "string" ? b.text : ""))
                 .join("\n");
             observedPrompts.push(text);
+            observedPromptTools.push(
+                ...([((params._meta as { plurnk?: { tools?: readonly string[] } } | undefined)?.plurnk?.tools ?? [])]),
+            );
             await client.notify(methods.client.session.update, {
                 sessionId: params.sessionId,
                 update: {
@@ -433,6 +437,18 @@ test("{§cli-invocation} {§cli-output-channels} {§cli-subcommands}: -p/--promp
         });
         assert.equal(pipedOut.exitCode, 0);
         assert.equal(observedPrompts.at(-1), "Review diff\n\ndiff --git a/a.ts b/a.ts");
+        assert.deepEqual(observedPromptTools.at(-1), []);
+        assert.deepEqual(observedPromptTools[0], ["request_approval", "question", "mcp_input_required"]);
+        const prevAcceptEdit = process.env.PLURNK_CLIENT_ACCEPT_edit;
+        process.env.PLURNK_CLIENT_ACCEPT_edit = "1";
+        try {
+            const acceptOut = await captureMain(["-p", "Selective accept"], { stdinIsTTY: false });
+            assert.equal(acceptOut.exitCode, 0);
+            assert.deepEqual(observedPromptTools.at(-1), ["request_approval"]);
+        } finally {
+            if (prevAcceptEdit === undefined) delete process.env.PLURNK_CLIENT_ACCEPT_edit;
+            else process.env.PLURNK_CLIENT_ACCEPT_edit = prevAcceptEdit;
+        }
 
         // 2. `--output-format stream-json` streams SessionUpdate NDJSON frames + concluding schemaVersion 6 record on stdout
         const tarOutPath = join(tmpDir, "one-shot-archive.tar.gz");

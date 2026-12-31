@@ -18,6 +18,13 @@ const ACCEPT_ENV_PREFIX = `${["PLURNK", "CLIENT"].join("_")}_ACCEPT_`;
 
 const isTruthySwitch = (value: string | undefined): boolean => value !== undefined && value.trim() === "1";
 
+export const hasRuntimeAcceptanceConfigured = (
+    env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean =>
+    Object.entries(env).some(
+        ([key, val]) => key.startsWith(ACCEPT_ENV_PREFIX) && !key.endsWith("_TOOLS") && isTruthySwitch(val),
+    );
+
 const extractProposalRuntimeAndTool = (
     request: RequestPermissionRequest,
 ): { readonly runtime: string | null; readonly tool: string | null } => {

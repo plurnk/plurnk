@@ -800,7 +800,7 @@ test("{§cli-problems-and-notices} Credential.login registers RFC 7591 public cl
     assert.equal(await cred.token(acpUrl), null);
 });
 
-test("{§cli-problems-and-notices} Credential returns empty headers without grants, prefers openid-configuration and protected-resource client_id/scopes_supported, and stores 3-segment JWTs from id_token or access_token", async (t) => {
+test("{§cli-problems-and-notices} Credential returns empty headers without grants, prefers openid-configuration and protected-resource scopes_supported with RFC 7591 client registration, and stores 3-segment JWTs from id_token or access_token", async (t) => {
     const tmpState = mkdtempSync(join(tmpdir(), "plurnk-oidc-test-"));
     t.after(() => rmSync(tmpState, { recursive: true, force: true }));
 
@@ -810,7 +810,6 @@ test("{§cli-problems-and-notices} Credential returns empty headers without gran
     let oauthAsHits = 0;
     let observedAuthScopes: string[] = [];
     let observedClientIds: string[] = [];
-    let resourceClientId: string | undefined = "configured-oidc-client";
     let resourceScopes: string[] | undefined = ["openid", "profile", "email", "groups"];
     let returnJwtAccessToken = false;
 
@@ -828,7 +827,6 @@ test("{§cli-problems-and-notices} Credential returns empty headers without gran
                 JSON.stringify({
                     resource: `${issuer}/acp`,
                     authorization_servers: [issuer],
-                    ...(resourceClientId !== undefined ? { client_id: resourceClientId } : {}),
                     ...(resourceScopes !== undefined ? { scopes_supported: resourceScopes } : {}),
                 }),
             );
@@ -922,7 +920,7 @@ test("{§cli-problems-and-notices} Credential returns empty headers without gran
     assert.deepEqual(await cred.operatorHeaders(acpUrl), {});
     assert.equal(httpHits, 0);
 
-    // 2. Pre-advertised client_id + scopes_supported uses openid-configuration first, skips registration, and stores id_token JWT when access_token is opaque
+    // 2. Pure RFC 9728 scopes_supported uses openid-configuration first, registers dynamically, and stores id_token JWT when access_token is opaque
     const grant1 = await cred.login(acpUrl, {
         signal: AbortSignal.timeout(5_000),
         write: () => {},
@@ -939,8 +937,9 @@ test("{§cli-problems-and-notices} Credential returns empty headers without gran
     });
     assert.equal(openidHits, 1);
     assert.equal(oauthAsHits, 0);
-    assert.equal(registrationHits, 0);
-    assert.deepEqual(observedClientIds, ["configured-oidc-client"]);
+    assert.equal(registrationHits, 1);
+    assert.equal(observedClientIds.length, 1);
+    assert.ok((observedClientIds[0] ?? "").length > 0);
     assert.deepEqual(observedAuthScopes, ["openid profile email groups"]);
     assert.equal(grant1.accessToken, jwt1);
     assert.deepEqual(await cred.operatorHeaders(acpUrl), { authorization: `Bearer ${jwt1}` });

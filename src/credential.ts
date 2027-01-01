@@ -333,7 +333,6 @@ const discoverLoginTarget = async (
 
     const protectedMeta = await fetchJsonIfOk<{
         authorization_servers?: unknown;
-        client_id?: unknown;
         scopes_supported?: unknown;
     }>(`${origin}/.well-known/oauth-protected-resource`, signal, fetchImpl);
 
@@ -344,9 +343,6 @@ const discoverLoginTarget = async (
             protectedMeta.authorization_servers[0].trim().length > 0
         ) {
             authServerBase = normalizeIssuerBase(protectedMeta.authorization_servers[0].trim());
-        }
-        if (typeof protectedMeta.client_id === "string" && protectedMeta.client_id.trim().length > 0) {
-            configuredClientId = protectedMeta.client_id.trim();
         }
         if (Array.isArray(protectedMeta.scopes_supported)) {
             const scopes = protectedMeta.scopes_supported
